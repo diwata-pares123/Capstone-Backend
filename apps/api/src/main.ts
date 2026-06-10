@@ -1,16 +1,16 @@
 // apps/api/src/main.ts
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module';
+import { ApiModule } from './api.module'; // ✅ Fixed import from AppModule to ApiModule
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(ApiModule); // ✅ Using the correct module
 
   // 1. Set a global prefix so all routes start with http://localhost:3000/api/...
   app.setGlobalPrefix('api');
 
   // 2. Enable CORS so Maxene's frontend can actually talk to this Gateway
   app.enableCors({
-    origin: '*', // For production, change this to the actual frontend URL
+    origin: '*', 
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
     credentials: true,
   });
