@@ -10,6 +10,7 @@ import { SupabaseModule } from '@app/supabase';
 import { ApiController } from './api.controller';
 import { ApiService } from './api.service';
 import { HealthModule } from './health/health.module';
+import { AuthModule } from './auth/auth.module';
 
 const shouldValidateEnv = process.env.NODE_ENV === 'production';
 
@@ -24,6 +25,7 @@ const shouldValidateEnv = process.env.NODE_ENV === 'production';
     SupabaseModule,
     HealthModule,
     ApiCenterSdkModule,
+    AuthModule,
   ],
   controllers: [ApiController],
   providers: [ApiService],
