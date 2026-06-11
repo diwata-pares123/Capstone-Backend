@@ -1,56 +1,49 @@
-// apps/api/src/common/guards/rbac.guard.ts
-import { 
-  Injectable, 
-  CanActivate, 
-  ExecutionContext, 
-  UnauthorizedException, 
-  ForbiddenException 
-} from '@nestjs/common';
+// apps/api/src/common/guards/rbac/rbac.guard.ts
+import { Injectable, CanActivate, ExecutionContext, UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { SupabaseFactory } from '../../supabase.factory';
+// FIX 3: Added the extra '/roles' to match your folder structure
+import { ROLES_KEY } from '../../decorators/roles/roles.decorator';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
-  private supabase: SupabaseClient;
-
-  constructor(private reflector: Reflector) {
-    this.supabase = createClient(
-      process.env.SUPABASE_URL || '', 
-      process.env.SUPABASE_SERVICE_ROLE_KEY || ''
-    );
-  }
+  constructor(private reflector: Reflector) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    // 1. Get roles defined on the controller handler route
-    const requiredRoles = this.reflector.get<number[]>('roles', context.getHandler());
-    if (!requiredRoles) {
-      return true; // If no roles are specified, allow public gateway traffic
-    }
+    const requiredRoles = this.reflector.getAllAndOverride<number[]>(ROLES_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
 
     const request = context.switchToHttp().getRequest();
-    const authHeader = request.headers.authorization;
+    const token = request.headers.authorization?.split(' ')[1];
+    if (!token) throw new UnauthorizedException('No token provided');
 
-    if (!authHeader) throw new UnauthorizedException('Missing token');
-    const token = authHeader.split(' ')[1];
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data: { user }, error: authError } = await adminClient.auth.getUser(token);
+    if (authError || !user) throw new UnauthorizedException('Invalid or expired token');
 
-    // 2. Cross-verify JWT authenticity against Supabase instance
-    const { data: { user }, error } = await this.supabase.auth.getUser(token);
-    if (error || !user) throw new UnauthorizedException('Invalid token');
-
-    // 3. Verify real-time user assignment role via core.users database state
-    const { data: userData } = await this.supabase
+    const { data: userData, error: dbError } = await adminClient
       .schema('core')
       .from('users')
       .select('role_id')
       .eq('user_id', user.id)
       .single();
 
-    if (!userData || !requiredRoles.includes(userData.role_id)) {
-      throw new ForbiddenException('You do not have permission to access this resource.');
+    if (dbError || !userData) throw new UnauthorizedException('User profile not found');
+
+    request.user = { 
+      user_id: user.id, 
+      role_id: userData.role_id,
+      access_token: token 
+    };
+
+    if (!requiredRoles) return true;
+
+    if (!requiredRoles.includes(userData.role_id)) {
+      throw new ForbiddenException('Access denied: Insufficient permissions');
     }
 
-    // 4. Bind session payload directly to request context object for target microservice proxies
-    request.user = { id: user.id, role_id: userData.role_id };
     return true;
   }
 }
