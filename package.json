@@ -28,7 +28,7 @@
     "test:api": "jest --selectProjects api",
     "test:location-service": "jest --selectProjects location-service",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./tests/e2e/jest-e2e.json",
+    "test:e2e": "jest --config ./apps/template-repo-be-monorepo/tests/e2e/jest-e2e.json",
     "dummy:show": "node ./scripts/show-dummy-account.cjs"
   },
   "dependencies": {
@@ -167,6 +167,13 @@
           "outputName": "junit.xml"
         }
       ]
-    ]
+    ],
+    "roots": [
+      "<rootDir>/apps/",
+      "<rootDir>/libs/"
+    ],
+    "moduleNameMapper": {
+      "^@app/common(|/.*)$": "<rootDir>/libs/common/src/$1"
+    }
   }
 }

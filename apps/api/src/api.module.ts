@@ -1,18 +1,14 @@
-import {
-  type MiddlewareConsumer,
-  Module,
-  type NestModule,
-} from '@nestjs/common';
+// apps/api/src/api.module.ts
+import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { ApiCenterSdkModule } from '@app/api-center';
-import { CorrelationIdMiddleware, validateEnv } from '@app/common';
-import { SupabaseModule } from '@app/supabase';
+import { ClientsModule, Transport } from '@nestjs/microservices';
 import { ApiController } from './api.controller';
+import { QrGatewayController } from './qr-tracking.controller';
+import { BookingGatewayController } from './booking.controller';
 import { ApiService } from './api.service';
-import { HealthModule } from './health/health.module';
 import { AuthModule } from './auth/auth.module';
-
-const shouldValidateEnv = process.env.NODE_ENV === 'production';
+import { HealthModule } from './health/health.module';
+// Notice we completely removed the HealthModule from this file
 
 @Module({
   imports: [
@@ -20,18 +16,15 @@ const shouldValidateEnv = process.env.NODE_ENV === 'production';
       isGlobal: true,
       envFilePath: ['.env.local', '.env'],
       cache: true,
-      ...(shouldValidateEnv ? { validate: validateEnv } : {}),
     }),
-    SupabaseModule,
-    HealthModule,
-    ApiCenterSdkModule,
     AuthModule,
+    ClientsModule.register([
+      { name: 'QR_SERVICE', transport: Transport.TCP, options: { host: '127.0.0.1', port: 3002 } },
+      { name: 'BOOKING_SERVICE', transport: Transport.TCP, options: { host: '127.0.0.1', port: 3001 } },
+    ]),
+    HealthModule,
   ],
-  controllers: [ApiController],
+  controllers: [ApiController, QrGatewayController, BookingGatewayController],
   providers: [ApiService],
 })
-export class ApiModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(CorrelationIdMiddleware).forRoutes('*');
-  }
-}
+export class ApiModule {}

@@ -1,9 +1,7 @@
 // apps/api/src/auth/auth.controller.ts
 import { Controller, Post, Body, Get, UseGuards, Request } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { RolesGuard } from '../common/guards/rbac/rbac.guard';
-// FIX 1: Added the extra '/roles' to match your folder structure
-import { Roles } from '../common/decorators/roles/roles.decorator'; 
+import { RolesGuard, Roles } from '@app/common'; // <-- FIXED IMPORT!
 
 @Controller('auth')
 export class AuthController {

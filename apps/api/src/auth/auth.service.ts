@@ -1,7 +1,6 @@
 // apps/api/src/auth/auth.service.ts
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
-import { SupabaseFactory } from '../common/supabase.factory';
-
+import { SupabaseFactory } from '@app/common'; // <-- FIXED IMPORT!
 @Injectable()
 export class AuthService {
   private adminClient = SupabaseFactory.createAdminClient();

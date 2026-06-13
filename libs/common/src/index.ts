@@ -1,4 +1,6 @@
-export * from './config/env.validation';
-export * from './config/security.config';
-export * from './filters/all-exceptions.filter';
-export * from './middleware/correlation-id.middleware';
+// libs/common/src/index.ts
+export * from './common.module';
+export * from './common.service';
+export * from './supabase.factory';
+export * from './rbac/rbac.guard';
+export * from './roles/roles.decorator';

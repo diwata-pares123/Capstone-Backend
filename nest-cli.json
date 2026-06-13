@@ -19,13 +19,22 @@
         "tsConfigPath": "apps/api/tsconfig.app.json"
       }
     },
-    "location-service": {
-      "type": "application",
-      "root": "apps/location-service",
-      "entryFile": "main",
-      "sourceRoot": "apps/location-service/src",
+    "api-center": {
+      "type": "library",
+      "root": "libs/api-center",
+      "entryFile": "index",
+      "sourceRoot": "libs/api-center/src",
       "compilerOptions": {
-        "tsConfigPath": "apps/location-service/tsconfig.app.json"
+        "tsConfigPath": "libs/api-center/tsconfig.lib.json"
+      }
+    },
+    "booking": {
+      "type": "application",
+      "root": "apps/booking",
+      "entryFile": "main",
+      "sourceRoot": "apps/booking/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/booking/tsconfig.app.json"
       }
     },
     "common": {
@@ -37,13 +46,31 @@
         "tsConfigPath": "libs/common/tsconfig.lib.json"
       }
     },
-    "api-center": {
+    "contracts": {
       "type": "library",
-      "root": "libs/api-center",
+      "root": "libs/contracts",
       "entryFile": "index",
-      "sourceRoot": "libs/api-center/src",
+      "sourceRoot": "libs/contracts/src",
       "compilerOptions": {
-        "tsConfigPath": "libs/api-center/tsconfig.lib.json"
+        "tsConfigPath": "libs/contracts/tsconfig.lib.json"
+      }
+    },
+    "location-service": {
+      "type": "application",
+      "root": "apps/location-service",
+      "entryFile": "main",
+      "sourceRoot": "apps/location-service/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/location-service/tsconfig.app.json"
+      }
+    },
+    "qr-tracking": {
+      "type": "application",
+      "root": "apps/qr-tracking",
+      "entryFile": "main",
+      "sourceRoot": "apps/qr-tracking/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/qr-tracking/tsconfig.app.json"
       }
     },
     "supabase": {
@@ -53,15 +80,6 @@
       "sourceRoot": "libs/supabase/src",
       "compilerOptions": {
         "tsConfigPath": "libs/supabase/tsconfig.lib.json"
-      }
-    },
-    "contracts": {
-      "type": "library",
-      "root": "libs/contracts",
-      "entryFile": "index",
-      "sourceRoot": "libs/contracts/src",
-      "compilerOptions": {
-        "tsConfigPath": "libs/contracts/tsconfig.lib.json"
       }
     }
   }
