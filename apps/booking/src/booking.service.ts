@@ -1,28 +1,45 @@
-import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
-import { SupabaseFactory } from '@app/common'; // <-- Fixed the import path!
+import { Injectable } from '@nestjs/common';
+import { RpcException } from '@nestjs/microservices';
+import { SupabaseFactory } from '@app/common';
 
 @Injectable()
 export class BookingService {
   
-  async fileDigitalWaiver(accessToken: string, petId: string, ownerId: string, waiverContent: string, signatureData: string) {
-    const client = SupabaseFactory.createUserClient(accessToken);
+  async createDigitalWaiver(payload: {
+    token: string;
+    ownerId: string;
+    bookingId: string;
+    petId: string;
+    waiverContent: string;
+    signatureData: string;
+  }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
 
-    // Matches Candice's schema for booking.waivers
+    // Save waiver straight to Candice's booking.waivers table
     const { data, error } = await client
       .schema('booking')
       .from('waivers')
       .insert({
-        pet_id: petId,
-        owner_id: ownerId,
-        waiver_content: waiverContent,
-        signature_data: signatureData, // Base64 image string from Maxene's frontend
-        signed_at: new Date().toISOString()
+        booking_id: payload.bookingId,
+        pet_id: payload.petId,
+        owner_id: payload.ownerId, // <-- Added this missing line!
+        waiver_content: payload.waiverContent,
+        signature_data: payload.signatureData,
+        signed_at: new Date().toISOString(),
       })
       .select()
       .single();
 
-    if (error) throw new HttpException(error.message, HttpStatus.BAD_REQUEST);
-    
-    return { success: true, message: 'Waiver filed successfully', data };
+    if (error) {
+      console.error('🔥 Waiver Database Error:', error.message);
+      throw new RpcException(error.message);
+    }
+
+    return {
+      success: true,
+      statusCode: 201,
+      message: 'Digital waiver successfully filed and verified.',
+      waiver: data,
+    };
   }
 }

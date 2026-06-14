@@ -1,5 +1,6 @@
-import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
-import { SupabaseFactory } from '@app/common'; // <-- Fixed the import path!
+import { Injectable } from '@nestjs/common';
+import { RpcException } from '@nestjs/microservices'; // <-- 1. Import RpcException!
+import { SupabaseFactory } from '@app/common'; 
 import * as crypto from 'crypto';
 
 @Injectable()
@@ -18,7 +19,7 @@ export class QrTrackingService {
       .select()
       .single();
 
-    if (error) throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    if (error) throw new RpcException(error.message); // <-- 2. Changed to RpcException
     return { success: true, qr_string: uniqueQrString, pet: data };
   }
 
@@ -26,7 +27,6 @@ export class QrTrackingService {
   async lookupPetByQr(accessToken: string, qrString: string) {
     const client = SupabaseFactory.createUserClient(accessToken);
     
-    // Candice's Query #1
     const { data, error } = await client
       .schema('core')
       .from('pets')
@@ -35,44 +35,45 @@ export class QrTrackingService {
       .eq('is_active', true)
       .single();
 
-    if (error || !data) throw new HttpException('Invalid QR Code or inactive pet', HttpStatus.NOT_FOUND);
+    if (error || !data) throw new RpcException('Invalid QR Code or inactive pet'); // <-- Changed
     return { success: true, data };
   }
 
-  // 3. Master Check-in Workflow (Lookup -> Assign Kennel -> Log Check-in)
+  // 3. Master Check-in Workflow
   async masterCheckInWorkflow(accessToken: string, qrString: string, serviceRequestId: string) {
     const client = SupabaseFactory.createUserClient(accessToken);
 
-    // Step A: Retrieve Profile by QR Code (Reusing lookup logic)
+    // Step A: Retrieve Profile
     const petData = await this.lookupPetByQr(accessToken, qrString);
     const pet = petData.data;
 
-    // Step B: Check Kennel Availability & Assign (Candice's Query #2)
+    // Step B: Check Kennel Availability & Assign
     const { data: kennel, error: kennelError } = await client
       .schema('core')
       .from('kennels')
       .select('kennel_id, kennel_number, room')
-      .eq('animal_type', pet.species.toLowerCase()) // 'dog' or 'cat'
+      .eq('animal_type', pet.species.toLowerCase())
       .eq('status', 'available')
       .is('current_pet_id', null)
       .order('kennel_number', { ascending: true })
       .limit(1)
       .single();
 
+    // THIS is likely where the DB is failing. Now Postman will tell us exactly why!
     if (kennelError || !kennel) {
-      throw new HttpException(`No available kennels for a ${pet.species}`, HttpStatus.CONFLICT);
+      throw new RpcException(kennelError?.message || `No available kennels for a ${pet.species}`);
     }
 
-    // Step C: Block Duplicate Assignment (Update Kennel)
+    // Step C: Block Duplicate Assignment 
     const { error: assignError } = await client
       .schema('core')
       .from('kennels')
       .update({ status: 'occupied', current_pet_id: pet.pet_id })
       .eq('kennel_id', kennel.kennel_id);
 
-    if (assignError) throw new HttpException('Failed to assign kennel', HttpStatus.INTERNAL_SERVER_ERROR);
+    if (assignError) throw new RpcException(assignError.message || 'Failed to assign kennel');
 
-    // Step D: Log the Check-in Timestamp (Candice's Query #3)
+    // Step D: Log the Check-in Timestamp
     const { data: requestUpdate, error: requestError } = await client
       .schema('qr_tracking')
       .from('service_requests')
@@ -85,7 +86,7 @@ export class QrTrackingService {
       .select()
       .single();
 
-    if (requestError) throw new HttpException(requestError.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    if (requestError) throw new RpcException(requestError.message);
 
     return {
       success: true,

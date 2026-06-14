@@ -1,21 +1,22 @@
-import { Controller, Post, Body, UseGuards, Request } from '@nestjs/common';
+import { Controller } from '@nestjs/common';
+import { MessagePattern, Payload } from '@nestjs/microservices';
 import { BookingService } from './booking.service';
-import { RolesGuard, Roles } from '@app/common'; // <-- Removed SupabaseFactory here
 
-@Controller('booking')
+@Controller()
 export class BookingController {
   constructor(private readonly bookingService: BookingService) {}
 
-  @Post('waiver')
-  @UseGuards(RolesGuard)
-  @Roles(1, 2, 4) // Business Owner, Front Desk, and Pet Owner can file waivers
-  async submitWaiver(
-    @Request() req: any,
-    @Body('pet_id') petId: string,
-    @Body('waiver_content') waiverContent: string,
-    @Body('signature_data') signatureData: string
+  @MessagePattern({ cmd: 'submit_waiver' })
+  async handleSubmitWaiver(
+    @Payload() data: { 
+      token: string; 
+      ownerId: string; 
+      bookingId: string; 
+      petId: string; 
+      waiverContent: string; 
+      signatureData: string; 
+    }
   ) {
-    // req.user.user_id is safely pulled from the validated JWT by our RBAC guard
-    return this.bookingService.fileDigitalWaiver(req.user.access_token, petId, req.user.user_id, waiverContent, signatureData);
+    return this.bookingService.createDigitalWaiver(data);
   }
 }
