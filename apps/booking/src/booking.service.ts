@@ -99,7 +99,7 @@ export class BookingService {
     return { success: true, total_bookings: data.length, bookings: data };
   }
 
-  // THE MASTER ITIL 4 TRIGGER
+  // THE MASTER ITIL 4 TRIGGER WITH LIVE EMAIL DISPATCH
   async executeConfirmationWorkflow(token: string, bookingId: string) {
     const client = SupabaseFactory.createUserClient(token);
 
@@ -121,7 +121,7 @@ export class BookingService {
       .insert({
         booking_id: bookingUpdate.booking_id,
         pet_id: bookingUpdate.pet_id,
-        owner_id: bookingUpdate.owner_id, // <-- FIX: Passes the owner straight to the ITIL ticket
+        owner_id: bookingUpdate.owner_id, 
         status: 'pending_arrival' // Sets it up for Sprint 5 check-in!
       })
       .select()
@@ -129,38 +129,55 @@ export class BookingService {
 
     if (requestError) throw new RpcException(requestError.message);
 
-    // 3. Email trigger via Resend
+    // 3. Automated Email Dispatch via Resend
     try {
-      // Lazy load Resend to prevent startup crashes if the API key is missing
       const { Resend } = require('resend'); 
       
-      // Use the environment variable, or a hardcoded string for Capstone testing
-      const resend = new Resend(process.env.RESEND_API_KEY || 're_PUT_YOUR_TEST_KEY_HERE'); 
+      // Pull key securely from your .env file
+      const apiKey = process.env.RESEND_API_KEY;
+      const recipientEmail = process.env.TEST_RECEIVER_EMAIL;
 
-      await resend.emails.send({
-        from: 'Pawsitive Pet Hotel <onboarding@resend.dev>', // Resend's default testing email
-        to: 'test-email@example.com', // Replace with the actual email you want to test with
-        subject: 'Your Booking is Confirmed! 🐾',
-        html: `
-          <h2>Booking Confirmed!</h2>
-          <p>Hello!</p>
-          <p>Your appointment (Booking ID: <strong>${bookingUpdate.booking_id}</strong>) has been officially <strong>confirmed</strong> by the front desk.</p>
-          <p>We can't wait to see your furry friend!</p>
-          <br/>
-          <p>Warmly,</p>
-          <p><strong>Pawsitive Pet Hotel Team</strong></p>
-        `,
-      });
-      console.log('✅ Confirmation email dispatched successfully.');
+      if (!apiKey || apiKey.startsWith('re_your_actual')) {
+        console.warn('⚠️ Resend API Key is missing or unconfigured in .env file.');
+      } else {
+        const resend = new Resend(apiKey); 
+
+        await resend.emails.send({
+          from: 'Pawsitive Pet Hotel <onboarding@resend.dev>', // Keep this exact string on free tier!
+          to: recipientEmail || 'test-email@example.com',
+          subject: 'Your Booking is Confirmed! 🐾',
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; padding: 20px; border-radius: 10px;">
+              <h2 style="color: #2c3e50; border-bottom: 2px solid #f1c40f; padding-bottom: 10px;">Booking Confirmed! 🐾</h2>
+              <p>Hi There,</p>
+              <p>Great news! Your booking request has been officially reviewed and <strong>confirmed</strong> by our front desk team.</p>
+              
+              <div style="background-color: #f8f9fa; padding: 15px; border-radius: 5px; margin: 20px 0;">
+                <p style="margin: 5px 0;"><strong>Booking Reference ID:</strong> ${bookingUpdate.booking_id}</p>
+                <p style="margin: 5px 0;"><strong>Appointment Date:</strong> ${bookingUpdate.booking_date}</p>
+                <p style="margin: 5px 0;"><strong>Status:</strong> <span style="color: #27ae60; font-weight: bold;">Confirmed</span></p>
+              </div>
+
+              <p>An internal ITIL service ticket (ID: <code>${requestData.request_id}</code>) has been issued for your pet's stay. No telephone verification is required.</p>
+              <br/>
+              <p>See you and your furry friend soon!</p>
+              <hr style="border: none; border-top: 1px solid #e0e0e0; margin-top: 20px;" />
+              <p style="font-size: 12px; color: #7f8c8d; text-align: center;">Pawsitive Pet Hotel, Inc. • Automated System Notification</p>
+            </div>
+          `,
+        });
+        console.log(`✅ Automated confirmation email successfully dispatched to ${recipientEmail}`);
+      }
     } catch (emailError) {
-      // Log the error but DO NOT throw an RpcException so the API still succeeds
-      console.error('⚠️ Email dispatch failed, but booking was confirmed:', emailError);
+      // Safely extract the message from an unknown type error
+      const errorMessage = emailError instanceof Error ? emailError.message : String(emailError);
+      console.error('⚠️ Email dispatch skipped or failed:', errorMessage);
     }
     
     return {
       success: true,
       booking_id: bookingUpdate.booking_id,
-      status: "Confirmed", // Capitalized for frontend contract
+      status: "Confirmed", 
       service_request_id: requestData.request_id,
       message: "Booking confirmed. ITIL Service Request generated and Email dispatched."
     };
@@ -171,13 +188,13 @@ export class BookingService {
     const { data, error } = await client
       .schema('booking')
       .from('bookings')
-      .update({ status: status.toLowerCase() }) // Ensure DB constraint is met
+      .update({ status: status.toLowerCase() }) 
       .eq('booking_id', bookingId)
       .select()
       .single();
 
     if (error) throw new RpcException(error.message);
-    return { success: true, booking_id: data.booking_id, status }; // Return original casing to frontend
+    return { success: true, booking_id: data.booking_id, status }; 
   }
 
   async rescheduleBooking(payload: any) {
@@ -187,11 +204,11 @@ export class BookingService {
       .from('bookings')
       .update({ 
         booking_date: payload.new_date, 
-        appointment_time: payload.new_time_slot, // Map frontend payload 'time_slot' to DB 'appointment_time'
-        status: 'pending' // Enforce lowercase DB constraint
+        appointment_time: payload.new_time_slot, 
+        status: 'pending' 
       })
       .eq('booking_id', payload.bookingId)
-      .select()
+      .select() 
       .single();
 
     if (error) throw new RpcException(error.message);
@@ -201,7 +218,7 @@ export class BookingService {
       booking_id: data.booking_id, 
       status: 'Pending', 
       booking_date: data.booking_date, 
-      time_slot: data.appointment_time // Map back to frontend contract
+      time_slot: data.appointment_time 
     };
   }
 }
