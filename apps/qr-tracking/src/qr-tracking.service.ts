@@ -1,12 +1,40 @@
 import { Injectable } from '@nestjs/common';
-import { RpcException } from '@nestjs/microservices'; // <-- 1. Import RpcException!
+import { RpcException } from '@nestjs/microservices';
 import { SupabaseFactory } from '@app/common'; 
 import * as crypto from 'crypto';
 
 @Injectable()
 export class QrTrackingService {
 
-  // 1. QR Code Generation API
+  // =====================================
+  // GAP FIX: Create Pet Profile
+  // =====================================
+  // =====================================
+  // GAP FIX: Create Pet Profile
+  // =====================================
+  async createPetProfile(payload: any) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    // Destructure 'weight' out of the payload to handle the schema mismatch
+    const { token, ownerId, weight, ...petData } = payload;
+    
+    const { data, error } = await client
+      .schema('core')
+      .from('pets')
+      .insert({ 
+        owner_id: ownerId, 
+        weight_kg: weight, // <-- Explicitly map the incoming 'weight' to 'weight_kg'
+        ...petData 
+      })
+      .select()
+      .single();
+
+    if (error) throw new RpcException(error.message);
+    return { success: true, pet_id: data.pet_id, message: 'Pet profile created successfully.' };
+  }
+
+  // =====================================
+  // SPRINT 2: EXISTING WORKFLOWS
+  // =====================================
   async generatePetQrCode(accessToken: string, petId: string) {
     const client = SupabaseFactory.createUserClient(accessToken);
     const uniqueQrString = crypto.randomUUID(); 
@@ -19,11 +47,10 @@ export class QrTrackingService {
       .select()
       .single();
 
-    if (error) throw new RpcException(error.message); // <-- 2. Changed to RpcException
+    if (error) throw new RpcException(error.message); 
     return { success: true, qr_string: uniqueQrString, pet: data };
   }
 
-  // 2. QR Scan Lookup Endpoint
   async lookupPetByQr(accessToken: string, qrString: string) {
     const client = SupabaseFactory.createUserClient(accessToken);
     
@@ -35,19 +62,16 @@ export class QrTrackingService {
       .eq('is_active', true)
       .single();
 
-    if (error || !data) throw new RpcException('Invalid QR Code or inactive pet'); // <-- Changed
+    if (error || !data) throw new RpcException('Invalid QR Code or inactive pet'); 
     return { success: true, data };
   }
 
-  // 3. Master Check-in Workflow
   async masterCheckInWorkflow(accessToken: string, qrString: string, serviceRequestId: string) {
     const client = SupabaseFactory.createUserClient(accessToken);
 
-    // Step A: Retrieve Profile
     const petData = await this.lookupPetByQr(accessToken, qrString);
     const pet = petData.data;
 
-    // Step B: Check Kennel Availability & Assign
     const { data: kennel, error: kennelError } = await client
       .schema('core')
       .from('kennels')
@@ -59,12 +83,10 @@ export class QrTrackingService {
       .limit(1)
       .single();
 
-    // THIS is likely where the DB is failing. Now Postman will tell us exactly why!
     if (kennelError || !kennel) {
       throw new RpcException(kennelError?.message || `No available kennels for a ${pet.species}`);
     }
 
-    // Step C: Block Duplicate Assignment 
     const { error: assignError } = await client
       .schema('core')
       .from('kennels')
@@ -73,7 +95,6 @@ export class QrTrackingService {
 
     if (assignError) throw new RpcException(assignError.message || 'Failed to assign kennel');
 
-    // Step D: Log the Check-in Timestamp
     const { data: requestUpdate, error: requestError } = await client
       .schema('qr_tracking')
       .from('service_requests')
@@ -91,11 +112,7 @@ export class QrTrackingService {
     return {
       success: true,
       message: 'Check-in complete under 2 minutes.',
-      data: {
-        pet_profile: pet,
-        assigned_kennel: kennel,
-        service_request: requestUpdate
-      }
+      data: { pet_profile: pet, assigned_kennel: kennel, service_request: requestUpdate }
     };
   }
 }
