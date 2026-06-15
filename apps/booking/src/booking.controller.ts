@@ -15,10 +15,11 @@ export class BookingController {
   }
 
   // --- SPRINT 3 ---
+  
+  // ✅ FIXED: No longer using mocked fake data. Now calls the actual database check!
   @MessagePattern({ cmd: 'check_slot_availability' })
-  async handleCheckAvailability(@Payload() data: { date: string; serviceType: string }) {
-    // In a real scenario, this returns slots based on your business hours
-    return { date: data.date, service_type: data.serviceType, available_slots: ["09:00", "10:30", "13:00", "14:30"] };
+  async handleCheckAvailability(@Payload() data: { token: string; date: string; time: string; serviceType: string }) {
+    return this.bookingService.checkSlotAvailability(data);
   }
 
   @MessagePattern({ cmd: 'submit_booking' })

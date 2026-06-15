@@ -8,6 +8,10 @@ import { BookingGatewayController } from './booking.controller';
 import { ApiService } from './api.service';
 import { AuthModule } from './auth/auth.module';
 import { HealthModule } from './health/health.module';
+import { InventoryController } from './inventory/inventory.controller';
+import { InventoryController } from './inventory.controller';
+import { BillingController } from './billing.controller';
+import { PosController } from './pos.controller';
 // Notice we completely removed the HealthModule from this file
 
 @Module({
@@ -24,7 +28,7 @@ import { HealthModule } from './health/health.module';
     ]),
     HealthModule,
   ],
-  controllers: [ApiController, QrGatewayController, BookingGatewayController],
+  controllers: [ApiController, QrGatewayController, BookingGatewayController, InventoryController, BillingController, PosController],
   providers: [ApiService],
 })
 export class ApiModule {}

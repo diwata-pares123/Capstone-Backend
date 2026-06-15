@@ -48,6 +48,42 @@ export class BookingService {
   // =====================================
   // SPRINT 3: BOOKING MANAGEMENT
   // =====================================
+
+  // ✅ NEW: Translates Candice's "Query 1: Slot Availability Check" into backend code
+  async checkSlotAvailability(payload: { token: string; date: string; time: string; serviceType: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    // Map frontend string to Candice's integer ID
+    const serviceTypeMap: { [key: string]: number } = {
+      'grooming': 1, 'boarding': 2, 'daycare': 3,
+      'training': 4, 'vet_consultations': 5, 'essentials': 6
+    };
+    const serviceTypeId = serviceTypeMap[payload.serviceType] || 1;
+
+    // Supabase query matching Candice's exact WHERE clauses
+    const { data, error } = await client
+      .schema('booking')
+      .from('bookings')
+      .select('booking_id, status')
+      .eq('booking_date', payload.date)
+      .eq('appointment_time', payload.time)
+      .eq('service_type_id', serviceTypeId)
+      .in('status', ['pending', 'confirmed', 'in_progress']); // Blocks active conflicting bookings
+
+    if (error) throw new RpcException(error.message);
+
+    // If no conflicts are returned, the slot is available!
+    const isAvailable = data.length === 0;
+
+    return {
+      success: true,
+      date: payload.date,
+      time: payload.time,
+      service_type: payload.serviceType,
+      is_available: isAvailable
+    };
+  }
+
   async createPendingBooking(payload: any) {
     const client = SupabaseFactory.createUserClient(payload.token);
     
@@ -56,12 +92,8 @@ export class BookingService {
 
     // 2. Map frontend strings to Candice's database integer IDs
     const serviceTypeMap: { [key: string]: number } = {
-      'grooming': 1,
-      'boarding': 2,
-      'daycare': 3,
-      'training': 4,
-      'vet_consultations': 5,
-      'essentials': 6
+      'grooming': 1, 'boarding': 2, 'daycare': 3,
+      'training': 4, 'vet_consultations': 5, 'essentials': 6
     };
 
     // 3. Insert using Candice's exact column names and strictly lowercase status
@@ -89,13 +121,19 @@ export class BookingService {
     };
   }
 
+  // ✅ ENHANCED: Matches Candice's "Query 2: Daily Calendar View" (Added ascending order)
   async getBookingList(token: string, date?: string) {
     const client = SupabaseFactory.createUserClient(token);
+    
     let query = client.schema('booking').from('bookings').select('*');
     if (date) query = query.eq('booking_date', date);
 
+    // Added to fulfill Candice's "ORDER BY appointment_time ASC" requirement
+    query = query.order('appointment_time', { ascending: true });
+
     const { data, error } = await query;
     if (error) throw new RpcException(error.message);
+    
     return { success: true, total_bookings: data.length, bookings: data };
   }
 

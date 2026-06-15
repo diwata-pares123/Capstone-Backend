@@ -7,6 +7,15 @@
     "tsConfigPath": "apps/main/tsconfig.app.json"
   },
   "projects": {
+    "billing-service": {
+      "type": "application",
+      "root": "apps/billing-service",
+      "entryFile": "main",
+      "sourceRoot": "apps/billing-service/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/billing-service/tsconfig.app.json"
+      }
+    },
     "booking": {
       "type": "application",
       "root": "apps/booking",
@@ -14,6 +23,15 @@
       "sourceRoot": "apps/booking/src",
       "compilerOptions": {
         "tsConfigPath": "apps/booking/tsconfig.app.json"
+      }
+    },
+    "inventory-service": {
+      "type": "application",
+      "root": "apps/inventory-service",
+      "entryFile": "main",
+      "sourceRoot": "apps/inventory-service/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/inventory-service/tsconfig.app.json"
       }
     },
     "main": {
