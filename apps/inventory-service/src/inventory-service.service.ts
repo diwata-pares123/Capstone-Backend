@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory } from '@app/common'; // <-- Using your exact architecture pattern
+import { SupabaseFactory } from '@app/common';
 
 @Injectable()
 export class InventoryServiceService {
@@ -13,7 +13,7 @@ export class InventoryServiceService {
       .schema('inventory')
       .from('inventory')
       .select('*')
-      .order('item_name', { ascending: true });
+      .order('name', { ascending: true }); // Column is 'name'
 
     if (error) throw new RpcException(error.message);
     return { success: true, data };
@@ -24,16 +24,17 @@ export class InventoryServiceService {
     const client = SupabaseFactory.createUserClient(payload.token);
     const { barcode, item_name, category, stock_quantity, reorder_level, unit_price } = payload;
 
+    // Maps frontend payload to Candice's exact database columns
     const { data, error } = await client
       .schema('inventory')
       .from('inventory')
       .insert([{
-        barcode,
-        item_name,
-        category,
-        stock_quantity,
-        reorder_level,
-        unit_price
+        barcode_id: barcode,                 // Schema: barcode_id
+        name: item_name,                     // Schema: name
+        type: category,                      // Schema: type
+        stock_quantity: stock_quantity,      // Schema: stock_quantity
+        low_stock_threshold: reorder_level,  // Schema: low_stock_threshold
+        price: unit_price                    // Schema: price
       }])
       .select('item_id')
       .single();
@@ -63,6 +64,7 @@ export class InventoryServiceService {
 
     const newStock = item.stock_quantity + quantity_added;
 
+    // Table 'transactions' does not exist in schema; updating stock count directly
     const { error: updateError } = await client
       .schema('inventory')
       .from('inventory')
@@ -71,24 +73,11 @@ export class InventoryServiceService {
 
     if (updateError) throw new RpcException(updateError.message);
 
-    const { data: txData, error: txError } = await client
-      .schema('inventory')
-      .from('transactions')
-      .insert([{
-        item_id: item_id,
-        transaction_type: 'IN',
-        quantity: quantity_added,
-      }])
-      .select('transaction_id')
-      .single();
-
-    if (txError) throw new RpcException(txError.message);
-
     return {
       success: true,
-      transaction_id: txData.transaction_id,
+      transaction_id: null, // Omitted due to schema layout
       new_stock_quantity: newStock,
-      message: 'Inventory restocked and transaction logged.'
+      message: 'Inventory restocked directly in catalog.'
     };
   }
 
@@ -103,7 +92,8 @@ export class InventoryServiceService {
 
     if (error) throw new RpcException(error.message);
 
-    const lowStockItems = data.filter((item: any) => item.stock_quantity <= item.reorder_level);
+    // Compares stock_quantity against low_stock_threshold
+    const lowStockItems = data.filter((item: any) => item.stock_quantity <= item.low_stock_threshold);
     return { success: true, data: lowStockItems };
   }
 
@@ -115,8 +105,8 @@ export class InventoryServiceService {
     const { data: item, error: fetchError } = await client
       .schema('inventory')
       .from('inventory')
-      .select('item_id, item_name, stock_quantity, unit_price')
-      .eq('barcode', barcode)
+      .select('item_id, name, stock_quantity, price') // Columns: name, price
+      .eq('barcode_id', barcode)                    // Column: barcode_id
       .single();
 
     if (fetchError || !item) {
@@ -124,7 +114,7 @@ export class InventoryServiceService {
     }
 
     if (item.stock_quantity < quantity_used) {
-      throw new RpcException(`Insufficient stock for ${item.item_name}. Only ${item.stock_quantity} left.`);
+      throw new RpcException(`Insufficient stock for ${item.name}. Only ${item.stock_quantity} left.`);
     }
 
     const newStock = item.stock_quantity - quantity_used;
@@ -137,20 +127,36 @@ export class InventoryServiceService {
 
     if (updateError) throw new RpcException(updateError.message);
 
-    await client
-      .schema('inventory')
-      .from('transactions')
-      .insert([{
-        item_id: item.item_id,
-        transaction_type: 'OUT',
-        quantity: quantity_used,
-      }]);
-
+    // Returns mapped contract naming conventions expected by your POS Orchestrator Gateway
     return {
       item_id: item.item_id,
-      item_name: item.item_name,
-      unit_price: item.unit_price,
+      item_name: item.name,
+      unit_price: item.price,
       remaining_stock: newStock
     };
+  }
+
+  // GET /api/inventory/report
+  async getDeductionReport(payload: { startDate: string; endDate: string; token: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    
+    // Compiles items used by querying scanned entries in billing_items
+    const { data, error } = await client
+      .schema('billing')
+      .from('billing_items')
+      .select(`
+        billing_item_id,
+        service_request_id,
+        quantity,
+        unit_price,
+        subtotal,
+        scanned_at,
+        inventory!inner ( name, type, barcode_id )
+      `) // Explicit inner join with inventory
+      .gte('scanned_at', payload.startDate)
+      .lte('scanned_at', payload.endDate);
+
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
   }
 }
