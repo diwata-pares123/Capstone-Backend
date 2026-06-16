@@ -16,7 +16,10 @@ export class BillingGatewayController {
   async compileFinalBill(@Request() req: any, @Param('service_request_id') serviceRequestId: string) {
     return this.billingClient.send(
       { cmd: 'compile_bill' }, 
-      { token: req.user.access_token, serviceRequestId }
+      { 
+        token: req.user.access_token, 
+        service_request_id: serviceRequestId // FIX: Mapped to snake_case for the microservice
+      }
     );
   }
 
@@ -28,8 +31,12 @@ export class BillingGatewayController {
     @Body() body: { payment_method: string; amount_tendered: number }
   ) {
     return this.billingClient.send(
-      { cmd: 'process_payment' }, 
-      { token: req.user.access_token, serviceRequestId, ...body }
+      { cmd: 'pay_bill' },  // FIX: Changed from 'process_payment' to 'pay_bill' to match microservice listener
+      { 
+        token: req.user.access_token, 
+        service_request_id: serviceRequestId, // FIX: Mapped to snake_case
+        ...body 
+      }
     );
   }
 }
