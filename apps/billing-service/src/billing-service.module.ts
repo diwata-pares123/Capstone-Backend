@@ -7,4 +7,4 @@ import { BillingServiceService } from './billing-service.service';
   controllers: [BillingServiceController],
   providers: [BillingServiceService],
 })
-export class BillingServiceModule {}
+export class BillingServiceModule {} // <-- Renamed to match your standard

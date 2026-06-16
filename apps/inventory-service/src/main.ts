@@ -1,10 +1,19 @@
-import { Module } from '@nestjs/common';
-import { InventoryServiceController } from './inventory-service.controller';
-import { InventoryServiceService } from './inventory-service.service';
+import { NestFactory } from '@nestjs/core';
+import { Transport, MicroserviceOptions } from '@nestjs/microservices';
+import { InventoryServiceModule } from './inventory-service.module'; // <-- Corrected import
 
-@Module({
-  imports: [],
-  controllers: [InventoryServiceController],
-  providers: [InventoryServiceService],
-})
-export class AppModule {}
+async function bootstrap() {
+  const app = await NestFactory.createMicroservice<MicroserviceOptions>(
+    InventoryServiceModule, // <-- Corrected module class
+    {
+      transport: Transport.TCP,
+      options: {
+        host: '127.0.0.1',
+        port: 3003, 
+      },
+    },
+  );
+  await app.listen();
+  console.log('📦 Inventory Microservice is listening on TCP Port 3003');
+}
+bootstrap();

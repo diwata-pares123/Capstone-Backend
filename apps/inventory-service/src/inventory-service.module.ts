@@ -7,4 +7,4 @@ import { InventoryServiceService } from './inventory-service.service';
   controllers: [InventoryServiceController],
   providers: [InventoryServiceService],
 })
-export class AppModule {}
+export class InventoryServiceModule {} // <-- Renamed to match your standard
