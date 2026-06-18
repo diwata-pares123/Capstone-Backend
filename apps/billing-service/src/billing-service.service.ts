@@ -34,51 +34,55 @@ export class BillingServiceService {
     return data;
   }
 
-  async compileBill(payload: { service_request_id: string; token: string }) {
+ async compileBill(payload: { service_request_id: string; token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     
-    // Fetch Pet info via ITIL Service Request relationship
     const { data: requestData, error: reqError } = await client
-      .schema('booking')
+      .schema('qr_tracking') 
       .from('service_requests')
-      .select('pet_id, status, pets:pet_id(name)')
+      .select('pet_id, status')
       .eq('request_id', payload.service_request_id)
       .single();
 
-    if (reqError || !requestData) throw new RpcException('Service Request not found');
+    if (reqError) {
+      throw new RpcException(`Supabase Fetch Error: ${reqError.message} | Details: ${reqError.details || 'None'}`);
+    }
+    
+    if (!requestData) {
+      throw new RpcException('Service Request UUID is correct, but no matching row was found in the database.');
+    }
 
-    // FIX: Safely extract pet name whether Supabase returned an Array or Object
-    const petData = requestData.pets as any;
-    const petName = Array.isArray(petData) ? petData[0]?.name : petData?.name;
+    const petName = requestData.pet_id ? `Pet (ID: ${requestData.pet_id})` : 'Unknown Pet';
 
-    // Fetch all appended billing items
+    // FIX: Microservices Approach - No cross-schema database JOINs!
+    // We only select columns that exist inside 'billing.billing_items'
     const { data: items, error: itemsError } = await client
       .schema('billing')
       .from('billing_items')
-      .select('quantity, subtotal, inventory:item_id(name)')
+      .select('item_id, quantity, subtotal') // <-- Removed "inventory:item_id(name)"
       .eq('service_request_id', payload.service_request_id);
 
-    if (itemsError) throw new RpcException(itemsError.message);
+    if (itemsError) {
+      throw new RpcException(`Supabase Items Error: ${itemsError.message}`);
+    }
 
-    // Transform database rows (NO PLACEHOLDERS, purely dynamic data)
+    // FIX: Map the data in Node.js instead of relying on the database
     const line_items = items.map((item: any) => ({
-      description: `${item.inventory?.name || 'Service Item'} (${item.quantity}x)`,
+      description: `Item ID: ${item.item_id} (${item.quantity}x)`, // Use ID as placeholder
       amount: item.subtotal
     }));
 
-    // Dynamic total calculation based strictly on database entries
     const total_amount = line_items.reduce((sum, item) => sum + item.amount, 0);
 
     return {
       success: true,
       service_request_id: payload.service_request_id,
-      pet_name: petName || 'Unknown Pet',
+      pet_name: petName,
       line_items: line_items,
       total_amount: total_amount,
-      status: "pending"
+      status: requestData.status || "pending"
     };
   }
-
   async payBill(payload: { 
     service_request_id: string; 
     payment_method: string; 
@@ -101,8 +105,9 @@ export class BillingServiceService {
 
     if (invoiceError) throw new RpcException(`Invoice Generation Failed: ${invoiceError.message}`);
 
+    // FIX 2: Updated the schema from 'booking' to 'qr_tracking' so payBill doesn't crash
     const { error: itilError } = await client
-      .schema('booking')
+      .schema('qr_tracking')
       .from('service_requests')
       .update({ status: 'Closed' }) 
       .eq('request_id', payload.service_request_id);
