@@ -12,7 +12,7 @@ export class InventoryServiceService {
       .schema('inventory')
       .from('inventory')
       .select('*')
-      .order('name', { ascending: true }); // Database column: name
+      .order('name', { ascending: true });
 
     if (error) throw new RpcException(error.message);
     return { success: true, data };
@@ -22,17 +22,16 @@ export class InventoryServiceService {
     const client = SupabaseFactory.createUserClient(payload.token);
     const { barcode, item_name, category, stock_quantity, reorder_level, unit_price } = payload;
 
-    // Strict column name mapping to Candice's exact fields
     const { data, error } = await client
       .schema('inventory')
       .from('inventory')
       .insert([{
-        barcode_id: barcode,                 // Database column: barcode_id
-        name: item_name,                     // Database column: name
-        type: category,                      // Database column: type
-        stock_quantity: stock_quantity,      // Database column: stock_quantity
-        low_stock_threshold: reorder_level,  // Database column: low_stock_threshold
-        price: unit_price                    // Database column: price
+        barcode_id: barcode,
+        name: item_name,
+        type: category,
+        stock_quantity: stock_quantity,
+        low_stock_threshold: reorder_level,
+        price: unit_price
       }])
       .select('item_id')
       .single();
@@ -69,7 +68,6 @@ export class InventoryServiceService {
 
     if (updateError) throw new RpcException(updateError.message);
 
-    // Generates tracking ID format to fulfill the required API JSON structure contract smoothly
     return {
       success: true,
       transaction_id: `tx-restock-${item_id.substring(0, 8)}`, 
@@ -88,7 +86,6 @@ export class InventoryServiceService {
 
     if (error) throw new RpcException(error.message);
 
-    // Evaluates condition: stock_quantity <= low_stock_threshold
     const lowStockItems = data.filter((item: any) => item.stock_quantity <= item.low_stock_threshold);
     return { success: true, data: lowStockItems };
   }
@@ -130,25 +127,63 @@ export class InventoryServiceService {
     };
   }
 
+  // =====================================
+  // CARRYOVER SPRINT 4: Deduction Report (NO FK VERSION)
+  // =====================================
   async getDeductionReport(payload: { startDate: string; endDate: string; token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     
-    const { data, error } = await client
+    // 1. Fetch raw billing items (No Joins)
+    const { data: billedItems, error: billError } = await client
       .schema('billing')
       .from('billing_items')
-      .select(`
-        billing_item_id,
-        service_request_id,
-        quantity,
-        unit_price,
-        subtotal,
-        scanned_at,
-        inventory:item_id ( name, type, barcode_id )
-      `) // Safe outer relation join mapped through item_id foreign key reference
+      .select('item_id, quantity') 
       .gte('scanned_at', payload.startDate)
       .lte('scanned_at', payload.endDate);
 
-    if (error) throw new RpcException(error.message);
-    return { success: true, data };
+    if (billError) throw new RpcException(billError.message);
+    if (!billedItems || billedItems.length === 0) {
+      return { success: true, date_range: `${payload.startDate} to ${payload.endDate}`, data: [] };
+    }
+
+    // 2. Extract unique Item IDs to query Inventory
+    const itemIds = [...new Set(billedItems.map(b => b.item_id))];
+
+    // 3. Fetch inventory names separately
+    const { data: inventoryData, error: invError } = await client
+      .schema('inventory')
+      .from('inventory')
+      .select('item_id, name')
+      .in('item_id', itemIds);
+
+    if (invError) throw new RpcException(invError.message);
+
+    // Create a fast lookup map for item names
+    const itemNamesMap = new Map(inventoryData.map(i => [i.item_id, i.name]));
+
+    // 4. Aggregate usage in JS Memory
+    const usageMap = new Map();
+    
+    billedItems.forEach((row: any) => {
+      const itemId = row.item_id;
+      const qty = row.quantity || 1;
+      const itemName = itemNamesMap.get(itemId) || 'Unknown Item';
+
+      if (usageMap.has(itemId)) {
+        usageMap.get(itemId).total_quantity_used += qty;
+      } else {
+        usageMap.set(itemId, {
+          item_id: itemId,
+          item_name: itemName,
+          total_quantity_used: qty
+        });
+      }
+    });
+
+    return { 
+      success: true, 
+      date_range: `${payload.startDate} to ${payload.endDate}`,
+      data: Array.from(usageMap.values()) 
+    };
   }
 }

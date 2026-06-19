@@ -3,7 +3,7 @@ import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
 import { SupabaseFactory } from '@app/common'; // <-- FIXED IMPORT!
 @Injectable()
 export class AuthService {
-  private adminClient = SupabaseFactory.createAdminClient();
+private readonly adminClient = SupabaseFactory.createAdminClient();
 
   async signUp(body: any) {
     const { data: authData, error: authError } = await this.adminClient.auth.admin.createUser({
