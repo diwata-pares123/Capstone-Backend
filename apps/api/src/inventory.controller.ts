@@ -7,7 +7,23 @@ import { RolesGuard, Roles } from '@app/common';
 export class InventoryGatewayController {
   constructor(@Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientProxy) {}
 
-  // GET /api/inventory -> Aligned with contract catalog fetch
+  // POST /api/inventory/report/usage -> Explicitly mapped to match the exact contract
+  @Post('report/usage')
+  @Roles(1, 2) // Business Owner and Front Desk managers
+  async getUsageReport(
+    @Request() req: any, 
+    @Body() body: { start_date: string; end_date: string }
+  ) {
+    return this.inventoryClient.send(
+      { cmd: 'get_deduction_report' }, 
+      { token: req.user.access_token, startDate: body.start_date, endDate: body.end_date }
+    );
+  }
+
+  // =====================================
+  // LEGACY INVENTORY ENDPOINTS (UNTOUCHED)
+  // =====================================
+
   @Get()
   @Roles(1, 2, 3) 
   async getCatalog(@Request() req: any) {
@@ -17,7 +33,6 @@ export class InventoryGatewayController {
     );
   }
 
-  // POST /api/inventory -> Aligned with contract payload: { barcode, item_name, category, stock_quantity, reorder_level, unit_price }
   @Post()
   @Roles(1) 
   async registerProduct(@Request() req: any, @Body() body: any) {
@@ -27,7 +42,6 @@ export class InventoryGatewayController {
     );
   }
 
-  // POST /api/inventory/restock -> Aligned with contract payload: { item_id, quantity_added }
   @Post('restock')
   @Roles(1) 
   async restockItem(@Request() req: any, @Body() body: { item_id: string; quantity_added: number }) {
@@ -37,7 +51,6 @@ export class InventoryGatewayController {
     );
   }
 
-  // GET /api/inventory/low-stock -> Aligned with stock_quantity <= reorder_level check
   @Get('low-stock')
   @Roles(1, 2) 
   async getLowStockAlerts(@Request() req: any) {
@@ -47,7 +60,6 @@ export class InventoryGatewayController {
     );
   }
 
-  // GET /api/inventory/report -> Aligned with ticket requirements
   @Get('report')
   @Roles(1) 
   async getDeductionReport(
