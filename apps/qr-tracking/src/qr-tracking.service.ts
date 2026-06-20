@@ -196,8 +196,7 @@ export class QrTrackingService {
       throw new RpcException(`Database Error on service_requests query: ${reqError.message}`);
     }
 
-    const request = requests?.[requests.length - 1];
-
+const request = requests.at(-1);
     if (!request) {
       throw new RpcException(`No service request found for Pet ID: ${pet.pet_id}.`);
     }
