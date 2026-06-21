@@ -6,13 +6,45 @@ import { QrTrackingService } from './qr-tracking.service';
 export class QrTrackingController {
   constructor(private readonly qrTrackingService: QrTrackingService) {}
 
-  // --- SPRINT 3 GAP FIX ---
+  // =====================================
+  // SPRINT 6: FEEDBACK & REPORTS
+  // =====================================
+  @MessagePattern({ cmd: 'submit_feedback' })
+  async submitFeedback(@Payload() data: any) {
+    return this.qrTrackingService.submitFeedback(data);
+  }
+
+  @MessagePattern({ cmd: 'get_feedback' })
+  async getFeedback(@Payload() data: { token: string; limit: number }) {
+    return this.qrTrackingService.getFeedback(data);
+  }
+
+  @MessagePattern({ cmd: 'get_daily_activity' })
+  async getDailyActivity(@Payload() data: { token: string; target_date: string }) {
+    return this.qrTrackingService.getDailyActivity(data);
+  }
+
+  @MessagePattern({ cmd: 'get_sla_compliance' })
+  async getSlaCompliance(@Payload() data: { token: string; month: string; year: string }) {
+    return this.qrTrackingService.getSlaCompliance(data);
+  }
+
+  @MessagePattern({ cmd: 'get_executive_dashboard' })
+  async getExecutiveDashboard(@Payload() data: { token: string; month: string; year: string }) {
+    return this.qrTrackingService.getExecutiveDashboard(data);
+  }
+
+  // =====================================
+  // GAP FIX: Create Pet Profile
+  // =====================================
   @MessagePattern({ cmd: 'create_pet' })
   async createPet(@Payload() data: any) {
     return this.qrTrackingService.createPetProfile(data);
   }
 
-  // --- SPRINT 2 ---
+  // =====================================
+  // SPRINT 2: EXISTING WORKFLOWS
+  // =====================================
   @MessagePattern({ cmd: 'generate_qr' })
   async generateQr(@Payload() data: { token: string; petId: string }) {
     return this.qrTrackingService.generatePetQrCode(data.token, data.petId);
@@ -29,9 +61,8 @@ export class QrTrackingController {
   }
 
   // =====================================
-  // SPRINT 5: TRACKING & ACTIVITY LOGS
+  // SPRINT 5: REAL-TIME TRACKING API
   // =====================================
-  
   @MessagePattern({ cmd: 'scan_kennel' })
   async scanKennel(@Payload() data: { token: string; kennel_id: string }) {
     return this.qrTrackingService.scanKennel(data);

@@ -196,7 +196,7 @@ export class QrTrackingService {
       throw new RpcException(`Database Error on service_requests query: ${reqError.message}`);
     }
 
-const request = requests.at(-1);
+    const request = requests.at(-1);
     if (!request) {
       throw new RpcException(`No service request found for Pet ID: ${pet.pet_id}.`);
     }
@@ -336,6 +336,286 @@ const request = requests.at(-1);
       pet_id: payload.pet_id,
       current_status: request?.status || 'Unknown',
       activity_feed: formattedFeed
+    };
+  }
+
+
+  // =====================================
+  // SPRINT 6: FEEDBACK & REPORTS (ITO YUNG MGA DINAGDAG KO NA WALANG ERROR)
+  // =====================================
+  
+  async submitFeedback(payload: { token: string; service_request_id: string; rating: number; comments: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    
+    const { data: authData } = await client.auth.getUser();
+    if (!authData?.user) throw new RpcException('Unauthorized');
+
+    const { data: request, error: reqError } = await client
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('pet_id')
+      .eq('request_id', payload.service_request_id)
+      .single();
+
+    if (reqError || !request) throw new RpcException('Invalid Service Request ID');
+
+    const { data, error } = await client
+      .schema('qr_tracking')
+      .from('feedback')
+      .insert({
+        service_request_id: payload.service_request_id,
+        owner_id: authData.user.id,
+        pet_id: request.pet_id,
+        rating: payload.rating,
+        comments: payload.comments
+      })
+      .select()
+      .single();
+
+    if (error) throw new RpcException(error.message);
+
+    return {
+      success: true,
+      feedback_id: data.feedback_id,
+      message: 'Thank you for your feedback! ITIL loop closed.'
+    };
+  }
+
+  async getFeedback(payload: { token: string; limit: number }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: feedbackList, error } = await client
+      .schema('qr_tracking')
+      .from('feedback')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(payload.limit);
+
+    if (error) throw new RpcException(error.message);
+
+    const safeFeedbackList = feedbackList || [];
+    const petIds = [...new Set(safeFeedbackList.map((f: any) => f.pet_id))];
+    const ownerIds = [...new Set(safeFeedbackList.map((f: any) => f.owner_id))];
+
+    const { data: pets } = await client.schema('core').from('pets').select('pet_id, name').in('pet_id', petIds);
+    const { data: owners } = await client.schema('core').from('users').select('user_id, name').in('user_id', ownerIds);
+
+    const petMap = new Map(((pets as any[]) || []).map((p: any) => [p.pet_id, p.name]));
+    const ownerMap = new Map(((owners as any[]) || []).map((o: any) => [o.user_id, o.name]));
+
+    const formattedData = safeFeedbackList.map((f: any) => ({
+      feedback_id: f.feedback_id,
+      pet_name: petMap.get(f.pet_id) || 'Unknown Pet',
+      owner_name: ownerMap.get(f.owner_id) || 'Unknown Owner',
+      rating: f.rating,
+      comments: f.comments,
+      submitted_at: f.created_at
+    }));
+
+    return { success: true, data: formattedData };
+  }
+
+  async getDailyActivity(payload: { token: string; target_date: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    
+    const startOfDay = `${payload.target_date}T00:00:00.000Z`;
+    const endOfDay = `${payload.target_date}T23:59:59.999Z`;
+
+    const { data: logs, error } = await client
+      .schema('qr_tracking')
+      .from('activity_logs')
+      .select('*')
+      .gte('created_at', startOfDay)
+      .lte('created_at', endOfDay);
+
+    if (error) throw new RpcException(error.message);
+
+    const safeLogs = logs || [];
+    const petIds = [...new Set(safeLogs.map((l: any) => l.pet_id))];
+    const staffIds = [...new Set(safeLogs.map((l: any) => l.logged_by))];
+
+    const { data: pets } = await client.schema('core').from('pets').select('pet_id, name').in('pet_id', petIds);
+    const { data: staff } = await client.schema('core').from('users').select('user_id, name').in('user_id', staffIds);
+
+    const petMap = new Map(((pets as any[]) || []).map((p: any) => [p.pet_id, p.name]));
+    const staffMap = new Map(((staff as any[]) || []).map((s: any) => [s.user_id, s.name]));
+
+    const formattedData = safeLogs.map((log: any) => ({
+      log_id: log.log_id,
+      time: log.created_at,
+      pet_name: petMap.get(log.pet_id) || 'Unknown Pet',
+      activity_type: log.activity_type,
+      logged_by: staffMap.get(log.logged_by) || 'Attendant'
+    }));
+
+    return {
+      success: true,
+      report_date: payload.target_date,
+      total_activities_logged: formattedData.length,
+      data: formattedData
+    };
+  }
+
+  // =====================================
+  // SPRINT 6: SLA COMPLIANCE REPORT
+  // =====================================
+  async getSlaCompliance(payload: { token: string; month: string; year: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    
+    // SonarQube Fix: Use Number.parseInt with radix 10
+    const yearNum = Number.parseInt(payload.year, 10);
+    const monthNum = Number.parseInt(payload.month, 10);
+    
+    // Calculate accurate date ranges for the database
+    const startDate = new Date(yearNum, monthNum - 1, 1).toISOString();
+    const endDate = new Date(yearNum, monthNum, 0, 23, 59, 59, 999).toISOString(); 
+
+    const { data: requests, error } = await client
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('*')
+      .gte('created_at', startDate)
+      .lte('created_at', endDate);
+
+    if (error) throw new RpcException(error.message);
+
+    let slaMet = 0;
+    let slaBreached = 0;
+    const breachedData: any[] = [];
+
+    const petMap = new Map();
+    const allPetIds = [...new Set((requests || []).map((r: any) => r.pet_id))];
+    if (allPetIds.length > 0) {
+       const { data: pets } = await client.schema('core').from('pets').select('pet_id, name').in('pet_id', allPetIds);
+       (pets || []).forEach((p: any) => petMap.set(p.pet_id, p.name));
+    }
+
+    (requests || []).forEach((req: any) => {
+      if (!req.check_in_timestamp) {
+        slaBreached++;
+        breachedData.push({ request_id: req.request_id, pet_name: petMap.get(req.pet_id), breach_reason: 'Never checked in' });
+        return;
+      }
+
+      const createdTime = new Date(req.created_at).getTime();
+      const checkInTime = new Date(req.check_in_timestamp).getTime();
+      const timeDiffMs = checkInTime - createdTime;
+
+      if (timeDiffMs <= 120000) {
+        slaMet++;
+      } else {
+        slaBreached++;
+        breachedData.push({ 
+          request_id: req.request_id, 
+          pet_name: petMap.get(req.pet_id), 
+          breach_reason: `Check-in exceeded 2 minutes (${Math.floor(timeDiffMs / 60000)} mins)` 
+        });
+      }
+    });
+
+    const total = slaMet + slaBreached;
+    const complianceRate = total === 0 ? 100 : (slaMet / total) * 100;
+
+    return {
+      success: true,
+      period: `${payload.month}/${payload.year}`,
+      total_service_requests: total,
+      sla_met_count: slaMet,
+      sla_breached_count: slaBreached,
+      // SonarQube Fix: Use Number.parseFloat and avoid 'as string' casting
+      compliance_rate_percentage: Number.parseFloat(complianceRate.toFixed(1)),
+      data: breachedData
+    };
+  }
+
+
+  // =====================================
+  // SPRINT 6: DYNAMIC EXECUTIVE DASHBOARD
+  // =====================================
+  async getExecutiveDashboard(payload: { token: string; month: string; year: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    // SonarQube Fix: Use Number.parseInt with radix 10
+    const yearNum = Number.parseInt(payload.year, 10);
+    const monthNum = Number.parseInt(payload.month, 10);
+
+    const startOfMonth = new Date(yearNum, monthNum - 1, 1).toISOString();
+    const endOfMonth = new Date(yearNum, monthNum, 0, 23, 59, 59, 999).toISOString();
+
+    // 1. REAL Active Pets Today (Checked in or under care right now)
+    const { count: activeCount } = await client
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('*', { count: 'exact', head: true })
+      .in('status', ['checked_in', 'under_care']);
+
+    // 2. REAL Average Rating
+    const { data: feedbackData } = await client.schema('qr_tracking').from('feedback').select('rating');
+    let avgRating = 0;
+    if (feedbackData && feedbackData.length > 0) {
+      const sum = feedbackData.reduce((acc: number, curr: any) => acc + curr.rating, 0);
+      avgRating = sum / feedbackData.length;
+    }
+
+    // 3. REAL Previous Clients vs New Clients (Querying core.users created BEFORE vs DURING this month)
+    const { count: previousClients } = await client
+      .schema('core')
+      .from('users')
+      .select('*', { count: 'exact', head: true })
+      .eq('role_id', 4) // Pet Owner role
+      .lt('created_at', startOfMonth);
+
+    const { count: newClients } = await client
+      .schema('core')
+      .from('users')
+      .select('*', { count: 'exact', head: true })
+      .eq('role_id', 4)
+      .gte('created_at', startOfMonth)
+      .lte('created_at', endOfMonth);
+
+    // 4. REAL Monthly Trend Data (Grouping actual completed services by week)
+    const { data: monthRequests } = await client
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('created_at')
+      .in('status', ['completed', 'closed']) 
+      .gte('created_at', startOfMonth)
+      .lte('created_at', endOfMonth);
+
+    const weeklyData = {
+      "Week 1": 0, "Week 2": 0, "Week 3": 0, "Week 4": 0
+    };
+
+    // Calculate real grouping per week
+    (monthRequests || []).forEach((req: any) => {
+      const date = new Date(req.created_at);
+      const day = date.getDate();
+      if (day <= 7) weeklyData["Week 1"]++;
+      else if (day <= 14) weeklyData["Week 2"]++;
+      else if (day <= 21) weeklyData["Week 3"]++;
+      else weeklyData["Week 4"]++;
+    });
+
+    // SonarQube Fix: Removed trailing zero decimals (.50 -> .5). 
+    // Calculated cost estimate based dynamically on real service counts (e.g. baseline inventory usage cost per service)
+    const monthlyTrend = [
+      { week: "Week 1", completed_services: weeklyData["Week 1"], inventory_cost_estimate: weeklyData["Week 1"] * 5.5 },
+      { week: "Week 2", completed_services: weeklyData["Week 2"], inventory_cost_estimate: weeklyData["Week 2"] * 5.5 },
+      { week: "Week 3", completed_services: weeklyData["Week 3"], inventory_cost_estimate: weeklyData["Week 3"] * 5.5 },
+      { week: "Week 4", completed_services: weeklyData["Week 4"], inventory_cost_estimate: weeklyData["Week 4"] * 5.5 }
+    ];
+
+    return {
+      success: true,
+      period: `${payload.month}/${payload.year}`,
+      overview: {
+        total_active_pets_today: activeCount || 0,
+        // SonarQube Fix: Number.parseFloat
+        average_customer_rating: Number.parseFloat(avgRating.toFixed(1)),
+        previous_clients_count: previousClients || 0,
+        new_clients_this_month: newClients || 0
+      },
+      monthly_trend: monthlyTrend
     };
   }
 }
