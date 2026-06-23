@@ -128,28 +128,37 @@ export class InventoryServiceService {
   }
 
   // =====================================
-  // CARRYOVER SPRINT 4: Deduction Report (NO FK VERSION)
+  // CARRYOVER SPRINT 4/6: Deduction Report (NO FK VERSION)
   // =====================================
   async getDeductionReport(payload: { startDate: string; endDate: string; token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     
+    // Ensure full date coverage to catch all records within the requested days
+    const startRange = `${payload.startDate}T00:00:00.000Z`;
+    const endRange = `${payload.endDate}T23:59:59.999Z`;
+
     // 1. Fetch raw billing items (No Joins)
     const { data: billedItems, error: billError } = await client
       .schema('billing')
       .from('billing_items')
       .select('item_id, quantity') 
-      .gte('scanned_at', payload.startDate)
-      .lte('scanned_at', payload.endDate);
+      .gte('scanned_at', startRange)
+      .lte('scanned_at', endRange);
 
     if (billError) throw new RpcException(billError.message);
     if (!billedItems || billedItems.length === 0) {
-      return { success: true, date_range: `${payload.startDate} to ${payload.endDate}`, data: [] };
+      return { 
+        success: true, 
+        period: `${payload.startDate} to ${payload.endDate}`, 
+        total_unique_items_used: 0,
+        data: [] 
+      };
     }
 
     // 2. Extract unique Item IDs to query Inventory
     const itemIds = [...new Set(billedItems.map(b => b.item_id))];
 
-    // 3. Fetch inventory names separately
+    // 3. Fetch inventory names separately (No-FK Compliance)
     const { data: inventoryData, error: invError } = await client
       .schema('inventory')
       .from('inventory')
@@ -170,20 +179,24 @@ export class InventoryServiceService {
       const itemName = itemNamesMap.get(itemId) || 'Unknown Item';
 
       if (usageMap.has(itemId)) {
-        usageMap.get(itemId).total_quantity_used += qty;
+        usageMap.get(itemId).total_quantity_deducted += qty; // Updated to match Sprint 6 contract
       } else {
         usageMap.set(itemId, {
           item_id: itemId,
           item_name: itemName,
-          total_quantity_used: qty
+          total_quantity_deducted: qty // Updated to match Sprint 6 contract
         });
       }
     });
 
+    // Sort by highest quantity deducted first
+    const sortedData = Array.from(usageMap.values()).sort((a: any, b: any) => b.total_quantity_deducted - a.total_quantity_deducted);
+
     return { 
       success: true, 
-      date_range: `${payload.startDate} to ${payload.endDate}`,
-      data: Array.from(usageMap.values()) 
+      period: `${payload.startDate} to ${payload.endDate}`, // Updated key to 'period'
+      total_unique_items_used: usageMap.size,               // Added key 'total_unique_items_used'
+      data: sortedData 
     };
   }
 }
