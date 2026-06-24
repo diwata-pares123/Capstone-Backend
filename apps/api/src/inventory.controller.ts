@@ -2,7 +2,7 @@ import { Controller, Post, Get, Body, UseGuards, Request, Inject, Query } from '
 import { ClientProxy } from '@nestjs/microservices';
 import { RolesGuard, Roles } from '@app/common';
 
-@Controller('api/inventory') // Updated prefix to align with contract
+@Controller('inventory') // Updated prefix to align with contract
 @UseGuards(RolesGuard)
 export class InventoryGatewayController {
   constructor(@Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientProxy) {}

@@ -4,3 +4,4 @@ export * from './common.service';
 export * from './supabase.factory';
 export * from './rbac/rbac.guard';
 export * from './roles/roles.decorator';
+export * from './utils/encryption.util'; 

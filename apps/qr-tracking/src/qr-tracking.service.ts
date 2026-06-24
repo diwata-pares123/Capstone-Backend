@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory } from '@app/common'; 
+import { SupabaseFactory, EncryptionUtil } from '@app/common'; // 👈 Added EncryptionUtil
 import * as crypto from 'node:crypto';
 
 @Injectable()
@@ -8,7 +8,7 @@ export class QrTrackingService {
   private readonly logger = new Logger(QrTrackingService.name);
 
   // =====================================
-  // GAP FIX: Create Pet Profile
+  // GAP FIX: Create Pet Profile (ENCRYPTED)
   // =====================================
   async createPetProfile(payload: any) {
     const client = SupabaseFactory.createUserClient(payload.token);
@@ -23,6 +23,13 @@ export class QrTrackingService {
 
     const { token, ownerId, owner_id, weight, weight_kg, ...petData } = payload;
     
+    // 🔒 AES-256 ENCRYPTION INTERCEPTOR 🔒
+    if (petData.vaccination_status) petData.vaccination_status = EncryptionUtil.encrypt(petData.vaccination_status);
+    if (petData.allergies) petData.allergies = EncryptionUtil.encrypt(petData.allergies);
+    if (petData.medications) petData.medications = EncryptionUtil.encrypt(petData.medications);
+    if (petData.dietary_restrictions) petData.dietary_restrictions = EncryptionUtil.encrypt(petData.dietary_restrictions);
+    if (petData.triggers) petData.triggers = EncryptionUtil.encrypt(petData.triggers);
+
     const { data, error } = await client
       .schema('core')
       .from('pets')
@@ -43,7 +50,7 @@ export class QrTrackingService {
   }
 
   // =====================================
-  // SPRINT 2: EXISTING WORKFLOWS
+  // SPRINT 2: EXISTING WORKFLOWS (DECRYPTED)
   // =====================================
   async generatePetQrCode(accessToken: string, petId: string) {
     const client = SupabaseFactory.createUserClient(accessToken);
@@ -73,13 +80,21 @@ export class QrTrackingService {
       .single();
 
     if (error || !data) throw new RpcException('Invalid QR Code or inactive pet'); 
+
+    // 🔓 AES-256 DECRYPTION INTERCEPTOR 🔓
+    if (data.vaccination_status) data.vaccination_status = EncryptionUtil.decrypt(data.vaccination_status);
+    if (data.allergies) data.allergies = EncryptionUtil.decrypt(data.allergies);
+    if (data.medications) data.medications = EncryptionUtil.decrypt(data.medications);
+    if (data.dietary_restrictions) data.dietary_restrictions = EncryptionUtil.decrypt(data.dietary_restrictions);
+    if (data.triggers) data.triggers = EncryptionUtil.decrypt(data.triggers);
+
     return { success: true, data };
   }
 
   async masterCheckInWorkflow(accessToken: string, qrString: string, serviceRequestId: string) {
     const client = SupabaseFactory.createUserClient(accessToken);
 
-    const petData = await this.lookupPetByQr(accessToken, qrString);
+    const petData = await this.lookupPetByQr(accessToken, qrString); // Automatically decrypted by lookupPetByQr
     const pet = petData.data;
 
     const { data: kennel, error: kennelError } = await client
@@ -149,7 +164,6 @@ export class QrTrackingService {
     return kennelData?.current_pet_id === pet_id;
   }
 
-  // Matches POST /api/tracking/scan-kennel contract perfectly
   async scanKennel(payload: { token: string; kennel_id: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     
@@ -214,7 +228,6 @@ export class QrTrackingService {
     };
   }
 
-  // Matches POST /api/tracking/activity contract perfectly
   async logActivity(payload: { token: string; service_request_id: string; pet_id: string; kennel_id: string; activity_type: string; notes?: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
@@ -254,7 +267,6 @@ export class QrTrackingService {
     };
   }
 
-  // Matches PATCH /api/tracking/status contract perfectly
   async updateStatus(payload: { token: string; service_request_id: string; new_status: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
@@ -283,7 +295,6 @@ export class QrTrackingService {
     };
   }
 
-  // Matches GET /api/tracking/feed/:pet_id contract perfectly
   async getActivityFeed(payload: { token: string; pet_id: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
@@ -295,7 +306,6 @@ export class QrTrackingService {
 
     const request = requests?.[requests.length - 1];
 
-    // FIX: Safely retrieve rows without `.order('created_at')` to bypass the missing column error
     const { data: logs, error } = await client
       .schema('qr_tracking')
       .from('activity_logs')
@@ -304,7 +314,6 @@ export class QrTrackingService {
 
     if (error) throw new RpcException(error.message);
 
-    // FIX: Sort elements explicitly inside the JS/TS runtime environment using fallback keys
     const sortedLogs = (logs || []).sort((a: any, b: any) => {
       const timeA = new Date(a.created_at || a.inserted_at || a.timestamp || 0).getTime();
       const timeB = new Date(b.created_at || b.inserted_at || b.timestamp || 0).getTime();
@@ -339,9 +348,8 @@ export class QrTrackingService {
     };
   }
 
-
   // =====================================
-  // SPRINT 6: FEEDBACK & REPORTS (ITO YUNG MGA DINAGDAG KO NA WALANG ERROR)
+  // SPRINT 6: FEEDBACK & REPORTS 
   // =====================================
   
   async submitFeedback(payload: { token: string; service_request_id: string; rating: number; comments: string }) {
@@ -425,12 +433,13 @@ export class QrTrackingService {
       .schema('qr_tracking')
       .from('activity_logs')
       .select('*')
-      .gte('created_at', startOfDay)
-      .lte('created_at', endOfDay);
+      .gte('timestamp', startOfDay) 
+      .lte('timestamp', endOfDay);
 
     if (error) throw new RpcException(error.message);
 
     const safeLogs = logs || [];
+    
     const petIds = [...new Set(safeLogs.map((l: any) => l.pet_id))];
     const staffIds = [...new Set(safeLogs.map((l: any) => l.logged_by))];
 
@@ -442,7 +451,7 @@ export class QrTrackingService {
 
     const formattedData = safeLogs.map((log: any) => ({
       log_id: log.log_id,
-      time: log.created_at,
+      time: log.timestamp, 
       pet_name: petMap.get(log.pet_id) || 'Unknown Pet',
       activity_type: log.activity_type,
       logged_by: staffMap.get(log.logged_by) || 'Attendant'
@@ -456,17 +465,12 @@ export class QrTrackingService {
     };
   }
 
-  // =====================================
-  // SPRINT 6: SLA COMPLIANCE REPORT
-  // =====================================
   async getSlaCompliance(payload: { token: string; month: string; year: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     
-    // SonarQube Fix: Use Number.parseInt with radix 10
     const yearNum = Number.parseInt(payload.year, 10);
     const monthNum = Number.parseInt(payload.month, 10);
     
-    // Calculate accurate date ranges for the database
     const startDate = new Date(yearNum, monthNum - 1, 1).toISOString();
     const endDate = new Date(yearNum, monthNum, 0, 23, 59, 59, 999).toISOString(); 
 
@@ -522,34 +526,26 @@ export class QrTrackingService {
       total_service_requests: total,
       sla_met_count: slaMet,
       sla_breached_count: slaBreached,
-      // SonarQube Fix: Use Number.parseFloat and avoid 'as string' casting
       compliance_rate_percentage: Number.parseFloat(complianceRate.toFixed(1)),
       data: breachedData
     };
   }
 
-
-  // =====================================
-  // SPRINT 6: DYNAMIC EXECUTIVE DASHBOARD
-  // =====================================
   async getExecutiveDashboard(payload: { token: string; month: string; year: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
-    // SonarQube Fix: Use Number.parseInt with radix 10
     const yearNum = Number.parseInt(payload.year, 10);
     const monthNum = Number.parseInt(payload.month, 10);
 
     const startOfMonth = new Date(yearNum, monthNum - 1, 1).toISOString();
     const endOfMonth = new Date(yearNum, monthNum, 0, 23, 59, 59, 999).toISOString();
 
-    // 1. REAL Active Pets Today (Checked in or under care right now)
     const { count: activeCount } = await client
       .schema('qr_tracking')
       .from('service_requests')
       .select('*', { count: 'exact', head: true })
       .in('status', ['checked_in', 'under_care']);
 
-    // 2. REAL Average Rating
     const { data: feedbackData } = await client.schema('qr_tracking').from('feedback').select('rating');
     let avgRating = 0;
     if (feedbackData && feedbackData.length > 0) {
@@ -557,12 +553,11 @@ export class QrTrackingService {
       avgRating = sum / feedbackData.length;
     }
 
-    // 3. REAL Previous Clients vs New Clients (Querying core.users created BEFORE vs DURING this month)
     const { count: previousClients } = await client
       .schema('core')
       .from('users')
       .select('*', { count: 'exact', head: true })
-      .eq('role_id', 4) // Pet Owner role
+      .eq('role_id', 4) 
       .lt('created_at', startOfMonth);
 
     const { count: newClients } = await client
@@ -573,7 +568,6 @@ export class QrTrackingService {
       .gte('created_at', startOfMonth)
       .lte('created_at', endOfMonth);
 
-    // 4. REAL Monthly Trend Data (Grouping actual completed services by week)
     const { data: monthRequests } = await client
       .schema('qr_tracking')
       .from('service_requests')
@@ -586,7 +580,6 @@ export class QrTrackingService {
       "Week 1": 0, "Week 2": 0, "Week 3": 0, "Week 4": 0
     };
 
-    // Calculate real grouping per week
     (monthRequests || []).forEach((req: any) => {
       const date = new Date(req.created_at);
       const day = date.getDate();
@@ -596,8 +589,6 @@ export class QrTrackingService {
       else weeklyData["Week 4"]++;
     });
 
-    // SonarQube Fix: Removed trailing zero decimals (.50 -> .5). 
-    // Calculated cost estimate based dynamically on real service counts (e.g. baseline inventory usage cost per service)
     const monthlyTrend = [
       { week: "Week 1", completed_services: weeklyData["Week 1"], inventory_cost_estimate: weeklyData["Week 1"] * 5.5 },
       { week: "Week 2", completed_services: weeklyData["Week 2"], inventory_cost_estimate: weeklyData["Week 2"] * 5.5 },
@@ -610,7 +601,6 @@ export class QrTrackingService {
       period: `${payload.month}/${payload.year}`,
       overview: {
         total_active_pets_today: activeCount || 0,
-        // SonarQube Fix: Number.parseFloat
         average_customer_rating: Number.parseFloat(avgRating.toFixed(1)),
         previous_clients_count: previousClients || 0,
         new_clients_this_month: newClients || 0

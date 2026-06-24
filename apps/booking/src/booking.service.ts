@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory } from '@app/common';
+import { SupabaseFactory, EncryptionUtil } from '@app/common';
 
 @Injectable()
 export class BookingService {
@@ -18,6 +18,9 @@ export class BookingService {
   }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
+    // 🔒 AES-256 ENCRYPTION FOR SIGNATURE 🔒
+    const securedSignature = EncryptionUtil.encrypt(payload.signatureData);
+
     const { data, error } = await client
       .schema('booking')
       .from('waivers')
@@ -26,7 +29,7 @@ export class BookingService {
         pet_id: payload.petId,
         owner_id: payload.ownerId, 
         waiver_content: payload.waiverContent,
-        signature_data: payload.signatureData,
+        signature_data: securedSignature, // 👈 Secured
         signed_at: new Date().toISOString(),
       })
       .select()
@@ -40,7 +43,7 @@ export class BookingService {
     return {
       success: true,
       statusCode: 201,
-      message: 'Digital waiver successfully filed and verified.',
+      message: 'Digital waiver successfully filed and securely encrypted.',
       waiver: data,
     };
   }

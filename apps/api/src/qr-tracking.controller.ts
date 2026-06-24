@@ -2,7 +2,7 @@ import { Controller, Post, Patch, Get, Param, Body, Query, UseGuards, Request, I
 import { ClientProxy } from '@nestjs/microservices';
 import { RolesGuard, Roles } from '@app/common';
 
-@Controller('api') // Base route for absolute precision
+@Controller() // Base route for absolute precision
 @UseGuards(RolesGuard)
 export class QrGatewayController {
   constructor(@Inject('QR_SERVICE') private readonly qrClient: ClientProxy) {}
@@ -11,7 +11,7 @@ export class QrGatewayController {
   // SPRINT 6: FEEDBACK SYSTEM
   // =====================================
   @Post('feedback')
-  @Roles(4) // Pet Owner
+  @Roles(1, 2, 4) // Pet Owner
   async submitFeedback(@Request() req: any, @Body() body: any) {
     return this.qrClient.send({ cmd: 'submit_feedback' }, { token: req.user.access_token, ...body });
   }
