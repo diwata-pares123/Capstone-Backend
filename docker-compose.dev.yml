@@ -1,0 +1,47 @@
+version: '3.8'
+
+# Base template para pare-pareho ang environment ng lahat ng microservices
+x-base-node: &base-node
+  image: node:22-alpine
+  working_dir: /app
+  volumes:
+    - .:/app # Ima-map nito ang code mo sa loob ng container
+  env_file:
+    - .env
+  restart: unless-stopped
+
+services:
+  api-gateway:
+    <<: *base-node
+    container_name: dev-api-gateway
+    ports:
+      - "3000:3000"
+    command: sh -c "npm install && npx nest start api"
+
+  billing-service:
+    <<: *base-node
+    container_name: dev-billing-service
+    command: sh -c "npx nest start billing-service"
+    depends_on:
+      - api-gateway
+
+  qr-tracking-service:
+    <<: *base-node
+    container_name: dev-qr-tracking-service
+    command: sh -c "npx nest start qr-tracking"
+    depends_on:
+      - api-gateway
+
+  inventory-service:
+    <<: *base-node
+    container_name: dev-inventory-service
+    command: sh -c "npx nest start inventory-service"
+    depends_on:
+      - api-gateway
+
+  booking-service:
+    <<: *base-node
+    container_name: dev-booking-service
+    command: sh -c "npx nest start booking"
+    depends_on:
+      - api-gateway
