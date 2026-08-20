@@ -76,28 +76,33 @@ export class InventoryServiceService {
     };
   }
 
+  // =====================================
+  // UPDATED: Now queries the alert table directly
+  // =====================================
   async getLowStock(token: string) {
     const client = SupabaseFactory.createUserClient(token);
     
     const { data, error } = await client
       .schema('inventory')
-      .from('inventory')
+      .from('low_stock_alerts')
       .select('*');
 
     if (error) throw new RpcException(error.message);
-
-    const lowStockItems = data.filter((item: any) => item.stock_quantity <= item.low_stock_threshold);
-    return { success: true, data: lowStockItems };
+    return { success: true, data };
   }
 
-  async deductInventory(payload: { barcode: string; quantity_used: number; token: string }) {
+  // =====================================
+  // UPDATED: Option 2 Architecture (All-in-one POS flow)
+  // =====================================
+  async deductInventory(payload: { barcode: string; quantity_used: number; service_request_id?: string; token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { barcode, quantity_used } = payload;
+    const { barcode, quantity_used, service_request_id } = payload;
 
+    // 1. Fetch Item (Added low_stock_threshold to select)
     const { data: item, error: fetchError } = await client
       .schema('inventory')
       .from('inventory')
-      .select('item_id, name, stock_quantity, price') 
+      .select('item_id, name, stock_quantity, low_stock_threshold, price') 
       .eq('barcode_id', barcode)                    
       .single();
 
@@ -111,6 +116,7 @@ export class InventoryServiceService {
 
     const newStock = item.stock_quantity - quantity_used;
 
+    // 2. Deduct Main Inventory
     const { error: updateError } = await client
       .schema('inventory')
       .from('inventory')
@@ -118,6 +124,31 @@ export class InventoryServiceService {
       .eq('item_id', item.item_id);
 
     if (updateError) throw new RpcException(updateError.message);
+
+    // 3. Log to Deduction Report
+    const { error: reportError } = await client
+      .schema('inventory')
+      .from('deduction_report')
+      .insert([{
+        item_id: item.item_id,
+        quantity_deducted: quantity_used,
+        service_request_id: service_request_id || null
+      }]);
+      
+    if (reportError) console.warn('Failed to insert deduction report:', reportError.message);
+
+    // 4. Trigger Low Stock Alert if Threshold is breached
+    if (newStock <= item.low_stock_threshold) {
+      const { error: alertError } = await client
+        .schema('inventory')
+        .from('low_stock_alerts')
+        .insert([{
+          item_id: item.item_id,
+          current_stock: newStock
+        }]);
+        
+      if (alertError) console.warn('Failed to insert low stock alert:', alertError.message);
+    }
 
     return {
       item_id: item.item_id,
@@ -128,25 +159,25 @@ export class InventoryServiceService {
   }
 
   // =====================================
-  // CARRYOVER SPRINT 4/6: Deduction Report (NO FK VERSION)
+  // UPDATED: Deduction Report (Now targets 'deduction_report' table)
   // =====================================
   async getDeductionReport(payload: { startDate: string; endDate: string; token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     
-    // Ensure full date coverage to catch all records within the requested days
     const startRange = `${payload.startDate}T00:00:00.000Z`;
     const endRange = `${payload.endDate}T23:59:59.999Z`;
 
-    // 1. Fetch raw billing items (No Joins)
-    const { data: billedItems, error: billError } = await client
-      .schema('billing')
-      .from('billing_items')
-      .select('item_id, quantity') 
-      .gte('scanned_at', startRange)
-      .lte('scanned_at', endRange);
+    // 1. Fetch from the actual deduction report table instead of billing
+    const { data: reportedItems, error: reportError } = await client
+      .schema('inventory')
+      .from('deduction_report')
+      .select('item_id, quantity_deducted') 
+      .gte('created_at', startRange)
+      .lte('created_at', endRange);
 
-    if (billError) throw new RpcException(billError.message);
-    if (!billedItems || billedItems.length === 0) {
+    if (reportError) throw new RpcException(reportError.message);
+    
+    if (!reportedItems || reportedItems.length === 0) {
       return { 
         success: true, 
         period: `${payload.startDate} to ${payload.endDate}`, 
@@ -155,10 +186,10 @@ export class InventoryServiceService {
       };
     }
 
-    // 2. Extract unique Item IDs to query Inventory
-    const itemIds = [...new Set(billedItems.map(b => b.item_id))];
+    // 2. Extract unique Item IDs
+    const itemIds = [...new Set(reportedItems.map(b => b.item_id))];
 
-    // 3. Fetch inventory names separately (No-FK Compliance)
+    // 3. Fetch inventory names separately (Maintains your No-FK Compliance)
     const { data: inventoryData, error: invError } = await client
       .schema('inventory')
       .from('inventory')
@@ -167,35 +198,33 @@ export class InventoryServiceService {
 
     if (invError) throw new RpcException(invError.message);
 
-    // Create a fast lookup map for item names
     const itemNamesMap = new Map(inventoryData.map(i => [i.item_id, i.name]));
 
     // 4. Aggregate usage in JS Memory
     const usageMap = new Map();
     
-    billedItems.forEach((row: any) => {
+    reportedItems.forEach((row: any) => {
       const itemId = row.item_id;
-      const qty = row.quantity || 1;
+      const qty = row.quantity_deducted || 1; 
       const itemName = itemNamesMap.get(itemId) || 'Unknown Item';
 
       if (usageMap.has(itemId)) {
-        usageMap.get(itemId).total_quantity_deducted += qty; // Updated to match Sprint 6 contract
+        usageMap.get(itemId).total_quantity_deducted += qty; 
       } else {
         usageMap.set(itemId, {
           item_id: itemId,
           item_name: itemName,
-          total_quantity_deducted: qty // Updated to match Sprint 6 contract
+          total_quantity_deducted: qty
         });
       }
     });
 
-    // Sort by highest quantity deducted first
     const sortedData = Array.from(usageMap.values()).sort((a: any, b: any) => b.total_quantity_deducted - a.total_quantity_deducted);
 
     return { 
       success: true, 
-      period: `${payload.startDate} to ${payload.endDate}`, // Updated key to 'period'
-      total_unique_items_used: usageMap.size,               // Added key 'total_unique_items_used'
+      period: `${payload.startDate} to ${payload.endDate}`, 
+      total_unique_items_used: usageMap.size,               
       data: sortedData 
     };
   }
