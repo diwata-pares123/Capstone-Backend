@@ -11,6 +11,8 @@ services:
       - "3000:3000"
     environment:
       - NODE_ENV=development
+      - QR_SERVICE_HOST=service_qr_tracking
+      - QR_SERVICE_PORT=3000
     volumes:
       - .:/app
       - /app/node_modules
@@ -69,6 +71,10 @@ services:
       args:
         GITHUB_TOKEN: ${GITHUB_TOKEN}
     container_name: service_qr_tracking
+    networks:
+      default:
+        aliases:
+          - service_qr
     environment:
       - NODE_ENV=development
     volumes:
