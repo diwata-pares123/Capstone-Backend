@@ -22,11 +22,11 @@ import { PosGatewayController } from './pos.controller';
     }),
     AuthModule,
     ClientsModule.register([
-      { name: 'QR_SERVICE', transport: Transport.TCP, options: { host: '127.0.0.1', port: 3002 } },
-      { name: 'BOOKING_SERVICE', transport: Transport.TCP, options: { host: '127.0.0.1', port: 3001 } },
-      // FIX: Added your new Sprint 4 Microservices here so the Gateway can route to them!
-      { name: 'INVENTORY_SERVICE', transport: Transport.TCP, options: { host: '127.0.0.1', port: 3003 } },
-      { name: 'BILLING_SERVICE', transport: Transport.TCP, options: { host: '127.0.0.1', port: 3004 } },
+      { name: 'QR_SERVICE', transport: Transport.TCP, options: { host: process.env.QR_SERVICE_HOST || '127.0.0.1', port: 3002 } },
+      { name: 'BOOKING_SERVICE', transport: Transport.TCP, options: { host: process.env.BOOKING_SERVICE_HOST || '127.0.0.1', port: 3001 } },
+      // FIX: Now uses environment variables so Docker can route the traffic correctly!
+      { name: 'INVENTORY_SERVICE', transport: Transport.TCP, options: { host: process.env.INVENTORY_SERVICE_HOST || '127.0.0.1', port: 3003 } },
+      { name: 'BILLING_SERVICE', transport: Transport.TCP, options: { host: process.env.BILLING_SERVICE_HOST || '127.0.0.1', port: 3004 } },
     ]),
   ],
   controllers: [

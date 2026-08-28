@@ -1,0 +1,77 @@
+services:
+  # 1. API GATEWAY
+  api-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: gateway_api
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: npm run start:dev api
+
+  # 2. BILLING SERVICE
+  billing-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: service_billing
+    environment:
+      - NODE_ENV=development
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: npm run start:dev billing-service
+
+  # 3. BOOKING SERVICE
+  booking-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: service_booking
+    environment:
+      - NODE_ENV=development
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: npm run start:dev booking
+
+  # 4. INVENTORY SERVICE
+  inventory-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: service_inventory
+    environment:
+      - NODE_ENV=development
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: npm run start:dev inventory-service
+
+  # 5. QR TRACKING SERVICE
+  qr-tracking-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: service_qr_tracking
+    environment:
+      - NODE_ENV=development
+    volumes:
+      - .:/app
+      - /app/node_modules
+    command: npm run start:dev qr-tracking

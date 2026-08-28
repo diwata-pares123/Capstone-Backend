@@ -1,0 +1,18 @@
+FROM node:22-alpine
+
+WORKDIR /app
+
+# Receive GITHUB_TOKEN build arg
+ARG GITHUB_TOKEN
+ENV GITHUB_TOKEN=$GITHUB_TOKEN
+
+# Copy package files and .npmrc for authentication
+COPY package*.json .npmrc tsconfig*.json nest-cli.json ./
+
+# Install dependencies using the token
+RUN npm install
+
+# Copy source code
+COPY . .
+
+CMD ["npm", "run", "start:dev"]
