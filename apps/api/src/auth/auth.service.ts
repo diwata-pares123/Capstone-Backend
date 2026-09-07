@@ -66,4 +66,67 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       }
     };
   }
+
+  async googleSync(body: any) {
+    const accessToken = body.access_token;
+    if (!accessToken) {
+      throw new HttpException('access_token is required', HttpStatus.BAD_REQUEST);
+    }
+
+    const { data: authData, error: authError } = await this.adminClient.auth.getUser(accessToken);
+
+    if (authError || !authData.user) {
+      throw new HttpException('Invalid or expired Google session', HttpStatus.UNAUTHORIZED);
+    }
+
+    const googleUser = authData.user;
+
+    const { data: existingUser, error: fetchError } = await this.adminClient
+      .schema('core')
+      .from('users')
+      .select('user_id, name, email, role_id')
+      .eq('user_id', googleUser.id)
+      .maybeSingle();
+
+    if (fetchError) {
+      throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    let profile = existingUser;
+
+    if (!profile) {
+      const name = googleUser.user_metadata?.full_name || googleUser.user_metadata?.name || googleUser.email;
+
+      const { data: insertedUser, error: insertError } = await this.adminClient
+        .schema('core')
+        .from('users')
+        .insert({
+          user_id: googleUser.id,
+          email: googleUser.email,
+          name,
+          role_id: 4,
+        })
+        .select('user_id, name, email, role_id')
+        .single();
+
+      if (insertError) {
+        throw new HttpException(insertError.message, HttpStatus.INTERNAL_SERVER_ERROR);
+      }
+
+      profile = insertedUser;
+    }
+
+    return {
+      success: true,
+      data: {
+        access_token: accessToken,
+        user: {
+          user_id: profile.user_id,
+          name: profile.name,
+          email: profile.email,
+          role_id: profile.role_id
+        }
+      }
+    };
+  }
 }

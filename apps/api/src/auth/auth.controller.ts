@@ -17,6 +17,11 @@ export class AuthController {
     return this.authService.login(body);
   }
 
+  @Post('google-sync')
+  async googleSync(@Body() body: any) {
+    return this.authService.googleSync(body);
+  }
+
   @Get('me')
   @UseGuards(RolesGuard)
   @Roles(1, 2)
