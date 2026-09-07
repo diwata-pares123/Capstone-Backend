@@ -22,7 +22,16 @@ export class QrTrackingService {
     const weightValue = payload.weight || payload.weight_kg;
 
     const { token, ownerId, owner_id, weight, weight_kg, ...petData } = payload;
-    
+
+    if (!petData.species) {
+      throw new RpcException('species is required (e.g., "Dog" or "Cat") — it is used later to match the pet to an available kennel during check-in.');
+    }
+
+    const weightNum = Number(weightValue);
+    if (weightValue === undefined || weightValue === null || weightValue === '' || Number.isNaN(weightNum)) {
+      throw new RpcException('weight must be a plain number in kilograms (e.g., 8.5) — do not include units like "lbs" or "kg" in the value.');
+    }
+
     // 🔒 AES-256 ENCRYPTION INTERCEPTOR 🔒
     if (petData.vaccination_status) petData.vaccination_status = EncryptionUtil.encrypt(petData.vaccination_status);
     if (petData.allergies) petData.allergies = EncryptionUtil.encrypt(petData.allergies);
@@ -33,10 +42,10 @@ export class QrTrackingService {
     const { data, error } = await client
       .schema('core')
       .from('pets')
-      .insert({ 
-        owner_id: finalOwnerId, 
-        weight_kg: weightValue,
-        ...petData 
+      .insert({
+        owner_id: finalOwnerId,
+        weight_kg: weightNum,
+        ...petData
       })
       .select()
       .single();
