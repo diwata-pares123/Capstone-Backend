@@ -22,6 +22,12 @@ export class AuthController {
     return this.authService.googleSync(body);
   }
 
+  @Post('change-password')
+  @UseGuards(RolesGuard)
+  async changePassword(@Request() req: any, @Body() body: any) {
+    return this.authService.changePassword(req.user.user_id, body);
+  }
+
   @Get('me')
   @UseGuards(RolesGuard)
   @Roles(1, 2)

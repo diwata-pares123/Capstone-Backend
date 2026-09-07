@@ -129,4 +129,45 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       }
     };
   }
+
+  async changePassword(userId: string, body: any) {
+    const { current_password, new_password } = body;
+
+    if (!current_password || !new_password) {
+      throw new HttpException('current_password and new_password are required', HttpStatus.BAD_REQUEST);
+    }
+
+    const { data: userData, error: userError } = await this.adminClient
+      .schema('core')
+      .from('users')
+      .select('email')
+      .eq('user_id', userId)
+      .single();
+
+    if (userError || !userData) {
+      throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    const { error: verifyError } = await this.adminClient.auth.signInWithPassword({
+      email: userData.email,
+      password: current_password,
+    });
+
+    if (verifyError) {
+      throw new HttpException('Current password is incorrect', HttpStatus.UNAUTHORIZED);
+    }
+
+    const { error: updateError } = await this.adminClient.auth.admin.updateUserById(userId, {
+      password: new_password,
+    });
+
+    if (updateError) {
+      throw new HttpException(updateError.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+
+    return {
+      success: true,
+      message: 'Password updated successfully.',
+    };
+  }
 }

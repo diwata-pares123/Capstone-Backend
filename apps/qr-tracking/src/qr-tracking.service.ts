@@ -59,6 +59,43 @@ export class QrTrackingService {
   }
 
   // =====================================
+  // GAP FIX: List My Pets (real UUIDs for the logged-in Pet Owner)
+  // =====================================
+  async getMyPets(payload: { token: string; ownerId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: authData, error: authError } = await client.auth.getUser();
+    if (authError || !authData?.user) {
+      throw new RpcException('Invalid or expired authentication session.');
+    }
+
+    const { data, error } = await client
+      .schema('core')
+      .from('pets')
+      .select('*')
+      .eq('owner_id', authData.user.id || payload.ownerId)
+      .eq('is_active', true)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      this.logger.error(`[getMyPets] Database Select Failed: ${error.message}`);
+      throw new RpcException(error.message);
+    }
+
+    // 🔓 AES-256 DECRYPTION INTERCEPTOR 🔓
+    const decrypted = (data || []).map((pet) => {
+      if (pet.vaccination_status) pet.vaccination_status = EncryptionUtil.decrypt(pet.vaccination_status);
+      if (pet.allergies) pet.allergies = EncryptionUtil.decrypt(pet.allergies);
+      if (pet.medications) pet.medications = EncryptionUtil.decrypt(pet.medications);
+      if (pet.dietary_restrictions) pet.dietary_restrictions = EncryptionUtil.decrypt(pet.dietary_restrictions);
+      if (pet.triggers) pet.triggers = EncryptionUtil.decrypt(pet.triggers);
+      return pet;
+    });
+
+    return { success: true, data: decrypted };
+  }
+
+  // =====================================
   // SPRINT 2: EXISTING WORKFLOWS (DECRYPTED)
   // =====================================
   async generatePetQrCode(accessToken: string, petId: string) {

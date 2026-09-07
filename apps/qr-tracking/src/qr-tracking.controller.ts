@@ -42,6 +42,11 @@ export class QrTrackingController {
     return this.qrTrackingService.createPetProfile(data);
   }
 
+  @MessagePattern({ cmd: 'get_my_pets' })
+  async getMyPets(@Payload() data: { token: string; ownerId: string }) {
+    return this.qrTrackingService.getMyPets(data);
+  }
+
   // =====================================
   // SPRINT 2: EXISTING WORKFLOWS
   // =====================================

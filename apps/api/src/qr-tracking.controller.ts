@@ -71,9 +71,15 @@ export class QrGatewayController {
   }
 
   @Post('qr-tracking/core/pets') // Preserving your exact gap-fix path from earlier
-  @Roles(1, 2, 4) 
+  @Roles(1, 2, 4)
   async createPet(@Request() req: any, @Body() petData: any) {
     return this.qrClient.send({ cmd: 'create_pet' }, { token: req.user.access_token, ownerId: req.user.user_id, ...petData });
+  }
+
+  @Get('qr-tracking/core/pets') // GAP FIX: list the logged-in Pet Owner's own pets (real UUIDs)
+  @Roles(1, 2, 4)
+  async getMyPets(@Request() req: any) {
+    return this.qrClient.send({ cmd: 'get_my_pets' }, { token: req.user.access_token, ownerId: req.user.user_id });
   }
 
   @Post('tracking/generate')
