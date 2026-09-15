@@ -140,6 +140,28 @@ export class BookingService {
     return { success: true, total_bookings: data.length, bookings: data };
   }
 
+  // GAP FIX: Pet Owner's own bookings (getBookingList above is staff-only,
+  // no owner_id filter). Real status values only ('pending'/'confirmed'/
+  // 'cancelled') — no invented FE labels like "Upcoming"/"Checked Out".
+  async getMyBookings(payload: { token: string; ownerId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: authData, error: authError } = await client.auth.getUser();
+    if (authError || !authData?.user) {
+      throw new RpcException('Invalid or expired authentication session.');
+    }
+
+    const { data, error } = await client
+      .schema('booking')
+      .from('bookings')
+      .select('*')
+      .eq('owner_id', authData.user.id || payload.ownerId)
+      .order('booking_date', { ascending: false });
+
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
   // THE MASTER ITIL 4 TRIGGER WITH LIVE EMAIL DISPATCH
   async executeConfirmationWorkflow(token: string, bookingId: string) {
     const client = SupabaseFactory.createUserClient(token);

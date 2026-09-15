@@ -57,6 +57,16 @@ export class BookingGatewayController {
     return this.bookingClient.send({ cmd: 'get_booking_list' }, { token: req.user.access_token, date });
   }
 
+  // GAP FIX: Pet Owner's own bookings (manage/list above is staff-only)
+  @Get('my-bookings')
+  @Roles(1, 2, 4)
+  async getMyBookings(@Request() req: any) {
+    return this.bookingClient.send(
+      { cmd: 'get_my_bookings' },
+      { token: req.user.access_token, ownerId: req.user.user_id }
+    );
+  }
+
   @Patch('manage/:booking_id/confirm')
   @Roles(1, 2)
   async confirmBooking(@Request() req: any, @Param('booking_id') bookingId: string) {
