@@ -393,7 +393,10 @@ export class InventoryServiceService {
 
     const items = rows.map((r) => {
       const product = productMap.get(r.item_id);
-      const unitPrice = product ? (product.is_sale && product.sale_price ? product.sale_price : product.price) : 0;
+      let unitPrice = 0;
+      if (product) {
+        unitPrice = product.is_sale && product.sale_price ? product.sale_price : product.price;
+      }
       const lineTotal = unitPrice * r.quantity;
       subtotal += lineTotal;
       return {
