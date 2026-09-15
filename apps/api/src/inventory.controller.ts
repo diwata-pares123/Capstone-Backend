@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Body, UseGuards, Request, Inject, Query } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Body, Param, UseGuards, Request, Inject, Query } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { RolesGuard, Roles } from '@app/common';
 
@@ -41,6 +41,17 @@ export class InventoryGatewayController {
     return this.inventoryClient.send(
       { cmd: 'register_product' },
       { token: req.user.access_token, ...body }
+    );
+  }
+
+  // GAP FIX: previously there was no way to edit a product after creation
+  // (image_urls, is_new, is_sale, sale_price, type, price, etc.)
+  @Patch(':item_id')
+  @Roles(1)
+  async updateProduct(@Request() req: any, @Param('item_id') itemId: string, @Body() body: any) {
+    return this.inventoryClient.send(
+      { cmd: 'update_product' },
+      { token: req.user.access_token, item_id: itemId, ...body }
     );
   }
 

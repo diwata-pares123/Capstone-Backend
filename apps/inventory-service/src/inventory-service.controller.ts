@@ -21,6 +21,11 @@ export class InventoryServiceController {
     return this.inventoryService.restockItem(data);
   }
 
+  @MessagePattern({ cmd: 'update_product' })
+  async updateProduct(@Payload() data: any) {
+    return this.inventoryService.updateProduct(data);
+  }
+
   @MessagePattern({ cmd: 'get_low_stock' })
   async getLowStock(@Payload() data: { token: string }) {
     return this.inventoryService.getLowStock(data.token);
@@ -34,5 +39,63 @@ export class InventoryServiceController {
   @MessagePattern({ cmd: 'get_deduction_report' })
   async getDeductionReport(@Payload() data: { startDate: string; endDate: string; token: string }) {
     return this.inventoryService.getDeductionReport(data);
+  }
+
+  // =====================================
+  // PET SHOP (GAP FIX)
+  // =====================================
+  @MessagePattern({ cmd: 'get_shop_products' })
+  async getShopProducts(@Payload() data: { category?: string; search?: string; minPrice?: string; maxPrice?: string }) {
+    return this.inventoryService.getShopProducts(data);
+  }
+
+  @MessagePattern({ cmd: 'get_wishlist' })
+  async getWishlist(@Payload() data: { token: string; ownerId: string }) {
+    return this.inventoryService.getWishlist(data);
+  }
+
+  @MessagePattern({ cmd: 'add_to_wishlist' })
+  async addToWishlist(@Payload() data: { token: string; ownerId: string; itemId: string }) {
+    return this.inventoryService.addToWishlist(data);
+  }
+
+  @MessagePattern({ cmd: 'remove_from_wishlist' })
+  async removeFromWishlist(@Payload() data: { token: string; ownerId: string; itemId: string }) {
+    return this.inventoryService.removeFromWishlist(data);
+  }
+
+  @MessagePattern({ cmd: 'get_cart' })
+  async getCart(@Payload() data: { token: string; ownerId: string }) {
+    return this.inventoryService.getCart(data);
+  }
+
+  @MessagePattern({ cmd: 'add_to_cart' })
+  async addToCart(@Payload() data: { token: string; ownerId: string; itemId: string; quantity: number }) {
+    return this.inventoryService.addToCart(data);
+  }
+
+  @MessagePattern({ cmd: 'update_cart_item' })
+  async updateCartItem(@Payload() data: { token: string; ownerId: string; itemId: string; quantity: number }) {
+    return this.inventoryService.updateCartItem(data);
+  }
+
+  @MessagePattern({ cmd: 'remove_from_cart' })
+  async removeFromCart(@Payload() data: { token: string; ownerId: string; itemId: string }) {
+    return this.inventoryService.removeFromCart(data);
+  }
+
+  @MessagePattern({ cmd: 'checkout' })
+  async checkout(@Payload() data: { token: string; ownerId: string; deliveryMethod: string }) {
+    return this.inventoryService.checkout(data);
+  }
+
+  @MessagePattern({ cmd: 'get_my_orders' })
+  async getMyOrders(@Payload() data: { token: string; ownerId: string }) {
+    return this.inventoryService.getMyOrders(data);
+  }
+
+  @MessagePattern({ cmd: 'update_order_status' })
+  async updateOrderStatus(@Payload() data: { token: string; orderId: string; status: string }) {
+    return this.inventoryService.updateOrderStatus(data);
   }
 }

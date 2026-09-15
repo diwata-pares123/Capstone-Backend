@@ -12,6 +12,7 @@ import { AuthModule } from './auth/auth.module';
 import { InventoryGatewayController } from './inventory.controller';
 import { BillingGatewayController } from './billing.controller';
 import { PosGatewayController } from './pos.controller';
+import { ShopGatewayController } from './shop.controller';
 
 @Module({
   imports: [
@@ -35,7 +36,8 @@ import { PosGatewayController } from './pos.controller';
     BookingGatewayController, 
     InventoryGatewayController, // FIX: Updated class name
     BillingGatewayController,   // FIX: Updated class name
-    PosGatewayController        // FIX: Updated class name
+    PosGatewayController,       // FIX: Updated class name
+    ShopGatewayController
   ],
   providers: [ApiService],
 })
