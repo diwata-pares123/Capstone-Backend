@@ -1,8 +1,12 @@
 import { Controller, Post, Body, UseGuards, Request, Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { RolesGuard, Roles } from '@app/common';
 import { firstValueFrom } from 'rxjs';
+import { BarcodeScanDto } from './dto/pos/barcode-scan.dto';
 
+@ApiTags('POS')
+@ApiBearerAuth()
 @Controller('pos')
 @UseGuards(RolesGuard)
 export class PosGatewayController {
@@ -13,9 +17,10 @@ export class PosGatewayController {
 
   @Post('scan')
   @Roles(1, 2, 3) // <-- FIX: Pinayagan na natin ang Business Owner (1), Front Desk (2), at Groomer (3)
+  @ApiOperation({ summary: 'Scan a barcode to deduct inventory and auto-append the charge to a bill' })
   async handleBarcodeScan(
-    @Request() req: any, 
-    @Body() body: { barcode: string; service_request_id: string; quantity_used: number }
+    @Request() req: any,
+    @Body() body: BarcodeScanDto
   ) {
     const token = req.user.access_token;
     const workerUserId = req.user.user_id; 

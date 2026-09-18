@@ -1,10 +1,17 @@
 import { Controller, Post, Get, Patch, Delete, Body, Param, Query, UseGuards, Request, Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { RolesGuard, Roles } from '@app/common';
+import { WishlistItemDto } from './dto/shop/wishlist-item.dto';
+import { AddToCartDto } from './dto/shop/add-to-cart.dto';
+import { UpdateCartItemDto } from './dto/shop/update-cart-item.dto';
+import { CheckoutDto } from './dto/shop/checkout.dto';
+import { UpdateOrderStatusDto } from './dto/shop/update-order-status.dto';
 
 // No class-level @UseGuards here on purpose: GET /shop/products is a public
 // storefront browse route (guests aren't logged in yet), while every other
 // route below is individually guarded with @UseGuards(RolesGuard) @Roles(4).
+@ApiTags('Shop')
 @Controller('shop')
 export class ShopGatewayController {
   constructor(@Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientProxy) {}
@@ -13,6 +20,11 @@ export class ShopGatewayController {
   // PUBLIC STOREFRONT BROWSE (no auth required)
   // =====================================
   @Get('products')
+  @ApiOperation({ summary: 'Browse the public shop product catalog (no auth required)' })
+  @ApiQuery({ name: 'category', required: false })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'min_price', required: false })
+  @ApiQuery({ name: 'max_price', required: false })
   async getShopProducts(
     @Query('category') category?: string,
     @Query('search') search?: string,
@@ -31,6 +43,8 @@ export class ShopGatewayController {
   @Get('wishlist')
   @UseGuards(RolesGuard)
   @Roles(4)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Fetch the logged-in Pet Owner's wishlist" })
   async getWishlist(@Request() req: any) {
     return this.inventoryClient.send(
       { cmd: 'get_wishlist' },
@@ -41,16 +55,20 @@ export class ShopGatewayController {
   @Post('wishlist')
   @UseGuards(RolesGuard)
   @Roles(4)
-  async addToWishlist(@Request() req: any, @Body('item_id') itemId: string) {
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Add an item to the wishlist' })
+  async addToWishlist(@Request() req: any, @Body() body: WishlistItemDto) {
     return this.inventoryClient.send(
       { cmd: 'add_to_wishlist' },
-      { token: req.user.access_token, ownerId: req.user.user_id, itemId },
+      { token: req.user.access_token, ownerId: req.user.user_id, itemId: body.item_id },
     );
   }
 
   @Delete('wishlist/:item_id')
   @UseGuards(RolesGuard)
   @Roles(4)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Remove an item from the wishlist' })
   async removeFromWishlist(@Request() req: any, @Param('item_id') itemId: string) {
     return this.inventoryClient.send(
       { cmd: 'remove_from_wishlist' },
@@ -64,6 +82,8 @@ export class ShopGatewayController {
   @Get('cart')
   @UseGuards(RolesGuard)
   @Roles(4)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Fetch the logged-in Pet Owner's cart" })
   async getCart(@Request() req: any) {
     return this.inventoryClient.send(
       { cmd: 'get_cart' },
@@ -74,26 +94,32 @@ export class ShopGatewayController {
   @Post('cart')
   @UseGuards(RolesGuard)
   @Roles(4)
-  async addToCart(@Request() req: any, @Body('item_id') itemId: string, @Body('quantity') quantity: number) {
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Add an item to the cart' })
+  async addToCart(@Request() req: any, @Body() body: AddToCartDto) {
     return this.inventoryClient.send(
       { cmd: 'add_to_cart' },
-      { token: req.user.access_token, ownerId: req.user.user_id, itemId, quantity },
+      { token: req.user.access_token, ownerId: req.user.user_id, itemId: body.item_id, quantity: body.quantity },
     );
   }
 
   @Patch('cart/:item_id')
   @UseGuards(RolesGuard)
   @Roles(4)
-  async updateCartItem(@Request() req: any, @Param('item_id') itemId: string, @Body('quantity') quantity: number) {
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Update the quantity of a cart item' })
+  async updateCartItem(@Request() req: any, @Param('item_id') itemId: string, @Body() body: UpdateCartItemDto) {
     return this.inventoryClient.send(
       { cmd: 'update_cart_item' },
-      { token: req.user.access_token, ownerId: req.user.user_id, itemId, quantity },
+      { token: req.user.access_token, ownerId: req.user.user_id, itemId, quantity: body.quantity },
     );
   }
 
   @Delete('cart/:item_id')
   @UseGuards(RolesGuard)
   @Roles(4)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Remove an item from the cart' })
   async removeFromCart(@Request() req: any, @Param('item_id') itemId: string) {
     return this.inventoryClient.send(
       { cmd: 'remove_from_cart' },
@@ -107,16 +133,21 @@ export class ShopGatewayController {
   @Post('checkout')
   @UseGuards(RolesGuard)
   @Roles(4)
-  async checkout(@Request() req: any, @Body('delivery_method') deliveryMethod: string) {
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Check out the Pet Owner's cart into an order" })
+  @ApiResponse({ status: 201, description: 'Order created from cart contents.' })
+  async checkout(@Request() req: any, @Body() body: CheckoutDto) {
     return this.inventoryClient.send(
       { cmd: 'checkout' },
-      { token: req.user.access_token, ownerId: req.user.user_id, deliveryMethod },
+      { token: req.user.access_token, ownerId: req.user.user_id, deliveryMethod: body.delivery_method },
     );
   }
 
   @Get('orders')
   @UseGuards(RolesGuard)
   @Roles(4)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Fetch the logged-in Pet Owner's order history" })
   async getMyOrders(@Request() req: any) {
     return this.inventoryClient.send(
       { cmd: 'get_my_orders' },
@@ -129,10 +160,12 @@ export class ShopGatewayController {
   @Patch('orders/:order_id/status')
   @UseGuards(RolesGuard)
   @Roles(1, 2)
-  async updateOrderStatus(@Request() req: any, @Param('order_id') orderId: string, @Body('status') status: string) {
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Update an order's fulfillment status (staff only)" })
+  async updateOrderStatus(@Request() req: any, @Param('order_id') orderId: string, @Body() body: UpdateOrderStatusDto) {
     return this.inventoryClient.send(
       { cmd: 'update_order_status' },
-      { token: req.user.access_token, orderId, status },
+      { token: req.user.access_token, orderId, status: body.status },
     );
   }
 }

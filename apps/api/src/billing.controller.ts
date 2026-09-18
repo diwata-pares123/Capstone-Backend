@@ -1,7 +1,11 @@
 import { Controller, Get, Patch, Body, Param, UseGuards, Request, Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { RolesGuard, Roles } from '@app/common';
+import { ProcessPaymentDto } from './dto/billing/process-payment.dto';
 
+@ApiTags('Billing')
+@ApiBearerAuth()
 @Controller('billing')
 @UseGuards(RolesGuard)
 export class BillingGatewayController {
@@ -13,6 +17,7 @@ export class BillingGatewayController {
 
   @Get(':service_request_id')
   @Roles(1, 2, 4) // BO, Front Desk, Pet Owner (to view their own bill)
+  @ApiOperation({ summary: 'Compile the final bill for a service request' })
   async compileFinalBill(@Request() req: any, @Param('service_request_id') serviceRequestId: string) {
     return this.billingClient.send(
       { cmd: 'compile_bill' }, 
@@ -25,10 +30,11 @@ export class BillingGatewayController {
 
   @Patch('pay/:service_request_id')
   @Roles(1, 2) // BO and Front Desk (Handles the actual payment)
+  @ApiOperation({ summary: 'Process payment for a bill and close the ITIL ticket' })
   async processPayment(
-    @Request() req: any, 
+    @Request() req: any,
     @Param('service_request_id') serviceRequestId: string,
-    @Body() body: { payment_method: string; amount_tendered: number }
+    @Body() body: ProcessPaymentDto
   ) {
     return this.billingClient.send(
       { cmd: 'pay_bill' },  // FIX: Changed from 'process_payment' to 'pay_bill' to match microservice listener

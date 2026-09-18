@@ -1,7 +1,20 @@
 import { Controller, Post, Patch, Get, Param, Body, Query, UseGuards, Request, Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { RolesGuard, Roles } from '@app/common';
+import { SubmitFeedbackDto } from './dto/qr-tracking/submit-feedback.dto';
+import { DailyActivityDto } from './dto/qr-tracking/daily-activity.dto';
+import { SlaComplianceDto } from './dto/qr-tracking/sla-compliance.dto';
+import { ExecutiveDashboardDto } from './dto/qr-tracking/executive-dashboard.dto';
+import { ScanKennelDto } from './dto/qr-tracking/scan-kennel.dto';
+import { LogActivityDto } from './dto/qr-tracking/log-activity.dto';
+import { UpdateStatusDto } from './dto/qr-tracking/update-status.dto';
+import { CreatePetDto } from './dto/qr-tracking/create-pet.dto';
+import { GenerateQrDto } from './dto/qr-tracking/generate-qr.dto';
+import { CheckInDto } from './dto/qr-tracking/check-in.dto';
 
+@ApiTags('QR Tracking')
+@ApiBearerAuth()
 @Controller() // Base route for absolute precision
 @UseGuards(RolesGuard)
 export class QrGatewayController {
@@ -12,12 +25,15 @@ export class QrGatewayController {
   // =====================================
   @Post('feedback')
   @Roles(1, 2, 4) // Pet Owner
-  async submitFeedback(@Request() req: any, @Body() body: any) {
+  @ApiOperation({ summary: 'Submit feedback for a completed service request' })
+  async submitFeedback(@Request() req: any, @Body() body: SubmitFeedbackDto) {
     return this.qrClient.send({ cmd: 'submit_feedback' }, { token: req.user.access_token, ...body });
   }
 
   @Get('feedback')
   @Roles(1, 2) // Business Owner, Front Desk
+  @ApiOperation({ summary: 'Fetch aggregated feedback for the admin dashboard' })
+  @ApiQuery({ name: 'limit', required: false, example: 50 })
   async getFeedback(@Request() req: any, @Query('limit') limit?: number) {
     return this.qrClient.send({ cmd: 'get_feedback' }, { token: req.user.access_token, limit: limit || 50 });
   }
@@ -27,19 +43,22 @@ export class QrGatewayController {
   // =====================================
   @Post('reports/daily-activity')
   @Roles(1, 2)
-  async getDailyActivity(@Request() req: any, @Body() body: { target_date: string }) {
+  @ApiOperation({ summary: 'Fetch all logged activities/statuses for a specific day' })
+  async getDailyActivity(@Request() req: any, @Body() body: DailyActivityDto) {
     return this.qrClient.send({ cmd: 'get_daily_activity' }, { token: req.user.access_token, target_date: body.target_date });
   }
 
   @Post('reports/sla-compliance')
   @Roles(1, 2)
-  async getSlaCompliance(@Request() req: any, @Body() body: { month: string; year: string }) {
+  @ApiOperation({ summary: 'Calculate monthly ITIL SLA compliance metrics' })
+  async getSlaCompliance(@Request() req: any, @Body() body: SlaComplianceDto) {
     return this.qrClient.send({ cmd: 'get_sla_compliance' }, { token: req.user.access_token, month: body.month, year: body.year });
   }
 
   @Post('dashboard/executive')
   @Roles(1) // Business Owner ONLY
-  async getExecutiveDashboard(@Request() req: any, @Body() body: { month: string; year: string }) {
+  @ApiOperation({ summary: 'Fetch aggregated executive business health metrics' })
+  async getExecutiveDashboard(@Request() req: any, @Body() body: ExecutiveDashboardDto) {
     return this.qrClient.send({ cmd: 'get_executive_dashboard' }, { token: req.user.access_token, month: body.month, year: body.year });
   }
 
@@ -47,56 +66,67 @@ export class QrGatewayController {
   // SPRINT 5 & SPRINT 2 ENDPOINTS
   // =====================================
   @Post('tracking/scan-kennel')
-  @Roles(1, 2, 3) 
-  async scanKennel(@Request() req: any, @Body() body: { kennel_id: string }) {
+  @Roles(1, 2, 3)
+  @ApiOperation({ summary: 'Resolve a scanned kennel QR to the assigned pet/owner/service request' })
+  async scanKennel(@Request() req: any, @Body() body: ScanKennelDto) {
     return this.qrClient.send({ cmd: 'scan_kennel' }, { token: req.user.access_token, ...body });
   }
 
   @Post('tracking/activity')
-  @Roles(1, 2, 3) 
-  async logActivity(@Request() req: any, @Body() body: any) {
+  @Roles(1, 2, 3)
+  @ApiOperation({ summary: 'Log a quick-tap staff activity (e.g. Fed, Potty Break)' })
+  async logActivity(@Request() req: any, @Body() body: LogActivityDto) {
     return this.qrClient.send({ cmd: 'log_activity' }, { token: req.user.access_token, ...body });
   }
 
   @Patch('tracking/status')
-  @Roles(1, 2, 3) 
-  async updateStatus(@Request() req: any, @Body() body: { service_request_id: string; new_status: string }) {
+  @Roles(1, 2, 3)
+  @ApiOperation({ summary: 'Update the ITIL pipeline status of a service request' })
+  async updateStatus(@Request() req: any, @Body() body: UpdateStatusDto) {
     return this.qrClient.send({ cmd: 'update_status' }, { token: req.user.access_token, ...body });
   }
 
   @Get('tracking/feed/:pet_id')
-  @Roles(1, 2, 4) 
+  @Roles(1, 2, 4)
+  @ApiOperation({ summary: "Fetch a pet's historical activity feed" })
   async getActivityFeed(@Request() req: any, @Param('pet_id') petId: string) {
     return this.qrClient.send({ cmd: 'get_activity_feed' }, { token: req.user.access_token, pet_id: petId });
   }
 
   @Post('qr-tracking/core/pets') // Preserving your exact gap-fix path from earlier
   @Roles(1, 2, 4)
-  async createPet(@Request() req: any, @Body() petData: any) {
+  @ApiOperation({ summary: 'Create a new pet profile' })
+  @ApiResponse({ status: 201, description: 'Pet profile created successfully.' })
+  async createPet(@Request() req: any, @Body() petData: CreatePetDto) {
     return this.qrClient.send({ cmd: 'create_pet' }, { token: req.user.access_token, ownerId: req.user.user_id, ...petData });
   }
 
   @Get('qr-tracking/core/pets') // GAP FIX: list the logged-in Pet Owner's own pets (real UUIDs)
   @Roles(1, 2, 4)
+  @ApiOperation({ summary: "Fetch the logged-in Pet Owner's own pets" })
   async getMyPets(@Request() req: any) {
     return this.qrClient.send({ cmd: 'get_my_pets' }, { token: req.user.access_token, ownerId: req.user.user_id });
   }
 
   @Post('tracking/generate')
   @Roles(1, 2)
-  async generateQr(@Request() req: any, @Body('pet_id') petId: string) {
-    return this.qrClient.send({ cmd: 'generate_qr' }, { token: req.user.access_token, petId });
+  @ApiOperation({ summary: 'Generate a QR code for a pet' })
+  @ApiResponse({ status: 201, description: 'QR string and code URL generated.' })
+  async generateQr(@Request() req: any, @Body() body: GenerateQrDto) {
+    return this.qrClient.send({ cmd: 'generate_qr' }, { token: req.user.access_token, petId: body.pet_id });
   }
 
   @Get('tracking/lookup/:qr_string')
   @Roles(1, 2, 3)
+  @ApiOperation({ summary: 'Look up a pet profile by scanned QR string' })
   async lookupQr(@Request() req: any, @Param('qr_string') qrString: string) {
     return this.qrClient.send({ cmd: 'lookup_qr' }, { token: req.user.access_token, qrString });
   }
 
   @Post('tracking/check-in')
   @Roles(1, 2)
-  async processCheckIn(@Request() req: any, @Body('qr_string') qrString: string, @Body('service_request_id') serviceRequestId: string) {
-    return this.qrClient.send({ cmd: 'process_check_in' }, { token: req.user.access_token, qrString, serviceRequestId });
+  @ApiOperation({ summary: 'Process end-to-end master check-in for a pet' })
+  async processCheckIn(@Request() req: any, @Body() body: CheckInDto) {
+    return this.qrClient.send({ cmd: 'process_check_in' }, { token: req.user.access_token, qrString: body.qr_string, serviceRequestId: body.service_request_id });
   }
 }
