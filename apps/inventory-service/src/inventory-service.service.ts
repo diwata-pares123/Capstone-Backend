@@ -27,7 +27,10 @@ export class InventoryServiceService {
       name: item_name,
       type: category,
       stock_quantity: stock_quantity,
-      low_stock_threshold: reorder_level,
+      // GAP FIX: low_stock_threshold is NOT NULL with no DB default; reorder_level
+      // was documented as optional but had no fallback, crashing every omitted call.
+      // 5 matches the value already used on every existing catalog item.
+      low_stock_threshold: reorder_level ?? 5,
       price: unit_price
     };
     // Shop-facing fields (GAP FIX) — optional, only set if the caller provided them
@@ -146,7 +149,7 @@ export class InventoryServiceService {
   // =====================================
   async deductInventory(payload: { barcode: string; quantity_used: number; service_request_id?: string; token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { barcode, quantity_used, service_request_id } = payload;
+    const { barcode, quantity_used } = payload;
 
     // 1. Fetch Item (Added low_stock_threshold to select)
     const { data: item, error: fetchError } = await client
@@ -175,30 +178,14 @@ export class InventoryServiceService {
 
     if (updateError) throw new RpcException(updateError.message);
 
-    // 3. Log to Deduction Report
-    const { error: reportError } = await client
-      .schema('inventory')
-      .from('deduction_report')
-      .insert([{
-        item_id: item.item_id,
-        quantity_deducted: quantity_used,
-        service_request_id: service_request_id || null
-      }]);
-      
-    if (reportError) console.warn('Failed to insert deduction report:', reportError.message);
-
-    // 4. Trigger Low Stock Alert if Threshold is breached
-    if (newStock <= item.low_stock_threshold) {
-      const { error: alertError } = await client
-        .schema('inventory')
-        .from('low_stock_alerts')
-        .insert([{
-          item_id: item.item_id,
-          current_stock: newStock
-        }]);
-        
-      if (alertError) console.warn('Failed to insert low stock alert:', alertError.message);
-    }
+    // GAP FIX: both deduction_report and low_stock_alerts are database VIEWS
+    // (confirmed via pg_views) — deduction_report is computed live from
+    // billing.billing_items joined through service_requests/bookings, and
+    // low_stock_alerts is computed live from inventory.inventory's own
+    // stock_quantity/low_stock_threshold columns. Neither is an insertable
+    // log table; the manual inserts that used to live here always failed
+    // silently (wrong/nonexistent columns) and did nothing — both views
+    // already reflect this deduction automatically on their next read.
 
     return {
       item_id: item.item_id,
@@ -209,73 +196,32 @@ export class InventoryServiceService {
   }
 
   // =====================================
-  // UPDATED: Deduction Report (Now targets 'deduction_report' table)
+  // GAP FIX: deduction_report is a database VIEW (confirmed via pg_views)
+  // that pre-aggregates billing.billing_items by month, already joined
+  // through service_requests/bookings to inventory items — it groups by
+  // booking_period ('YYYY-MM'), not an exact date range, so this now takes
+  // month/year instead of startDate/endDate to match the view's real grain
+  // (same shape as the Executive Dashboard / SLA Compliance endpoints).
   // =====================================
-  async getDeductionReport(payload: { startDate: string; endDate: string; token: string }) {
+  async getDeductionReport(payload: { month: string; year: string; token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    
-    const startRange = `${payload.startDate}T00:00:00.000Z`;
-    const endRange = `${payload.endDate}T23:59:59.999Z`;
 
-    // 1. Fetch from the actual deduction report table instead of billing
-    const { data: reportedItems, error: reportError } = await client
+    const bookingPeriod = `${payload.year}-${String(payload.month).padStart(2, '0')}`;
+
+    const { data, error } = await client
       .schema('inventory')
       .from('deduction_report')
-      .select('item_id, quantity_deducted') 
-      .gte('created_at', startRange)
-      .lte('created_at', endRange);
+      .select('item_name, item_category, total_quantity_consumed, total_revenue_generated')
+      .eq('booking_period', bookingPeriod)
+      .order('total_quantity_consumed', { ascending: false });
 
-    if (reportError) throw new RpcException(reportError.message);
-    
-    if (!reportedItems || reportedItems.length === 0) {
-      return { 
-        success: true, 
-        period: `${payload.startDate} to ${payload.endDate}`, 
-        total_unique_items_used: 0,
-        data: [] 
-      };
-    }
-
-    // 2. Extract unique Item IDs
-    const itemIds = [...new Set(reportedItems.map(b => b.item_id))];
-
-    // 3. Fetch inventory names separately (Maintains your No-FK Compliance)
-    const { data: inventoryData, error: invError } = await client
-      .schema('inventory')
-      .from('inventory')
-      .select('item_id, name')
-      .in('item_id', itemIds);
-
-    if (invError) throw new RpcException(invError.message);
-
-    const itemNamesMap = new Map(inventoryData.map(i => [i.item_id, i.name]));
-
-    // 4. Aggregate usage in JS Memory
-    const usageMap = new Map();
-    
-    reportedItems.forEach((row: any) => {
-      const itemId = row.item_id;
-      const qty = row.quantity_deducted || 1; 
-      const itemName = itemNamesMap.get(itemId) || 'Unknown Item';
-
-      if (usageMap.has(itemId)) {
-        usageMap.get(itemId).total_quantity_deducted += qty; 
-      } else {
-        usageMap.set(itemId, {
-          item_id: itemId,
-          item_name: itemName,
-          total_quantity_deducted: qty
-        });
-      }
-    });
-
-    const sortedData = Array.from(usageMap.values()).sort((a: any, b: any) => b.total_quantity_deducted - a.total_quantity_deducted);
+    if (error) throw new RpcException(error.message);
 
     return {
       success: true,
-      period: `${payload.startDate} to ${payload.endDate}`,
-      total_unique_items_used: usageMap.size,
-      data: sortedData
+      period: bookingPeriod,
+      total_unique_items_used: data?.length || 0,
+      data: data || []
     };
   }
 

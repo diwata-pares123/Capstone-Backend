@@ -18,8 +18,13 @@ export class BookingController {
   
   // ✅ FIXED: No longer using mocked fake data. Now calls the actual database check!
   @MessagePattern({ cmd: 'check_slot_availability' })
-  async handleCheckAvailability(@Payload() data: { token: string; date: string; time: string; serviceType: string }) {
+  async handleCheckAvailability(@Payload() data: { token: string; date: string; serviceType: string }) {
     return this.bookingService.checkSlotAvailability(data);
+  }
+
+  @MessagePattern({ cmd: 'check_kennel_availability' })
+  async handleCheckKennelAvailability(@Payload() data: { token: string }) {
+    return this.bookingService.checkKennelAvailability(data);
   }
 
   @MessagePattern({ cmd: 'submit_booking' })

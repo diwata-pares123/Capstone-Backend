@@ -53,8 +53,12 @@ export class BookingService {
   // =====================================
 
   // ✅ NEW: Translates Candice's "Query 1: Slot Availability Check" into backend code
-  async checkSlotAvailability(payload: { token: string; date: string; time: string; serviceType: string }) {
+  // Business hours confirmed by Aeus: 9am-6pm, 1-hour slots (last slot 17:00 so
+  // a service has room to run before close). Update this list if hours change.
+  async checkSlotAvailability(payload: { token: string; date: string; serviceType: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
+
+    const BUSINESS_HOUR_SLOTS = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
 
     // Map frontend string to Candice's integer ID
     const serviceTypeMap: { [key: string]: number } = {
@@ -63,27 +67,59 @@ export class BookingService {
     };
     const serviceTypeId = serviceTypeMap[payload.serviceType] || 1;
 
-    // Supabase query matching Candice's exact WHERE clauses
+    // Fetch every already-booked time for this date + service type
     const { data, error } = await client
       .schema('booking')
       .from('bookings')
-      .select('booking_id, status')
+      .select('appointment_time')
       .eq('booking_date', payload.date)
-      .eq('appointment_time', payload.time)
       .eq('service_type_id', serviceTypeId)
       .in('status', ['pending', 'confirmed', 'in_progress']); // Blocks active conflicting bookings
 
     if (error) throw new RpcException(error.message);
 
-    // If no conflicts are returned, the slot is available!
-    const isAvailable = data.length === 0;
+    const bookedTimes = new Set((data || []).map((row: any) => String(row.appointment_time).slice(0, 5)));
+    const availableSlots = BUSINESS_HOUR_SLOTS.filter((slot) => !bookedTimes.has(slot));
 
     return {
       success: true,
       date: payload.date,
-      time: payload.time,
       service_type: payload.serviceType,
-      is_available: isAvailable
+      available_slots: availableSlots
+    };
+  }
+
+  // GAP FIX: Gateway route already existed but the microservice never had a
+  // handler for this cmd. Kennel data lives in core.kennels (same table the
+  // QR Tracking service already reads/writes for check-in and kennel scans).
+  async checkKennelAvailability(payload: { token: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data, error } = await client
+      .schema('core')
+      .from('kennels')
+      .select('animal_type, status');
+
+    if (error) throw new RpcException(error.message);
+
+    const rows = data || [];
+    const totalKennels = rows.length;
+    const occupiedCount = rows.filter((k: any) => k.status === 'occupied').length;
+    const availableCount = rows.filter((k: any) => k.status === 'available').length;
+
+    const breakdown: { [type: string]: { total: number; available: number } } = {};
+    for (const row of rows) {
+      const type = row.animal_type ? `${row.animal_type}s` : 'unknown';
+      if (!breakdown[type]) breakdown[type] = { total: 0, available: 0 };
+      breakdown[type].total += 1;
+      if (row.status === 'available') breakdown[type].available += 1;
+    }
+
+    return {
+      total_kennels: totalKennels,
+      occupied_count: occupiedCount,
+      available_count: availableCount,
+      breakdown
     };
   }
 
@@ -177,17 +213,15 @@ export class BookingService {
 
     if (bookingError) throw new RpcException(bookingError.message);
 
-    // 2. ITIL 4 TRIGGER: Generate the Service Request stub in qr_tracking schema
+    // 2. ITIL 4 TRIGGER: A Postgres trigger (trigger_create_service_request_on_confirm,
+    // firing on booking.bookings UPDATE) already auto-creates the Service Request stub
+    // in qr_tracking.service_requests the instant status flips to 'confirmed' above —
+    // fetch the row it made instead of inserting our own, which always collided with it.
     const { data: requestData, error: requestError } = await client
       .schema('qr_tracking')
       .from('service_requests')
-      .insert({
-        booking_id: bookingUpdate.booking_id,
-        pet_id: bookingUpdate.pet_id,
-        owner_id: bookingUpdate.owner_id, 
-        status: 'pending_arrival' // Sets it up for Sprint 5 check-in!
-      })
       .select()
+      .eq('booking_id', bookingUpdate.booking_id)
       .single();
 
     if (requestError) throw new RpcException(requestError.message);

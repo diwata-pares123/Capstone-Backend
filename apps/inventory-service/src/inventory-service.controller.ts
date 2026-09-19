@@ -37,7 +37,7 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'get_deduction_report' })
-  async getDeductionReport(@Payload() data: { startDate: string; endDate: string; token: string }) {
+  async getDeductionReport(@Payload() data: { month: string; year: string; token: string }) {
     return this.inventoryService.getDeductionReport(data);
   }
 

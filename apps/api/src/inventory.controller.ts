@@ -17,7 +17,7 @@ export class InventoryGatewayController {
   // POST /api/inventory/report/usage -> Explicitly mapped to match the exact contract
   @Post('report/usage')
   @Roles(1, 2) // Business Owner and Front Desk managers
-  @ApiOperation({ summary: 'Fetch aggregated inventory deduction usage over a date range' })
+  @ApiOperation({ summary: 'Fetch aggregated inventory deduction usage for a given month' })
   async getUsageReport(
     @Request() req: any,
     @Body() body: UsageReportDto
@@ -27,7 +27,7 @@ export class InventoryGatewayController {
 
     return this.inventoryClient.send(
       { cmd: 'get_deduction_report' },
-      { token: jwtToken, startDate: body.start_date, endDate: body.end_date }
+      { token: jwtToken, month: body.month, year: body.year }
     );
   }
 
@@ -89,17 +89,17 @@ export class InventoryGatewayController {
 
   @Get('report')
   @Roles(1)
-  @ApiOperation({ summary: 'Fetch inventory deduction report via query params' })
-  @ApiQuery({ name: 'start_date', example: '2026-08-01' })
-  @ApiQuery({ name: 'end_date', example: '2026-08-31' })
+  @ApiOperation({ summary: 'Fetch inventory deduction report for a given month via query params' })
+  @ApiQuery({ name: 'month', example: '08' })
+  @ApiQuery({ name: 'year', example: '2026' })
   async getDeductionReport(
     @Request() req: any,
-    @Query('start_date') startDate: string,
-    @Query('end_date') endDate: string
+    @Query('month') month: string,
+    @Query('year') year: string
   ) {
     return this.inventoryClient.send(
       { cmd: 'get_deduction_report' },
-      { token: req.user.access_token, startDate, endDate }
+      { token: req.user.access_token, month, year }
     );
   }
 }

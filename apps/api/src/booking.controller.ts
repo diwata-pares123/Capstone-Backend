@@ -36,8 +36,8 @@ export class BookingGatewayController {
   @Get('kennels/availability')
   @Roles(1, 2)
   @ApiOperation({ summary: 'Check current kennel occupancy/availability counts' })
-  async checkAvailability() {
-    return this.bookingClient.send({ cmd: 'check_kennel_availability' }, {});
+  async checkAvailability(@Request() req: any) {
+    return this.bookingClient.send({ cmd: 'check_kennel_availability' }, { token: req.user.access_token });
   }
 
   // =====================================
@@ -48,8 +48,8 @@ export class BookingGatewayController {
   @ApiOperation({ summary: 'Check available time slots for a given date and service type' })
   @ApiQuery({ name: 'date', example: '2026-06-20' })
   @ApiQuery({ name: 'service_type', example: 'grooming' })
-  async checkSlotAvailability(@Query('date') date: string, @Query('service_type') serviceType: string) {
-    return this.bookingClient.send({ cmd: 'check_slot_availability' }, { date, serviceType });
+  async checkSlotAvailability(@Request() req: any, @Query('date') date: string, @Query('service_type') serviceType: string) {
+    return this.bookingClient.send({ cmd: 'check_slot_availability' }, { token: req.user.access_token, date, serviceType });
   }
 
   @Post('submit')
