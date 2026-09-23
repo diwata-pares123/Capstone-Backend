@@ -1,10 +1,11 @@
 import { Controller, Post, Get, Patch, Body, Param, Query, UseGuards, Request, Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
-import { RolesGuard, Roles } from '@app/common';
+import { RolesGuard, Roles, ConfirmationGuard, RequiresConfirmation } from '@app/common';
 import { SubmitWaiverDto } from './dto/booking/submit-waiver.dto';
 import { SubmitBookingDto } from './dto/booking/submit-booking.dto';
 import { RescheduleBookingDto } from './dto/booking/reschedule-booking.dto';
+import { ConfirmActionDto } from './dto/shared/confirm-action.dto';
 
 @ApiTags('Booking')
 @ApiBearerAuth()
@@ -94,8 +95,10 @@ export class BookingGatewayController {
 
   @Patch('manage/:booking_id/cancel')
   @Roles(1, 2, 4)
-  @ApiOperation({ summary: 'Cancel a booking' })
-  async cancelBooking(@Request() req: any, @Param('booking_id') bookingId: string) {
+  @UseGuards(ConfirmationGuard)
+  @RequiresConfirmation()
+  @ApiOperation({ summary: 'Cancel a booking. Requires "confirmed": true in the body.' })
+  async cancelBooking(@Request() req: any, @Param('booking_id') bookingId: string, @Body() _body: ConfirmActionDto) {
     return this.bookingClient.send(
       { cmd: 'cancel_booking' },
       { token: req.user.access_token, bookingId }

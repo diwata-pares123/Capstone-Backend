@@ -1,7 +1,7 @@
 import { Controller, Post, Get, Patch, Delete, Body, Param, Query, UseGuards, Request, Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
-import { RolesGuard, Roles } from '@app/common';
+import { RolesGuard, Roles, ConfirmationGuard, RequiresConfirmation } from '@app/common';
 import { WishlistItemDto } from './dto/shop/wishlist-item.dto';
 import { AddToCartDto } from './dto/shop/add-to-cart.dto';
 import { UpdateCartItemDto } from './dto/shop/update-cart-item.dto';
@@ -131,10 +131,11 @@ export class ShopGatewayController {
   // CHECKOUT & ORDERS (Pet Owner only)
   // =====================================
   @Post('checkout')
-  @UseGuards(RolesGuard)
+  @UseGuards(RolesGuard, ConfirmationGuard)
   @Roles(4)
+  @RequiresConfirmation()
   @ApiBearerAuth()
-  @ApiOperation({ summary: "Check out the Pet Owner's cart into an order" })
+  @ApiOperation({ summary: "Check out the Pet Owner's cart into an order. Requires \"confirmed\": true in the body." })
   @ApiResponse({ status: 201, description: 'Order created from cart contents.' })
   async checkout(@Request() req: any, @Body() body: CheckoutDto) {
     return this.inventoryClient.send(

@@ -1,7 +1,7 @@
 import { Controller, Get, Patch, Body, Param, UseGuards, Request, Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { RolesGuard, Roles } from '@app/common';
+import { RolesGuard, Roles, ConfirmationGuard, RequiresConfirmation } from '@app/common';
 import { ProcessPaymentDto } from './dto/billing/process-payment.dto';
 
 @ApiTags('Billing')
@@ -30,7 +30,9 @@ export class BillingGatewayController {
 
   @Patch('pay/:service_request_id')
   @Roles(1, 2) // BO and Front Desk (Handles the actual payment)
-  @ApiOperation({ summary: 'Process payment for a bill and close the ITIL ticket' })
+  @UseGuards(ConfirmationGuard)
+  @RequiresConfirmation()
+  @ApiOperation({ summary: 'Process payment for a bill and close the ITIL ticket. Requires "confirmed": true in the body.' })
   async processPayment(
     @Request() req: any,
     @Param('service_request_id') serviceRequestId: string,
