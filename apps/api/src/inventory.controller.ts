@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Patch, Body, Param, UseGuards, Request, Inject, Query } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Delete, Body, Param, UseGuards, Request, Inject, Query } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { RolesGuard, Roles } from '@app/common';
@@ -6,6 +6,8 @@ import { UsageReportDto } from './dto/inventory/usage-report.dto';
 import { RegisterProductDto } from './dto/inventory/register-product.dto';
 import { UpdateProductDto } from './dto/inventory/update-product.dto';
 import { RestockItemDto } from './dto/inventory/restock-item.dto';
+import { CreateServiceSupplyDto } from './dto/inventory/create-service-supply.dto';
+import { UpdateServiceSupplyDto } from './dto/inventory/update-service-supply.dto';
 
 @ApiTags('Inventory')
 @ApiBearerAuth()
@@ -100,6 +102,68 @@ export class InventoryGatewayController {
     return this.inventoryClient.send(
       { cmd: 'get_deduction_report' },
       { token: req.user.access_token, month, year }
+    );
+  }
+
+  // =====================================
+  // GAP FIX: Service-type-supply mapping (Business Owner only) — defines
+  // which inventory items a service type consumes and how many bookings
+  // one unit lasts. Powers the predictive shortage projection below.
+  // =====================================
+  @Get('service-supplies')
+  @Roles(1)
+  @ApiOperation({ summary: 'List all service-type-to-supply mappings' })
+  async getServiceSupplies(@Request() req: any) {
+    return this.inventoryClient.send(
+      { cmd: 'get_service_supplies' },
+      { token: req.user.access_token }
+    );
+  }
+
+  @Post('service-supplies')
+  @Roles(1)
+  @ApiOperation({ summary: 'Define a new service-type-to-supply mapping' })
+  @ApiResponse({ status: 201, description: 'Mapping created.' })
+  async createServiceSupply(@Request() req: any, @Body() body: CreateServiceSupplyDto) {
+    return this.inventoryClient.send(
+      { cmd: 'create_service_supply' },
+      { token: req.user.access_token, ...body }
+    );
+  }
+
+  @Patch('service-supplies/:mapping_id')
+  @Roles(1)
+  @ApiOperation({ summary: "Update a mapping's uses_per_item" })
+  async updateServiceSupply(@Request() req: any, @Param('mapping_id') mappingId: string, @Body() body: UpdateServiceSupplyDto) {
+    return this.inventoryClient.send(
+      { cmd: 'update_service_supply' },
+      { token: req.user.access_token, mapping_id: mappingId, ...body }
+    );
+  }
+
+  @Delete('service-supplies/:mapping_id')
+  @Roles(1)
+  @ApiOperation({ summary: 'Remove a service-type-to-supply mapping' })
+  async deleteServiceSupply(@Request() req: any, @Param('mapping_id') mappingId: string) {
+    return this.inventoryClient.send(
+      { cmd: 'delete_service_supply' },
+      { token: req.user.access_token, mapping_id: mappingId }
+    );
+  }
+
+  // =====================================
+  // GAP FIX: Predictive stock projection — flags items likely to run
+  // short based on upcoming booking demand, instead of only reacting
+  // once current stock crosses the fixed low_stock_threshold.
+  // =====================================
+  @Get('projected-shortages')
+  @Roles(1, 2)
+  @ApiOperation({ summary: 'Project which items are likely to run short based on upcoming booking demand' })
+  @ApiQuery({ name: 'lookahead_days', required: false, example: 7 })
+  async getProjectedShortages(@Request() req: any, @Query('lookahead_days') lookaheadDays?: string) {
+    return this.inventoryClient.send(
+      { cmd: 'get_projected_shortages' },
+      { token: req.user.access_token, lookaheadDays: lookaheadDays ? Number(lookaheadDays) : undefined }
     );
   }
 }

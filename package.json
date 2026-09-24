@@ -39,6 +39,7 @@
     "@nestjs/microservices": "^11.1.21",
     "@nestjs/platform-express": "^11.0.1",
     "@nestjs/swagger": "^11.2.6",
+    "@nestjs/throttler": "^6.7.0",
     "@supabase/supabase-js": "^2.100.1",
     "axios": "^1.15.2",
     "class-transformer": "0.5.1",

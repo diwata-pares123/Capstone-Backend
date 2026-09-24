@@ -98,4 +98,32 @@ export class InventoryServiceController {
   async updateOrderStatus(@Payload() data: { token: string; orderId: string; status: string }) {
     return this.inventoryService.updateOrderStatus(data);
   }
+
+  // =====================================
+  // GAP FIX: Service-type-supply mapping + predictive shortage projection
+  // =====================================
+  @MessagePattern({ cmd: 'get_service_supplies' })
+  async getServiceSupplies(@Payload() data: { token: string }) {
+    return this.inventoryService.getServiceSupplies(data);
+  }
+
+  @MessagePattern({ cmd: 'create_service_supply' })
+  async createServiceSupply(@Payload() data: { token: string; service_type: string; item_id: string; uses_per_item: number }) {
+    return this.inventoryService.createServiceSupply(data);
+  }
+
+  @MessagePattern({ cmd: 'update_service_supply' })
+  async updateServiceSupply(@Payload() data: { token: string; mapping_id: string; uses_per_item: number }) {
+    return this.inventoryService.updateServiceSupply(data);
+  }
+
+  @MessagePattern({ cmd: 'delete_service_supply' })
+  async deleteServiceSupply(@Payload() data: { token: string; mapping_id: string }) {
+    return this.inventoryService.deleteServiceSupply(data);
+  }
+
+  @MessagePattern({ cmd: 'get_projected_shortages' })
+  async getProjectedShortages(@Payload() data: { token: string; lookaheadDays?: number }) {
+    return this.inventoryService.getProjectedShortages(data);
+  }
 }

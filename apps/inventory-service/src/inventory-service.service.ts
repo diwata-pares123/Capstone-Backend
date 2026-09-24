@@ -575,4 +575,177 @@ export class InventoryServiceService {
 
     return { success: true, order_id: data.order_id, status: data.status, message: 'Order status updated.' };
   }
+
+  // =====================================
+  // GAP FIX: Service-type-to-supply mapping (Business Owner only) — lets the
+  // owner define which inventory items a given service type consumes, and
+  // how many bookings one unit of that item lasts. Powers the predictive
+  // shortage projection below. No mapping ever hardcoded here — starts
+  // empty, entirely owner-defined and maintained over time.
+  // =====================================
+  private static readonly SERVICE_TYPE_MAP: { [key: string]: number } = {
+    grooming: 1, boarding: 2, daycare: 3,
+    training: 4, vet_consultations: 5, essentials: 6,
+  };
+  private static readonly SERVICE_TYPE_NAMES: { [id: number]: string } =
+    Object.fromEntries(Object.entries(InventoryServiceService.SERVICE_TYPE_MAP).map(([k, v]) => [v, k]));
+
+  async getServiceSupplies(payload: { token: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: mappings, error } = await client
+      .schema('inventory')
+      .from('service_type_supplies')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error) throw new RpcException(error.message);
+
+    const itemIds = [...new Set((mappings || []).map((m: any) => m.item_id))];
+    let itemNamesMap = new Map<string, string>();
+    if (itemIds.length > 0) {
+      const { data: items, error: itemsError } = await client
+        .schema('inventory')
+        .from('inventory')
+        .select('item_id, name')
+        .in('item_id', itemIds);
+      if (itemsError) throw new RpcException(itemsError.message);
+      itemNamesMap = new Map((items || []).map((i: any) => [i.item_id, i.name]));
+    }
+
+    const resolved = (mappings || []).map((m: any) => ({
+      mapping_id: m.mapping_id,
+      service_type: InventoryServiceService.SERVICE_TYPE_NAMES[m.service_type_id] || String(m.service_type_id),
+      item_id: m.item_id,
+      item_name: itemNamesMap.get(m.item_id) || 'Unknown Item',
+      uses_per_item: m.uses_per_item,
+    }));
+
+    return { success: true, data: resolved };
+  }
+
+  async createServiceSupply(payload: { token: string; service_type: string; item_id: string; uses_per_item: number }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const serviceTypeId = InventoryServiceService.SERVICE_TYPE_MAP[payload.service_type];
+    if (!serviceTypeId) {
+      throw new RpcException(`service_type must be one of: ${Object.keys(InventoryServiceService.SERVICE_TYPE_MAP).join(', ')}`);
+    }
+
+    const { data, error } = await client
+      .schema('inventory')
+      .from('service_type_supplies')
+      .insert({ service_type_id: serviceTypeId, item_id: payload.item_id, uses_per_item: payload.uses_per_item })
+      .select('mapping_id')
+      .single();
+
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, mapping_id: data.mapping_id, message: 'Mapping created.' };
+  }
+
+  async updateServiceSupply(payload: { token: string; mapping_id: string; uses_per_item: number }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data, error } = await client
+      .schema('inventory')
+      .from('service_type_supplies')
+      .update({ uses_per_item: payload.uses_per_item, updated_at: new Date().toISOString() })
+      .eq('mapping_id', payload.mapping_id)
+      .select()
+      .single();
+
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException('Mapping not found.');
+
+    return { success: true, message: 'Mapping updated.' };
+  }
+
+  async deleteServiceSupply(payload: { token: string; mapping_id: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { error } = await client
+      .schema('inventory')
+      .from('service_type_supplies')
+      .delete()
+      .eq('mapping_id', payload.mapping_id);
+
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, message: 'Mapping removed.' };
+  }
+
+  // =====================================
+  // GAP FIX: Predictive stock projection — proactively flags items likely
+  // to run short based on upcoming booking demand, instead of only
+  // reacting once current stock crosses the fixed low_stock_threshold.
+  // Pure deterministic math (sum future demand, compare to current stock),
+  // reads booking.bookings directly (same cross-schema pattern already
+  // used elsewhere in this codebase, e.g. booking.service.ts reading
+  // qr_tracking) — no FK, resolved entirely in application code.
+  // =====================================
+  async getProjectedShortages(payload: { token: string; lookaheadDays?: number }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const lookaheadDays = payload.lookaheadDays || 7;
+
+    const { data: mappings, error: mappingsError } = await client
+      .schema('inventory')
+      .from('service_type_supplies')
+      .select('*');
+    if (mappingsError) throw new RpcException(mappingsError.message);
+
+    if (!mappings || mappings.length === 0) {
+      return { success: true, lookahead_days: lookaheadDays, data: [] };
+    }
+
+    const itemIds = [...new Set(mappings.map((m: any) => m.item_id))];
+    const { data: items, error: itemsError } = await client
+      .schema('inventory')
+      .from('inventory')
+      .select('item_id, name, stock_quantity')
+      .in('item_id', itemIds);
+    if (itemsError) throw new RpcException(itemsError.message);
+    const itemsMap = new Map((items || []).map((i: any) => [i.item_id, i]));
+
+    const today = new Date();
+    const endDate = new Date(today);
+    endDate.setDate(endDate.getDate() + lookaheadDays);
+    const startStr = today.toISOString().slice(0, 10);
+    const endStr = endDate.toISOString().slice(0, 10);
+
+    const { data: upcomingBookings, error: bookingsError } = await client
+      .schema('booking')
+      .from('bookings')
+      .select('service_type_id')
+      .gte('booking_date', startStr)
+      .lte('booking_date', endStr)
+      .in('status', ['pending', 'confirmed']);
+    if (bookingsError) throw new RpcException(bookingsError.message);
+
+    const bookingCountByServiceType = new Map<number, number>();
+    (upcomingBookings || []).forEach((b: any) => {
+      bookingCountByServiceType.set(b.service_type_id, (bookingCountByServiceType.get(b.service_type_id) || 0) + 1);
+    });
+
+    const results = mappings.map((m: any) => {
+      const item = itemsMap.get(m.item_id);
+      const upcomingCount = bookingCountByServiceType.get(m.service_type_id) || 0;
+      const projectedConsumption = m.uses_per_item > 0 ? upcomingCount / m.uses_per_item : 0;
+      const currentStock = item?.stock_quantity ?? 0;
+      const projectedRemainingStock = Math.round((currentStock - projectedConsumption) * 100) / 100;
+
+      return {
+        item_id: m.item_id,
+        item_name: item?.name || 'Unknown Item',
+        service_type: InventoryServiceService.SERVICE_TYPE_NAMES[m.service_type_id] || String(m.service_type_id),
+        current_stock: currentStock,
+        upcoming_bookings: upcomingCount,
+        uses_per_item: m.uses_per_item,
+        projected_consumption: Math.round(projectedConsumption * 100) / 100,
+        projected_remaining_stock: projectedRemainingStock,
+        at_risk: projectedRemainingStock < 0,
+      };
+    });
+
+    return { success: true, lookahead_days: lookaheadDays, data: results };
+  }
 }

@@ -21,7 +21,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
     403: 'FORBIDDEN',
     404: 'NOT_FOUND',
     409: 'CONFLICT',
+    429: 'RATE_LIMITED',
   };
+
+  // Unlike most 4xx errors, a rate-limited request should be retried after
+  // backing off — retrying an auth/validation failure without changing
+  // anything won't help, but retrying after a 429 genuinely can.
+  private static readonly RETRYABLE_STATUSES = new Set([429]);
 
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
@@ -51,7 +57,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         ...baseBody,
         success: false,
         error_code: errorCode,
-        retryable: false,
+        retryable: AllExceptionsFilter.RETRYABLE_STATUSES.has(status),
       });
       return;
     }

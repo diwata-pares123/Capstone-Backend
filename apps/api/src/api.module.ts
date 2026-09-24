@@ -2,6 +2,9 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { ClientsModule, Transport } from '@nestjs/microservices';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { APP_GUARD } from '@nestjs/core';
+import { CustomThrottlerGuard } from './guards/custom-throttler.guard';
 import { ApiController } from './api.controller';
 import { QrGatewayController } from './qr-tracking.controller';
 import { BookingGatewayController } from './booking.controller';
@@ -21,6 +24,13 @@ import { ShopGatewayController } from './shop.controller';
       envFilePath: ['.env.local', '.env'],
       cache: true,
     }),
+    ThrottlerModule.forRoot([
+      {
+        name: 'default',
+        ttl: 60000, // 1 minute window
+        limit: 100, // 100 requests per window per tracked key
+      },
+    ]),
     AuthModule,
     ClientsModule.register([
       { name: 'QR_SERVICE', transport: Transport.TCP, options: { host: process.env.QR_SERVICE_HOST || '127.0.0.1', port: 3002 } },
@@ -39,6 +49,9 @@ import { ShopGatewayController } from './shop.controller';
     PosGatewayController,       // FIX: Updated class name
     ShopGatewayController
   ],
-  providers: [ApiService],
+  providers: [
+    ApiService,
+    { provide: APP_GUARD, useClass: CustomThrottlerGuard },
+  ],
 })
 export class ApiModule {}
