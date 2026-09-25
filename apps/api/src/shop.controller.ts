@@ -7,6 +7,7 @@ import { AddToCartDto } from './dto/shop/add-to-cart.dto';
 import { UpdateCartItemDto } from './dto/shop/update-cart-item.dto';
 import { CheckoutDto } from './dto/shop/checkout.dto';
 import { UpdateOrderStatusDto } from './dto/shop/update-order-status.dto';
+import { ConfirmActionDto } from './dto/shared/confirm-action.dto';
 
 // No class-level @UseGuards here on purpose: GET /shop/products is a public
 // storefront browse route (guests aren't logged in yet), while every other
@@ -167,6 +168,23 @@ export class ShopGatewayController {
     return this.inventoryClient.send(
       { cmd: 'update_order_status' },
       { token: req.user.access_token, orderId, status: body.status },
+    );
+  }
+
+  // GAP FIX: Pet Owner self-cancellation — was previously unsupported (only
+  // staff could change order status via the endpoint above). Blocked once the
+  // order is already 'ready' (or later), since that means it's already been
+  // dispatched/prepared for pickup and can no longer be pulled back.
+  @Patch('orders/:order_id/cancel')
+  @UseGuards(RolesGuard, ConfirmationGuard)
+  @Roles(4)
+  @RequiresConfirmation()
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Cancel your own order. Blocked once the order is already "ready" or later. Requires "confirmed": true in the body.' })
+  async cancelMyOrder(@Request() req: any, @Param('order_id') orderId: string, @Body() _body: ConfirmActionDto) {
+    return this.inventoryClient.send(
+      { cmd: 'cancel_my_order' },
+      { token: req.user.access_token, ownerId: req.user.user_id, orderId },
     );
   }
 }

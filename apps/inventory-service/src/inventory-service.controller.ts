@@ -99,6 +99,11 @@ export class InventoryServiceController {
     return this.inventoryService.updateOrderStatus(data);
   }
 
+  @MessagePattern({ cmd: 'cancel_my_order' })
+  async cancelMyOrder(@Payload() data: { token: string; ownerId: string; orderId: string }) {
+    return this.inventoryService.cancelMyOrder(data);
+  }
+
   // =====================================
   // GAP FIX: Service-type-supply mapping + predictive shortage projection
   // =====================================

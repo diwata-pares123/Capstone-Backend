@@ -29,6 +29,7 @@
     "test:location-service": "jest --selectProjects location-service",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./apps/template-repo-be-monorepo/tests/e2e/jest-e2e.json",
+    "test:integration": "jest --selectProjects integration --runInBand",
     "dummy:show": "node ./scripts/show-dummy-account.cjs"
   },
   "dependencies": {
@@ -117,6 +118,24 @@
           "index\\.ts$"
         ],
         "testEnvironment": "node"
+      },
+      {
+        "displayName": "integration",
+        "moduleFileExtensions": [
+          "js",
+          "json",
+          "ts"
+        ],
+        "rootDir": ".",
+        "testRegex": "tests/integration/(.*)\\.spec\\.ts$",
+        "transform": {
+          "^.+\\.(t|j)s$": "ts-jest"
+        },
+        "testEnvironment": "node",
+        "globalSetup": "<rootDir>/tests/integration/global-setup.js",
+        "setupFilesAfterEnv": [
+          "<rootDir>/tests/integration/jest.setup.ts"
+        ]
       },
       {
         "displayName": "location-service",

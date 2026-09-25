@@ -1,0 +1,45 @@
+import { api, authHeader, createTestPet, loadSharedAccount, TestAccount, uniqueBookingSlot } from './helpers/test-client';
+
+describe('Booking — staff list and my-bookings', () => {
+  let bo: TestAccount;
+  let po: TestAccount;
+
+  beforeAll(() => {
+    bo = loadSharedAccount('bo');
+    po = loadSharedAccount('po');
+  });
+
+  it('GET /booking/manage/list (staff) includes a freshly submitted booking', async () => {
+    const petId = await createTestPet(po.accessToken);
+    const slot = uniqueBookingSlot();
+    const submit = await api.post(
+      '/booking/submit',
+      { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time },
+      { headers: authHeader(po.accessToken) },
+    );
+
+    const res = await api.get('/booking/manage/list', { headers: authHeader(bo.accessToken) });
+    expect(res.status).toBe(200);
+    expect(res.data.bookings.some((b: any) => b.booking_id === submit.data.booking_id)).toBe(true);
+  });
+
+  it('GET /booking/manage/list rejects a Pet Owner (staff-only)', async () => {
+    const res = await api.get('/booking/manage/list', { headers: authHeader(po.accessToken) });
+    expect(res.status).toBe(403);
+  });
+
+  it("GET /booking/my-bookings returns only the caller's own bookings", async () => {
+    const petId = await createTestPet(po.accessToken);
+    const slot = uniqueBookingSlot();
+    const submit = await api.post(
+      '/booking/submit',
+      { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time },
+      { headers: authHeader(po.accessToken) },
+    );
+
+    const res = await api.get('/booking/my-bookings', { headers: authHeader(po.accessToken) });
+    expect(res.status).toBe(200);
+    expect(res.data.data.some((b: any) => b.booking_id === submit.data.booking_id)).toBe(true);
+    expect(res.data.data.every((b: any) => b.owner_id === po.userId)).toBe(true);
+  });
+});

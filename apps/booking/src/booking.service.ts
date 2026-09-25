@@ -136,28 +136,83 @@ export class BookingService {
     };
 
     // 3. Insert using Candice's exact column names and strictly lowercase status
+    const resolvedServiceTypeId = serviceTypeMap[service_type] || 1; // Maps string to INT
     const { data, error } = await client
       .schema('booking')
       .from('bookings')
-      .insert({ 
-        owner_id: ownerId, 
+      .insert({
+        owner_id: ownerId,
         status: 'pending', // DB constraint requires lowercase
-        service_type_id: serviceTypeMap[service_type] || 1, // Maps string to INT
+        service_type_id: resolvedServiceTypeId,
         appointment_time: time_slot, // Maps 'time_slot' to 'appointment_time'
-        ...bookingData 
+        ...bookingData
       })
       .select()
       .single();
 
     if (error) throw new RpcException(error.message);
-    
+
+    // GAP FIX: soft inventory warning — never blocks the booking, only flags
+    // it when the service type is mapped (via inventory.service_type_supplies)
+    // to an item whose projected capacity is already exceeded by demand.
+    // Unmapped service types (no mapping defined yet) pass through untouched.
+    const inventoryWarning = await this.checkServiceSupplyCapacity(resolvedServiceTypeId);
+
     // Return formatted data matching Maxene's API contract
-    return { 
-      success: true, 
-      booking_id: data.booking_id, 
-      status: 'Pending', 
-      message: 'Booking request submitted.' 
+    return {
+      success: true,
+      booking_id: data.booking_id,
+      status: 'Pending',
+      message: 'Booking request submitted.',
+      ...(inventoryWarning ? { inventory_warning: inventoryWarning } : {}),
     };
+  }
+
+  // Uses the admin client, not the caller's session: this is a system-internal
+  // read (checking business-wide capacity), not a user-privileged action, and
+  // service_type_supplies' RLS restricts SELECT to Business Owners only — a
+  // Pet Owner or Front Desk client submitting a booking would see zero rows.
+  private async checkServiceSupplyCapacity(serviceTypeId: number) {
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    const { data: mappings } = await adminClient
+      .schema('inventory')
+      .from('service_type_supplies')
+      .select('item_id, uses_per_item')
+      .eq('service_type_id', serviceTypeId);
+
+    if (!mappings || mappings.length === 0) return null;
+
+    const itemIds = [...new Set(mappings.map((m: any) => m.item_id))];
+    const { data: items } = await adminClient
+      .schema('inventory')
+      .from('inventory')
+      .select('item_id, name, stock_quantity')
+      .in('item_id', itemIds);
+    const itemsMap = new Map((items || []).map((i: any) => [i.item_id, i]));
+
+    const { count: demandCount } = await adminClient
+      .schema('booking')
+      .from('bookings')
+      .select('booking_id', { count: 'exact', head: true })
+      .eq('service_type_id', serviceTypeId)
+      .in('status', ['pending', 'confirmed']);
+
+    const warnings: { item_id: string; item_name: string; message: string }[] = [];
+    for (const m of mappings as any[]) {
+      const item = itemsMap.get(m.item_id);
+      if (!item || !m.uses_per_item) continue;
+      const capacity = item.stock_quantity * m.uses_per_item;
+      if ((demandCount || 0) > capacity) {
+        warnings.push({
+          item_id: item.item_id,
+          item_name: item.name,
+          message: `Upcoming demand (${demandCount} bookings) now exceeds projected capacity (${capacity}) for "${item.name}". Consider restocking soon.`,
+        });
+      }
+    }
+
+    return warnings.length > 0 ? warnings : null;
   }
 
   // ✅ ENHANCED: Matches Candice's "Query 2: Daily Calendar View" (Added ascending order)
@@ -184,7 +239,7 @@ export class BookingService {
 
     const { data: authData, error: authError } = await client.auth.getUser();
     if (authError || !authData?.user) {
-      throw new RpcException('Invalid or expired authentication session.');
+      throw new RpcException({ statusCode: 401, message: 'Invalid or expired authentication session.' });
     }
 
     const { data, error } = await client

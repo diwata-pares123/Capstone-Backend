@@ -83,7 +83,7 @@ export class InventoryServiceService {
     }
 
     if (Object.keys(updateRow).length === 0) {
-      throw new RpcException('No fields provided to update.');
+      throw new RpcException({ statusCode: 400, message: 'No fields provided to update.' });
     }
 
     const { data, error } = await client
@@ -109,7 +109,7 @@ export class InventoryServiceService {
       .eq('item_id', item_id)
       .single();
 
-    if (fetchError || !item) throw new RpcException('Item not found');
+    if (fetchError || !item) throw new RpcException({ statusCode: 404, message: 'Item not found' });
 
     const newStock = item.stock_quantity + quantity_added;
 
@@ -160,11 +160,11 @@ export class InventoryServiceService {
       .single();
 
     if (fetchError || !item) {
-      throw new RpcException('Barcode not recognized in inventory.');
+      throw new RpcException({ statusCode: 404, message: 'Barcode not recognized in inventory.' });
     }
 
     if (item.stock_quantity < quantity_used) {
-      throw new RpcException(`Insufficient stock for ${item.name}. Only ${item.stock_quantity} left.`);
+      throw new RpcException({ statusCode: 409, message: `Insufficient stock for ${item.name}. Only ${item.stock_quantity} left.` });
     }
 
     const newStock = item.stock_quantity - quantity_used;
@@ -398,7 +398,7 @@ export class InventoryServiceService {
 
   async updateCartItem(payload: { token: string; ownerId: string; itemId: string; quantity: number }) {
     if (!payload.quantity || payload.quantity <= 0) {
-      throw new RpcException('quantity must be a positive number.');
+      throw new RpcException({ statusCode: 400, message: 'quantity must be a positive number.' });
     }
 
     const client = SupabaseFactory.createUserClient(payload.token);
@@ -432,11 +432,11 @@ export class InventoryServiceService {
     const deliveryFee = deliveryMethod === 'delivery' ? 50 : 0;
 
     const { items, subtotal } = await this.getCartWithProducts(client, payload.ownerId);
-    if (items.length === 0) throw new RpcException('Cart is empty.');
+    if (items.length === 0) throw new RpcException({ statusCode: 400, message: 'Cart is empty.' });
 
     for (const line of items) {
       if (!line.product || line.product.stock_quantity < line.quantity) {
-        throw new RpcException(`Insufficient stock for ${line.product?.name || 'an item in your cart'}.`);
+        throw new RpcException({ statusCode: 409, message: `Insufficient stock for ${line.product?.name || 'an item in your cart'}.` });
       }
     }
 
@@ -558,7 +558,7 @@ export class InventoryServiceService {
 
   async updateOrderStatus(payload: { token: string; orderId: string; status: string }) {
     if (!InventoryServiceService.VALID_ORDER_STATUSES.includes(payload.status)) {
-      throw new RpcException(`status must be one of: ${InventoryServiceService.VALID_ORDER_STATUSES.join(', ')}`);
+      throw new RpcException({ statusCode: 400, message: `status must be one of: ${InventoryServiceService.VALID_ORDER_STATUSES.join(', ')}` });
     }
 
     const client = SupabaseFactory.createUserClient(payload.token);
@@ -570,10 +570,71 @@ export class InventoryServiceService {
       .select()
       .single();
 
-    if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException('Order not found.');
+    if (error || !data) throw new RpcException({ statusCode: 404, message: 'Order not found.' });
 
     return { success: true, order_id: data.order_id, status: data.status, message: 'Order status updated.' };
+  }
+
+  // GAP FIX: Pet Owner self-cancellation. Blocked once the order is already
+  // 'ready' or later (it's been dispatched/prepared for pickup by then).
+  // Restocks the items via the admin client — same justification as checkout's
+  // deduction: a Pet Owner has no legitimate direct UPDATE right on
+  // inventory.inventory, this is a backend-authorized side effect, not a
+  // capability the customer's own session should carry. The order status
+  // update itself uses the caller's own session (a Pet Owner cancelling their
+  // own order is a business-appropriate write, scoped by RLS to their own row).
+  private static readonly CANCELLABLE_ORDER_STATUSES = ['pending', 'confirmed'];
+
+  async cancelMyOrder(payload: { token: string; ownerId: string; orderId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: order, error: orderError } = await client
+      .schema('inventory')
+      .from('orders')
+      .select('order_id, user_id, status')
+      .eq('order_id', payload.orderId)
+      .eq('user_id', payload.ownerId)
+      .single();
+
+    if (orderError || !order) throw new RpcException({ statusCode: 404, message: 'Order not found.' });
+
+    if (!InventoryServiceService.CANCELLABLE_ORDER_STATUSES.includes(order.status)) {
+      throw new RpcException({ statusCode: 409, message: `Order can no longer be cancelled — it is already "${order.status}".` });
+    }
+
+    const { data: orderItems, error: itemsError } = await client
+      .schema('inventory')
+      .from('order_items')
+      .select('item_id, quantity')
+      .eq('order_id', payload.orderId);
+    if (itemsError) throw new RpcException(itemsError.message);
+
+    const adminClient = SupabaseFactory.createAdminClient();
+    for (const line of orderItems || []) {
+      const { data: item, error: itemError } = await adminClient
+        .schema('inventory')
+        .from('inventory')
+        .select('stock_quantity')
+        .eq('item_id', line.item_id)
+        .single();
+      if (itemError || !item) continue;
+
+      const { error: restockError } = await adminClient
+        .schema('inventory')
+        .from('inventory')
+        .update({ stock_quantity: item.stock_quantity + line.quantity })
+        .eq('item_id', line.item_id);
+      if (restockError) throw new RpcException(`Failed to restock item during cancellation: ${restockError.message}`);
+    }
+
+    const { error: updateError } = await client
+      .schema('inventory')
+      .from('orders')
+      .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+      .eq('order_id', payload.orderId);
+    if (updateError) throw new RpcException(updateError.message);
+
+    return { success: true, order_id: payload.orderId, status: 'cancelled', message: 'Order cancelled and stock restored.' };
   }
 
   // =====================================
@@ -628,7 +689,7 @@ export class InventoryServiceService {
     const client = SupabaseFactory.createUserClient(payload.token);
     const serviceTypeId = InventoryServiceService.SERVICE_TYPE_MAP[payload.service_type];
     if (!serviceTypeId) {
-      throw new RpcException(`service_type must be one of: ${Object.keys(InventoryServiceService.SERVICE_TYPE_MAP).join(', ')}`);
+      throw new RpcException({ statusCode: 400, message: `service_type must be one of: ${Object.keys(InventoryServiceService.SERVICE_TYPE_MAP).join(', ')}` });
     }
 
     const { data, error } = await client
@@ -655,7 +716,7 @@ export class InventoryServiceService {
       .single();
 
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException('Mapping not found.');
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Mapping not found.' });
 
     return { success: true, message: 'Mapping updated.' };
   }

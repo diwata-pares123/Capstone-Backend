@@ -15,7 +15,7 @@ export class QrTrackingService {
     
     const { data: authData, error: authError } = await client.auth.getUser();
     if (authError || !authData?.user) {
-      throw new RpcException('Invalid or expired authentication session.');
+      throw new RpcException({ statusCode: 401, message: 'Invalid or expired authentication session.' });
     }
 
     const finalOwnerId = authData.user.id || payload.ownerId || payload.owner_id;
@@ -24,12 +24,12 @@ export class QrTrackingService {
     const { token, ownerId, owner_id, weight, weight_kg, ...petData } = payload;
 
     if (!petData.species) {
-      throw new RpcException('species is required (e.g., "Dog" or "Cat") — it is used later to match the pet to an available kennel during check-in.');
+      throw new RpcException({ statusCode: 400, message: 'species is required (e.g., "Dog" or "Cat") — it is used later to match the pet to an available kennel during check-in.' });
     }
 
     const weightNum = Number(weightValue);
     if (weightValue === undefined || weightValue === null || weightValue === '' || Number.isNaN(weightNum)) {
-      throw new RpcException('weight must be a plain number in kilograms (e.g., 8.5) — do not include units like "lbs" or "kg" in the value.');
+      throw new RpcException({ statusCode: 400, message: 'weight must be a plain number in kilograms (e.g., 8.5) — do not include units like "lbs" or "kg" in the value.' });
     }
 
     // 🔒 AES-256 ENCRYPTION INTERCEPTOR 🔒
@@ -66,7 +66,7 @@ export class QrTrackingService {
 
     const { data: authData, error: authError } = await client.auth.getUser();
     if (authError || !authData?.user) {
-      throw new RpcException('Invalid or expired authentication session.');
+      throw new RpcException({ statusCode: 401, message: 'Invalid or expired authentication session.' });
     }
 
     const { data, error } = await client
@@ -125,7 +125,7 @@ export class QrTrackingService {
       .eq('is_active', true)
       .single();
 
-    if (error || !data) throw new RpcException('Invalid QR Code or inactive pet'); 
+    if (error || !data) throw new RpcException({ statusCode: 404, message: 'Invalid QR Code or inactive pet' });
 
     // 🔓 AES-256 DECRYPTION INTERCEPTOR 🔓
     if (data.vaccination_status) data.vaccination_status = EncryptionUtil.decrypt(data.vaccination_status);
@@ -258,7 +258,7 @@ export class QrTrackingService {
 
     const request = requests.at(-1);
     if (!request) {
-      throw new RpcException(`No service request found for Pet ID: ${pet.pet_id}.`);
+      throw new RpcException({ statusCode: 404, message: `No service request found for Pet ID: ${pet.pet_id}.` });
     }
 
     return {
@@ -402,7 +402,7 @@ export class QrTrackingService {
     const client = SupabaseFactory.createUserClient(payload.token);
     
     const { data: authData } = await client.auth.getUser();
-    if (!authData?.user) throw new RpcException('Unauthorized');
+    if (!authData?.user) throw new RpcException({ statusCode: 401, message: 'Unauthorized' });
 
     const { data: request, error: reqError } = await client
       .schema('qr_tracking')
@@ -411,7 +411,7 @@ export class QrTrackingService {
       .eq('request_id', payload.service_request_id)
       .single();
 
-    if (reqError || !request) throw new RpcException('Invalid Service Request ID');
+    if (reqError || !request) throw new RpcException({ statusCode: 404, message: 'Invalid Service Request ID' });
 
     const { data, error } = await client
       .schema('qr_tracking')

@@ -49,7 +49,7 @@ export class BillingServiceService {
     }
     
     if (!requestData) {
-      throw new RpcException('Service Request UUID is correct, but no matching row was found in the database.');
+      throw new RpcException({ statusCode: 404, message: 'Service Request UUID is correct, but no matching row was found in the database.' });
     }
 
     const petName = requestData.pet_id ? `Pet (ID: ${requestData.pet_id})` : 'Unknown Pet';
