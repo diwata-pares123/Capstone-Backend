@@ -809,4 +809,221 @@ export class InventoryServiceService {
 
     return { success: true, lookahead_days: lookaheadDays, data: results };
   }
+
+  // =====================================
+  // GAP FIX: Customer buying-pattern analytics (Business Owner / Front Desk).
+  // Pure read, computed live from inventory.orders + inventory.order_items —
+  // no new table, same no-FK/resolve-in-app-code pattern used throughout this
+  // file. "Frequently bought" ranks by total quantity, per business decision.
+  // =====================================
+
+  // Only owners with at least one order, per business decision — every entry
+  // here has real purchase data behind it, no dead-end drill-down clicks.
+  async getCustomerList(payload: { token: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: orders, error } = await client
+      .schema('inventory')
+      .from('orders')
+      .select('user_id, total');
+    if (error) throw new RpcException(error.message);
+
+    const statsByUser = new Map<string, { total_orders: number; total_spent: number }>();
+    for (const o of orders || []) {
+      const s = statsByUser.get(o.user_id) || { total_orders: 0, total_spent: 0 };
+      s.total_orders += 1;
+      s.total_spent += Number(o.total) || 0;
+      statsByUser.set(o.user_id, s);
+    }
+
+    const userIds = [...statsByUser.keys()];
+    if (userIds.length === 0) return { success: true, data: [] };
+
+    const { data: users, error: usersError } = await client
+      .schema('core')
+      .from('users')
+      .select('user_id, name, email')
+      .in('user_id', userIds);
+    if (usersError) throw new RpcException(usersError.message);
+
+    const data = (users || []).map((u: any) => ({
+      user_id: u.user_id,
+      name: u.name,
+      email: u.email,
+      total_orders: statsByUser.get(u.user_id)!.total_orders,
+      total_spent: Math.round(statsByUser.get(u.user_id)!.total_spent * 100) / 100,
+    }));
+
+    return { success: true, data };
+  }
+
+  // Per-owner drill-down: full buying pattern for one specific customer.
+  async getCustomerPurchaseSummary(payload: { token: string; user_id: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: owner, error: ownerError } = await client
+      .schema('core')
+      .from('users')
+      .select('user_id, name, email')
+      .eq('user_id', payload.user_id)
+      .single();
+    if (ownerError || !owner) throw new RpcException({ statusCode: 404, message: 'Customer not found.' });
+
+    const { data: orders, error } = await client
+      .schema('inventory')
+      .from('orders')
+      .select('order_id, total, created_at')
+      .eq('user_id', payload.user_id)
+      .order('created_at', { ascending: true });
+    if (error) throw new RpcException(error.message);
+
+    if (!orders || orders.length === 0) {
+      return {
+        success: true,
+        owner,
+        total_orders: 0,
+        total_spent: 0,
+        average_order_value: 0,
+        first_order_date: null,
+        most_recent_order_date: null,
+        most_ordered_items: [],
+      };
+    }
+
+    const orderIds = orders.map((o: any) => o.order_id);
+    const totalSpent = orders.reduce((sum: number, o: any) => sum + (Number(o.total) || 0), 0);
+
+    const { data: items, error: itemsError } = await client
+      .schema('inventory')
+      .from('order_items')
+      .select('order_id, item_id, quantity')
+      .in('order_id', orderIds);
+    if (itemsError) throw new RpcException(itemsError.message);
+
+    const itemStats = new Map<string, { total_quantity: number; orderIdsSeen: Set<string> }>();
+    for (const row of items || []) {
+      const stat = itemStats.get(row.item_id) || { total_quantity: 0, orderIdsSeen: new Set<string>() };
+      stat.total_quantity += row.quantity;
+      stat.orderIdsSeen.add(row.order_id);
+      itemStats.set(row.item_id, stat);
+    }
+
+    const itemIds = [...itemStats.keys()];
+    const { data: products, error: productsError } = await client
+      .schema('inventory')
+      .from('inventory')
+      .select('item_id, name')
+      .in('item_id', itemIds.length ? itemIds : ['00000000-0000-0000-0000-000000000000']);
+    if (productsError) throw new RpcException(productsError.message);
+    const productNameMap = new Map((products || []).map((p: any) => [p.item_id, p.name]));
+
+    const mostOrderedItems = itemIds
+      .map((id) => ({
+        item_id: id,
+        item_name: productNameMap.get(id) || 'Unknown Item',
+        total_quantity: itemStats.get(id)!.total_quantity,
+        times_ordered: itemStats.get(id)!.orderIdsSeen.size,
+      }))
+      .sort((a, b) => b.total_quantity - a.total_quantity);
+
+    return {
+      success: true,
+      owner,
+      total_orders: orders.length,
+      total_spent: Math.round(totalSpent * 100) / 100,
+      average_order_value: Math.round((totalSpent / orders.length) * 100) / 100,
+      first_order_date: orders[0]!.created_at,
+      most_recent_order_date: orders[orders.length - 1]!.created_at,
+      most_ordered_items: mostOrderedItems,
+    };
+  }
+
+  // All-owners dashboard: same aggregation as above, run once across every
+  // owner instead of filtered to one. Top 3 items per owner, to keep the
+  // response a readable dashboard list rather than a full per-owner dump.
+  private static readonly CUSTOMER_PATTERNS_TOP_N = 3;
+
+  async getCustomerPurchasePatterns(payload: { token: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: orders, error } = await client
+      .schema('inventory')
+      .from('orders')
+      .select('order_id, user_id, total');
+    if (error) throw new RpcException(error.message);
+
+    if (!orders || orders.length === 0) return { success: true, data: [] };
+
+    const orderIdToUser = new Map(orders.map((o: any) => [o.order_id, o.user_id]));
+    const userStats = new Map<string, { total_orders: number; total_spent: number }>();
+    for (const o of orders) {
+      const s = userStats.get(o.user_id) || { total_orders: 0, total_spent: 0 };
+      s.total_orders += 1;
+      s.total_spent += Number(o.total) || 0;
+      userStats.set(o.user_id, s);
+    }
+
+    const orderIds = orders.map((o: any) => o.order_id);
+    const { data: items, error: itemsError } = await client
+      .schema('inventory')
+      .from('order_items')
+      .select('order_id, item_id, quantity')
+      .in('order_id', orderIds);
+    if (itemsError) throw new RpcException(itemsError.message);
+
+    const perUserItemStats = new Map<string, Map<string, { total_quantity: number; orderIdsSeen: Set<string> }>>();
+    for (const row of items || []) {
+      const userId = orderIdToUser.get(row.order_id);
+      if (!userId) continue;
+      if (!perUserItemStats.has(userId)) perUserItemStats.set(userId, new Map());
+      const itemMap = perUserItemStats.get(userId)!;
+      const stat = itemMap.get(row.item_id) || { total_quantity: 0, orderIdsSeen: new Set<string>() };
+      stat.total_quantity += row.quantity;
+      stat.orderIdsSeen.add(row.order_id);
+      itemMap.set(row.item_id, stat);
+    }
+
+    const allItemIds = [...new Set((items || []).map((i: any) => i.item_id))];
+    const { data: products, error: productsError } = await client
+      .schema('inventory')
+      .from('inventory')
+      .select('item_id, name')
+      .in('item_id', allItemIds.length ? allItemIds : ['00000000-0000-0000-0000-000000000000']);
+    if (productsError) throw new RpcException(productsError.message);
+    const productNameMap = new Map((products || []).map((p: any) => [p.item_id, p.name]));
+
+    const userIds = [...userStats.keys()];
+    const { data: users, error: usersError } = await client
+      .schema('core')
+      .from('users')
+      .select('user_id, name, email')
+      .in('user_id', userIds);
+    if (usersError) throw new RpcException(usersError.message);
+    const userMap = new Map((users || []).map((u: any) => [u.user_id, u]));
+
+    const data = userIds
+      .map((userId) => {
+        const itemMap = perUserItemStats.get(userId) || new Map();
+        const mostOrderedItems = [...itemMap.entries()]
+          .map(([itemId, stat]) => ({
+            item_id: itemId,
+            item_name: productNameMap.get(itemId) || 'Unknown Item',
+            total_quantity: stat.total_quantity,
+            times_ordered: stat.orderIdsSeen.size,
+          }))
+          .sort((a, b) => b.total_quantity - a.total_quantity)
+          .slice(0, InventoryServiceService.CUSTOMER_PATTERNS_TOP_N);
+
+        const stats = userStats.get(userId)!;
+        return {
+          owner: userMap.get(userId) || { user_id: userId, name: 'Unknown', email: 'Unknown' },
+          total_orders: stats.total_orders,
+          total_spent: Math.round(stats.total_spent * 100) / 100,
+          most_ordered_items: mostOrderedItems,
+        };
+      })
+      .sort((a, b) => b.total_spent - a.total_spent);
+
+    return { success: true, data };
+  }
 }

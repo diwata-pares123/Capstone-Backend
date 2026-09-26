@@ -131,4 +131,19 @@ export class InventoryServiceController {
   async getProjectedShortages(@Payload() data: { token: string; lookaheadDays?: number }) {
     return this.inventoryService.getProjectedShortages(data);
   }
+
+  @MessagePattern({ cmd: 'get_customer_list' })
+  async getCustomerList(@Payload() data: { token: string }) {
+    return this.inventoryService.getCustomerList(data);
+  }
+
+  @MessagePattern({ cmd: 'get_customer_purchase_summary' })
+  async getCustomerPurchaseSummary(@Payload() data: { token: string; user_id: string }) {
+    return this.inventoryService.getCustomerPurchaseSummary(data);
+  }
+
+  @MessagePattern({ cmd: 'get_customer_purchase_patterns' })
+  async getCustomerPurchasePatterns(@Payload() data: { token: string }) {
+    return this.inventoryService.getCustomerPurchasePatterns(data);
+  }
 }

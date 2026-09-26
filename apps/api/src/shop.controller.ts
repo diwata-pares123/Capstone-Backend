@@ -187,4 +187,48 @@ export class ShopGatewayController {
       { token: req.user.access_token, ownerId: req.user.user_id, orderId },
     );
   }
+
+  // =====================================
+  // GAP FIX: Customer buying-pattern analytics (staff only). Computed live
+  // from inventory.orders + inventory.order_items, no new table. Route order
+  // matters here only in that these don't collide: /customers,
+  // /customers/purchase-patterns, and /customers/:user_id/purchase-summary
+  // all have different path-segment counts, so there's no ambiguity for
+  // Nest's router regardless of declaration order.
+  // =====================================
+  @Get('customers')
+  @UseGuards(RolesGuard)
+  @Roles(1, 2)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List every customer who has placed at least one order (staff only)' })
+  async getCustomerList(@Request() req: any) {
+    return this.inventoryClient.send(
+      { cmd: 'get_customer_list' },
+      { token: req.user.access_token },
+    );
+  }
+
+  @Get('customers/purchase-patterns')
+  @UseGuards(RolesGuard)
+  @Roles(1, 2)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Dashboard overview of every customer's top 3 most-bought items (staff only)" })
+  async getCustomerPurchasePatterns(@Request() req: any) {
+    return this.inventoryClient.send(
+      { cmd: 'get_customer_purchase_patterns' },
+      { token: req.user.access_token },
+    );
+  }
+
+  @Get('customers/:user_id/purchase-summary')
+  @UseGuards(RolesGuard)
+  @Roles(1, 2)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "Full buying-pattern drill-down for one specific customer (staff only)" })
+  async getCustomerPurchaseSummary(@Request() req: any, @Param('user_id') userId: string) {
+    return this.inventoryClient.send(
+      { cmd: 'get_customer_purchase_summary' },
+      { token: req.user.access_token, user_id: userId },
+    );
+  }
 }
