@@ -27,7 +27,10 @@ describe('Customer buying-pattern analytics', () => {
       const itemId = await registerTestItem(bo.accessToken, 20);
       await placeOrder(itemId, 1);
 
-      const res = await api.get('/shop/customers', { headers: authHeader(bo.accessToken) });
+      // page_size set generously high — the list now defaults to page 1/20
+      // (see pagination.spec.ts), and this session has accumulated enough
+      // real customers that the shared PO isn't guaranteed to land on page 1.
+      const res = await api.get('/shop/customers', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
       expect(res.status).toBe(200);
       expect(res.data.data.some((c: any) => c.user_id === po.userId)).toBe(true);
     });
@@ -63,7 +66,7 @@ describe('Customer buying-pattern analytics', () => {
       const itemAIndex = items.findIndex((i: any) => i.item_id === itemA);
       const itemBIndex = items.findIndex((i: any) => i.item_id === itemB);
       expect(itemAIndex).toBeLessThan(itemBIndex);
-    });
+    }, 60000); // 3 sequential real checkouts; can run slow under full-suite load
 
     it('returns a clean 404 for a customer that does not exist', async () => {
       const res = await api.get(

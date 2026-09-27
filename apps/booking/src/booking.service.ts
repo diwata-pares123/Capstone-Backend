@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, EncryptionUtil } from '@app/common';
+import { SupabaseFactory, EncryptionUtil, parsePagination } from '@app/common';
 
 @Injectable()
 export class BookingService {
@@ -216,41 +216,57 @@ export class BookingService {
   }
 
   // ✅ ENHANCED: Matches Candice's "Query 2: Daily Calendar View" (Added ascending order)
-  async getBookingList(token: string, date?: string) {
+  // GAP FIX: paginated, page 1/20 by default — total_bookings now reflects
+  // the grand total across all pages (matches pagination.total), and
+  // "bookings" keeps its existing field name rather than renaming to "data".
+  async getBookingList(token: string, date?: string, page?: string | number, pageSize?: string | number) {
     const client = SupabaseFactory.createUserClient(token);
-    
-    let query = client.schema('booking').from('bookings').select('*');
+    const { page: p, pageSize: ps, from, to } = parsePagination(page, pageSize);
+
+    let query = client.schema('booking').from('bookings').select('*', { count: 'exact' });
     if (date) query = query.eq('booking_date', date);
 
     // Added to fulfill Candice's "ORDER BY appointment_time ASC" requirement
-    query = query.order('appointment_time', { ascending: true });
+    query = query.order('appointment_time', { ascending: true }).range(from, to);
 
-    const { data, error } = await query;
+    const { data, error, count } = await query;
     if (error) throw new RpcException(error.message);
-    
-    return { success: true, total_bookings: data.length, bookings: data };
+
+    return {
+      success: true,
+      total_bookings: count || 0,
+      bookings: data,
+      pagination: { page: p, page_size: ps, total: count || 0, total_pages: Math.max(1, Math.ceil((count || 0) / ps)) },
+    };
   }
 
   // GAP FIX: Pet Owner's own bookings (getBookingList above is staff-only,
   // no owner_id filter). Real status values only ('pending'/'confirmed'/
   // 'cancelled') — no invented FE labels like "Upcoming"/"Checked Out".
-  async getMyBookings(payload: { token: string; ownerId: string }) {
+  // Paginated, page 1/20 by default.
+  async getMyBookings(payload: { token: string; ownerId: string; page?: string | number; pageSize?: string | number }) {
     const client = SupabaseFactory.createUserClient(payload.token);
+    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
 
     const { data: authData, error: authError } = await client.auth.getUser();
     if (authError || !authData?.user) {
       throw new RpcException({ statusCode: 401, message: 'Invalid or expired authentication session.' });
     }
 
-    const { data, error } = await client
+    const { data, error, count } = await client
       .schema('booking')
       .from('bookings')
-      .select('*')
+      .select('*', { count: 'exact' })
       .eq('owner_id', authData.user.id || payload.ownerId)
-      .order('booking_date', { ascending: false });
+      .order('booking_date', { ascending: false })
+      .range(from, to);
 
     if (error) throw new RpcException(error.message);
-    return { success: true, data };
+    return {
+      success: true,
+      data,
+      pagination: { page, page_size: pageSize, total: count || 0, total_pages: Math.max(1, Math.ceil((count || 0) / pageSize)) },
+    };
   }
 
   // THE MASTER ITIL 4 TRIGGER WITH LIVE EMAIL DISPATCH

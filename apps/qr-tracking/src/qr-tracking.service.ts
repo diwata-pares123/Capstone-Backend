@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, EncryptionUtil } from '@app/common'; // 👈 Added EncryptionUtil
+import { SupabaseFactory, EncryptionUtil, buildPaginatedResponse, parsePagination } from '@app/common'; // 👈 Added EncryptionUtil
 import * as crypto from 'node:crypto';
 
 @Injectable()
@@ -61,21 +61,24 @@ export class QrTrackingService {
   // =====================================
   // GAP FIX: List My Pets (real UUIDs for the logged-in Pet Owner)
   // =====================================
-  async getMyPets(payload: { token: string; ownerId: string }) {
+  // GAP FIX: paginated, page 1/20 by default.
+  async getMyPets(payload: { token: string; ownerId: string; page?: string | number; pageSize?: string | number }) {
     const client = SupabaseFactory.createUserClient(payload.token);
+    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
 
     const { data: authData, error: authError } = await client.auth.getUser();
     if (authError || !authData?.user) {
       throw new RpcException({ statusCode: 401, message: 'Invalid or expired authentication session.' });
     }
 
-    const { data, error } = await client
+    const { data, error, count } = await client
       .schema('core')
       .from('pets')
-      .select('*')
+      .select('*', { count: 'exact' })
       .eq('owner_id', authData.user.id || payload.ownerId)
       .eq('is_active', true)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .range(from, to);
 
     if (error) {
       this.logger.error(`[getMyPets] Database Select Failed: ${error.message}`);
@@ -92,7 +95,7 @@ export class QrTrackingService {
       return pet;
     });
 
-    return { success: true, data: decrypted };
+    return { success: true, ...buildPaginatedResponse(decrypted, page, pageSize, count || 0) };
   }
 
   // =====================================
@@ -185,6 +188,89 @@ export class QrTrackingService {
       message: 'Check-in complete under 2 minutes.',
       data: { pet_profile: pet, assigned_kennel: kennel, service_request: requestUpdate }
     };
+  }
+
+  // GAP FIX: check-in above occupies a kennel, but nothing anywhere ever
+  // released one back — a real, growing resource leak in production, not
+  // just a testing artifact (confirmed: kennel occupancy only ever gets
+  // set, never cleared, anywhere in this codebase). Explicit, separate
+  // check-out action, per business decision — deliberately independent of
+  // payment/status-update, matching real boarding-facility software where
+  // payment and physical pickup aren't always the same moment.
+  async checkOutKennel(payload: { token: string; kennel_id: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: kennel, error: kennelError } = await client
+      .schema('core')
+      .from('kennels')
+      .select('kennel_id, status, current_pet_id')
+      .eq('kennel_id', payload.kennel_id)
+      .single();
+
+    if (kennelError || !kennel) throw new RpcException({ statusCode: 404, message: 'Kennel not found.' });
+    if (kennel.status !== 'occupied' || !kennel.current_pet_id) {
+      throw new RpcException({ statusCode: 409, message: 'Kennel is not currently occupied — nothing to check out.' });
+    }
+
+    const { error: releaseError } = await client
+      .schema('core')
+      .from('kennels')
+      .update({ status: 'available', current_pet_id: null })
+      .eq('kennel_id', payload.kennel_id);
+
+    if (releaseError) throw new RpcException(releaseError.message);
+
+    // GAP FIX: stamps the matching service_request's check_out_timestamp,
+    // previously set nowhere in the codebase. Matched by kennel_id (written
+    // at check-in) + check_out_timestamp still null, not by a specific
+    // status string, since status may have moved on since check-in (e.g.
+    // to 'Under Care') by the time checkout happens. Best-effort: the
+    // kennel is already released above, so a missing/ambiguous match here
+    // never blocks the actual checkout.
+    const { data: request } = await client
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('request_id')
+      .eq('kennel_id', payload.kennel_id)
+      .is('check_out_timestamp', null)
+      .order('check_in_timestamp', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (request) {
+      await client
+        .schema('qr_tracking')
+        .from('service_requests')
+        .update({ check_out_timestamp: new Date().toISOString() })
+        .eq('request_id', request.request_id);
+    }
+
+    return { success: true, kennel_id: payload.kennel_id, message: 'Kennel checked out and released.' };
+  }
+
+  // GAP FIX: lists individual kennels (not just aggregate counts, which
+  // booking.service.ts's checkKennelAvailability already provides) so staff
+  // can find and release specific stuck-occupied kennels via checkOutKennel
+  // above, instead of only via direct DB access. Optional status filter is
+  // the actual use case (?status=occupied to find stuck ones); paginated
+  // per this session's pagination convention.
+  async getKennelList(payload: { token: string; status?: string; page?: string; pageSize?: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+
+    let query = client
+      .schema('core')
+      .from('kennels')
+      .select('kennel_id, kennel_number, room, animal_type, status, current_pet_id', { count: 'exact' })
+      .order('kennel_number', { ascending: true })
+      .range(from, to);
+
+    if (payload.status) query = query.eq('status', payload.status);
+
+    const { data, error, count } = await query;
+    if (error) throw new RpcException(error.message);
+
+    return buildPaginatedResponse(data || [], page, pageSize, count || 0);
   }
 
   // =====================================

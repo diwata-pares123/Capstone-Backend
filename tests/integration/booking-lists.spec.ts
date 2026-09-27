@@ -18,7 +18,10 @@ describe('Booking — staff list and my-bookings', () => {
       { headers: authHeader(po.accessToken) },
     );
 
-    const res = await api.get('/booking/manage/list', { headers: authHeader(bo.accessToken) });
+    // page_size set generously high — the list now defaults to page 1/20
+    // (see pagination.spec.ts), and this session has accumulated many
+    // real bookings sorted by appointment_time, not creation time.
+    const res = await api.get('/booking/manage/list', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
     expect(res.status).toBe(200);
     expect(res.data.bookings.some((b: any) => b.booking_id === submit.data.booking_id)).toBe(true);
   });

@@ -38,11 +38,13 @@ export class InventoryGatewayController {
   // =====================================
   @Get()
   @Roles(1, 2, 3)
-  @ApiOperation({ summary: "Fetch the full product catalog for the Stocks tab" })
-  async getCatalog(@Request() req: any) {
+  @ApiOperation({ summary: "Fetch the product catalog for the Stocks tab (paginated, page 1/20 by default)" })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  async getCatalog(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
     return this.inventoryClient.send(
       { cmd: 'get_catalog' },
-      { token: req.user.access_token }
+      { token: req.user.access_token, page, pageSize }
     );
   }
 

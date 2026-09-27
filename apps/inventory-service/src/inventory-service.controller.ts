@@ -7,8 +7,8 @@ export class InventoryServiceController {
   constructor(private readonly inventoryService: InventoryServiceService) {}
 
   @MessagePattern({ cmd: 'get_catalog' })
-  async getCatalog(@Payload() data: { token: string }) {
-    return this.inventoryService.getCatalog(data.token);
+  async getCatalog(@Payload() data: { token: string; page?: string; pageSize?: string }) {
+    return this.inventoryService.getCatalog(data.token, data.page, data.pageSize);
   }
 
   @MessagePattern({ cmd: 'register_product' })
@@ -45,7 +45,7 @@ export class InventoryServiceController {
   // PET SHOP (GAP FIX)
   // =====================================
   @MessagePattern({ cmd: 'get_shop_products' })
-  async getShopProducts(@Payload() data: { category?: string; search?: string; minPrice?: string; maxPrice?: string }) {
+  async getShopProducts(@Payload() data: { category?: string; search?: string; minPrice?: string; maxPrice?: string; page?: string; pageSize?: string }) {
     return this.inventoryService.getShopProducts(data);
   }
 
@@ -90,7 +90,7 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'get_my_orders' })
-  async getMyOrders(@Payload() data: { token: string; ownerId: string }) {
+  async getMyOrders(@Payload() data: { token: string; ownerId: string; page?: string; pageSize?: string }) {
     return this.inventoryService.getMyOrders(data);
   }
 
@@ -133,7 +133,7 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'get_customer_list' })
-  async getCustomerList(@Payload() data: { token: string }) {
+  async getCustomerList(@Payload() data: { token: string; page?: string; pageSize?: string }) {
     return this.inventoryService.getCustomerList(data);
   }
 

@@ -1,6 +1,7 @@
 // apps/api/src/api.module.ts
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { CacheModule } from '@nestjs/cache-manager';
 import { ClientsModule, Transport } from '@nestjs/microservices';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
@@ -31,6 +32,16 @@ import { ShopGatewayController } from './shop.controller';
         limit: 100, // 100 requests per window per tracked key
       },
     ]),
+    // GAP FIX: in-memory caching, TTL-only (no explicit invalidation) — per
+    // business decision. Redis deliberately not used: this project runs a
+    // single instance of each service, so Redis's real benefit (a cache
+    // shared across multiple instances) wouldn't apply here; reviving it
+    // would add operational weight without real value at this scale.
+    // Applied only to the public shop catalog (see shop.controller.ts) —
+    // checkout already re-validates real stock live, so a stale cached
+    // catalog page can never cause an actual oversell, only show a browsing
+    // customer a number up to 60s old.
+    CacheModule.register({ ttl: 60000 }),
     AuthModule,
     ClientsModule.register([
       { name: 'QR_SERVICE', transport: Transport.TCP, options: { host: process.env.QR_SERVICE_HOST || '127.0.0.1', port: 3002 } },

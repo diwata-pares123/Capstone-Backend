@@ -66,20 +66,24 @@ export class BookingGatewayController {
 
   @Get('manage/list')
   @Roles(1, 2)
-  @ApiOperation({ summary: 'Fetch the front-desk calendar/list of all bookings (staff only)' })
+  @ApiOperation({ summary: 'Fetch the front-desk calendar/list of all bookings (staff only, paginated, page 1/20 by default)' })
   @ApiQuery({ name: 'date', required: false, example: '2026-06-20' })
-  async getBookingList(@Request() req: any, @Query('date') date?: string) {
-    return this.bookingClient.send({ cmd: 'get_booking_list' }, { token: req.user.access_token, date });
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  async getBookingList(@Request() req: any, @Query('date') date?: string, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
+    return this.bookingClient.send({ cmd: 'get_booking_list' }, { token: req.user.access_token, date, page, pageSize });
   }
 
   // GAP FIX: Pet Owner's own bookings (manage/list above is staff-only)
   @Get('my-bookings')
   @Roles(1, 2, 4)
-  @ApiOperation({ summary: "Fetch the logged-in Pet Owner's own bookings" })
-  async getMyBookings(@Request() req: any) {
+  @ApiOperation({ summary: "Fetch the logged-in Pet Owner's own bookings (paginated, page 1/20 by default)" })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  async getMyBookings(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
     return this.bookingClient.send(
       { cmd: 'get_my_bookings' },
-      { token: req.user.access_token, ownerId: req.user.user_id }
+      { token: req.user.access_token, ownerId: req.user.user_id, page, pageSize }
     );
   }
 

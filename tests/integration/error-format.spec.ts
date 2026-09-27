@@ -1,4 +1,4 @@
-import { api, authHeader, loadSharedAccount, registerTestItem, TestAccount } from './helpers/test-client';
+import { api, authHeader, clearCart, loadSharedAccount, registerTestItem, TestAccount } from './helpers/test-client';
 
 // Covers apps/api/src/filters/all-exceptions.filter.ts and the throw sites
 // across all 4 microservices converted to the {statusCode, message} form.
@@ -14,6 +14,7 @@ describe('Exception formatting', () => {
   });
 
   it('a deliberate business-rule rejection (empty cart) surfaces its real message with the right status', async () => {
+    await clearCart(po.accessToken);
     const res = await api.post('/shop/checkout', { delivery_method: 'pickup', confirmed: true }, { headers: authHeader(po.accessToken) });
     expect(res.status).toBe(400);
     expect(res.data.message).toBe('Cart is empty.');

@@ -43,7 +43,7 @@ export class QrTrackingController {
   }
 
   @MessagePattern({ cmd: 'get_my_pets' })
-  async getMyPets(@Payload() data: { token: string; ownerId: string }) {
+  async getMyPets(@Payload() data: { token: string; ownerId: string; page?: string; pageSize?: string }) {
     return this.qrTrackingService.getMyPets(data);
   }
 
@@ -63,6 +63,16 @@ export class QrTrackingController {
   @MessagePattern({ cmd: 'process_check_in' })
   async processCheckIn(@Payload() data: { token: string; qrString: string; serviceRequestId: string }) {
     return this.qrTrackingService.masterCheckInWorkflow(data.token, data.qrString, data.serviceRequestId);
+  }
+
+  @MessagePattern({ cmd: 'check_out_kennel' })
+  async checkOutKennel(@Payload() data: { token: string; kennel_id: string }) {
+    return this.qrTrackingService.checkOutKennel(data);
+  }
+
+  @MessagePattern({ cmd: 'get_kennel_list' })
+  async getKennelList(@Payload() data: { token: string; status?: string; page?: string; pageSize?: string }) {
+    return this.qrTrackingService.getKennelList(data);
   }
 
   // =====================================

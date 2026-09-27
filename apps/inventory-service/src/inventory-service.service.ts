@@ -1,21 +1,23 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory } from '@app/common';
+import { SupabaseFactory, buildPaginatedResponse, parsePagination } from '@app/common';
 
 @Injectable()
 export class InventoryServiceService {
 
-  async getCatalog(token: string) {
+  async getCatalog(token: string, page?: string | number, pageSize?: string | number) {
     const client = SupabaseFactory.createUserClient(token);
-    
-    const { data, error } = await client
+    const { page: p, pageSize: ps, from, to } = parsePagination(page, pageSize);
+
+    const { data, error, count } = await client
       .schema('inventory')
       .from('inventory')
-      .select('*')
-      .order('name', { ascending: true });
+      .select('*', { count: 'exact' })
+      .order('name', { ascending: true })
+      .range(from, to);
 
     if (error) throw new RpcException(error.message);
-    return { success: true, data };
+    return { success: true, ...buildPaginatedResponse(data || [], p, ps, count || 0) };
   }
 
   async registerProduct(payload: any) {
@@ -231,13 +233,14 @@ export class InventoryServiceService {
 
   // Public storefront browse — no user token exists for guests, so this
   // uses the admin client, scoped strictly to is_active = true rows only.
-  async getShopProducts(filters: { category?: string; search?: string; minPrice?: string; maxPrice?: string }) {
+  async getShopProducts(filters: { category?: string; search?: string; minPrice?: string; maxPrice?: string; page?: string | number; pageSize?: string | number }) {
     const client = SupabaseFactory.createAdminClient();
+    const { page, pageSize, from, to } = parsePagination(filters.page, filters.pageSize);
 
     let query = client
       .schema('inventory')
       .from('inventory')
-      .select('*')
+      .select('*', { count: 'exact' })
       .eq('is_active', true);
 
     if (filters.category) query = query.eq('type', filters.category);
@@ -245,10 +248,10 @@ export class InventoryServiceService {
     if (filters.minPrice) query = query.gte('price', Number(filters.minPrice));
     if (filters.maxPrice) query = query.lte('price', Number(filters.maxPrice));
 
-    const { data, error } = await query.order('name', { ascending: true });
+    const { data, error, count } = await query.order('name', { ascending: true }).range(from, to);
 
     if (error) throw new RpcException(error.message);
-    return { success: true, total: data.length, data };
+    return { success: true, ...buildPaginatedResponse(data || [], page, pageSize, count || 0) };
   }
 
   async getWishlist(payload: { token: string; ownerId: string }) {
@@ -505,18 +508,20 @@ export class InventoryServiceService {
     };
   }
 
-  async getMyOrders(payload: { token: string; ownerId: string }) {
+  async getMyOrders(payload: { token: string; ownerId: string; page?: string | number; pageSize?: string | number }) {
     const client = SupabaseFactory.createUserClient(payload.token);
+    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
 
-    const { data: orders, error } = await client
+    const { data: orders, error, count } = await client
       .schema('inventory')
       .from('orders')
-      .select('*')
+      .select('*', { count: 'exact' })
       .eq('user_id', payload.ownerId)
-      .order('created_at', { ascending: false });
+      .order('created_at', { ascending: false })
+      .range(from, to);
 
     if (error) throw new RpcException(error.message);
-    if (!orders || orders.length === 0) return { success: true, data: [] };
+    if (!orders || orders.length === 0) return { success: true, ...buildPaginatedResponse([], page, pageSize, count || 0) };
 
     const orderIds = orders.map((o) => o.order_id);
     const { data: orderItems, error: itemsError } = await client
@@ -543,7 +548,7 @@ export class InventoryServiceService {
         .map((i) => ({ ...i, product: productMap.get(i.item_id) || null })),
     }));
 
-    return { success: true, data };
+    return { success: true, ...buildPaginatedResponse(data, page, pageSize, count || 0) };
   }
 
   // =====================================
@@ -819,8 +824,12 @@ export class InventoryServiceService {
 
   // Only owners with at least one order, per business decision — every entry
   // here has real purchase data behind it, no dead-end drill-down clicks.
-  async getCustomerList(payload: { token: string }) {
+  // Paginated in-memory, after aggregation — this list is derived (grouped
+  // by user_id across all orders), not a direct table row set, so there's
+  // no single query to .range() against.
+  async getCustomerList(payload: { token: string; page?: string | number; pageSize?: string | number }) {
     const client = SupabaseFactory.createUserClient(payload.token);
+    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
 
     const { data: orders, error } = await client
       .schema('inventory')
@@ -837,7 +846,7 @@ export class InventoryServiceService {
     }
 
     const userIds = [...statsByUser.keys()];
-    if (userIds.length === 0) return { success: true, data: [] };
+    if (userIds.length === 0) return { success: true, ...buildPaginatedResponse([], page, pageSize, 0) };
 
     const { data: users, error: usersError } = await client
       .schema('core')
@@ -846,7 +855,7 @@ export class InventoryServiceService {
       .in('user_id', userIds);
     if (usersError) throw new RpcException(usersError.message);
 
-    const data = (users || []).map((u: any) => ({
+    const fullData = (users || []).map((u: any) => ({
       user_id: u.user_id,
       name: u.name,
       email: u.email,
@@ -854,7 +863,7 @@ export class InventoryServiceService {
       total_spent: Math.round(statsByUser.get(u.user_id)!.total_spent * 100) / 100,
     }));
 
-    return { success: true, data };
+    return { success: true, ...buildPaginatedResponse(fullData.slice(from, to + 1), page, pageSize, fullData.length) };
   }
 
   // Per-owner drill-down: full buying pattern for one specific customer.

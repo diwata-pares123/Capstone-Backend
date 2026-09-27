@@ -112,14 +112,15 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
     it('cancels a pending order and restores the deducted stock', async () => {
       const { orderId, itemId } = await placeTestOrder();
 
-      const before = await api.get('/inventory', { headers: authHeader(bo.accessToken) });
+      // page_size set generously high — see inventory-catalog.spec.ts for why.
+      const before = await api.get('/inventory', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
       const stockBefore = before.data.data.find((i: any) => i.item_id === itemId).stock_quantity;
 
       const cancel = await api.patch(`/shop/orders/${orderId}/cancel`, { confirmed: true }, { headers: authHeader(po.accessToken) });
       expect(cancel.status).toBe(200);
       expect(cancel.data.status).toBe('cancelled');
 
-      const after = await api.get('/inventory', { headers: authHeader(bo.accessToken) });
+      const after = await api.get('/inventory', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
       const stockAfter = after.data.data.find((i: any) => i.item_id === itemId).stock_quantity;
       expect(stockAfter).toBe(stockBefore + 1);
     });

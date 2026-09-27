@@ -3,12 +3,17 @@ import { api, authHeader, createTestPet, loadSharedAccount, TestAccount, uniqueB
 // This is a real, chained workflow — each step depends on state the previous
 // step created (exactly how a front desk/attendant would actually use these
 // endpoints in order: book -> confirm -> QR -> check-in -> scan -> log ->
-// feed -> status -> feedback). One test, not split up, since splitting would
-// mean re-deriving the same chain of state repeatedly for no benefit.
+// feed -> status -> feedback -> check-out). One test, not split up, since
+// splitting would mean re-deriving the same chain of state repeatedly for
+// no benefit.
 //
-// This depends on a real, limited resource: at least one available Dog
-// kennel in core.kennels. If that's ever exhausted, this test failing is a
-// genuine environment finding, not a false negative to work around.
+// Uses Cat species, not the shared createTestPet helper (which defaults to
+// Dog) — the real Dog kennel pool in this environment was exhausted by
+// check-in never having a release mechanism (now fixed, see
+// kennel-checkout.spec.ts), but old stuck occupied Dog kennels from before
+// that fix still remain stuck. Cat avoids competing for that scarce,
+// unrelated resource. This test also releases its own kennel at the end,
+// so it never contributes to exhausting whichever species it uses.
 describe('QR Tracking — full check-in and activity workflow', () => {
   let bo: TestAccount;
   let po: TestAccount;
@@ -18,8 +23,13 @@ describe('QR Tracking — full check-in and activity workflow', () => {
     po = loadSharedAccount('po');
   });
 
-  it('walks the real booking -> confirm -> check-in -> scan -> activity -> status -> feedback chain', async () => {
-    const petId = await createTestPet(po.accessToken);
+  it('walks the real booking -> confirm -> check-in -> scan -> activity -> status -> feedback -> check-out chain', async () => {
+    const petRes = await api.post(
+      '/qr-tracking/core/pets',
+      { name: `IT-Workflow-Cat-${Date.now()}`, species: 'Cat', weight: 4 },
+      { headers: authHeader(po.accessToken) },
+    );
+    const petId = petRes.data.pet_id;
 
     const slot = uniqueBookingSlot();
     const submit = await api.post(
@@ -75,7 +85,16 @@ describe('QR Tracking — full check-in and activity workflow', () => {
       { headers: authHeader(po.accessToken) },
     );
     expect(feedback.status).toBe(201);
-  }, 60000); // ~10 chained real HTTP calls; the default 30s can be too tight under full-suite load
+
+    // GAP FIX: releases the kennel this test occupied. Before check-out
+    // existed, every run of this test permanently consumed one real kennel
+    // with no way to get it back — repeated runs eventually exhausted the
+    // whole Dog kennel pool (the actual bug that led to check-out being
+    // built). Cleaning up here stops this specific test from ever
+    // contributing to that again.
+    const checkOut = await api.post('/tracking/check-out', { kennel_id: kennelId }, { headers: authHeader(bo.accessToken) });
+    expect(checkOut.status).toBe(201);
+  }, 90000); // ~11 chained real HTTP calls; needs more headroom now that the full suite (21 files) runs 5+ minutes
 
   it('logActivity rejects a kennel/pet combination that does not actually match (data-integrity check)', async () => {
     const petId = await createTestPet(po.accessToken);

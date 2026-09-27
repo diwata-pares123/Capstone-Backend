@@ -1,4 +1,5 @@
-import { Controller, Post, Get, Patch, Delete, Body, Param, Query, UseGuards, Request, Inject } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Delete, Body, Param, Query, UseGuards, UseInterceptors, Request, Inject } from '@nestjs/common';
+import { CacheInterceptor } from '@nestjs/cache-manager';
 import { ClientProxy } from '@nestjs/microservices';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { RolesGuard, Roles, ConfirmationGuard, RequiresConfirmation } from '@app/common';
@@ -20,21 +21,34 @@ export class ShopGatewayController {
   // =====================================
   // PUBLIC STOREFRONT BROWSE (no auth required)
   // =====================================
+  // GAP FIX: in-memory, TTL-only caching (60s, see api.module.ts) — the only
+  // cached endpoint in the codebase, per business decision. CacheInterceptor
+  // auto-caches GET requests keyed by the full request URL including query
+  // string, so each distinct filter/page combination gets its own cache
+  // entry — never mixed with another. No explicit invalidation anywhere:
+  // checkout already re-validates real stock live, so a stale cached page
+  // can only ever show a browsing customer a number up to 60s old, never
+  // cause an actual oversell.
+  @UseInterceptors(CacheInterceptor)
   @Get('products')
-  @ApiOperation({ summary: 'Browse the public shop product catalog (no auth required)' })
+  @ApiOperation({ summary: 'Browse the public shop product catalog (no auth required, paginated, page 1/20 by default, cached 60s)' })
   @ApiQuery({ name: 'category', required: false })
   @ApiQuery({ name: 'search', required: false })
   @ApiQuery({ name: 'min_price', required: false })
   @ApiQuery({ name: 'max_price', required: false })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'page_size', required: false, example: 20 })
   async getShopProducts(
     @Query('category') category?: string,
     @Query('search') search?: string,
     @Query('min_price') minPrice?: string,
     @Query('max_price') maxPrice?: string,
+    @Query('page') page?: string,
+    @Query('page_size') pageSize?: string,
   ) {
     return this.inventoryClient.send(
       { cmd: 'get_shop_products' },
-      { category, search, minPrice, maxPrice },
+      { category, search, minPrice, maxPrice, page, pageSize },
     );
   }
 
@@ -149,11 +163,13 @@ export class ShopGatewayController {
   @UseGuards(RolesGuard)
   @Roles(4)
   @ApiBearerAuth()
-  @ApiOperation({ summary: "Fetch the logged-in Pet Owner's order history" })
-  async getMyOrders(@Request() req: any) {
+  @ApiOperation({ summary: "Fetch the logged-in Pet Owner's order history (paginated, page 1/20 by default)" })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  async getMyOrders(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
     return this.inventoryClient.send(
       { cmd: 'get_my_orders' },
-      { token: req.user.access_token, ownerId: req.user.user_id },
+      { token: req.user.access_token, ownerId: req.user.user_id, page, pageSize },
     );
   }
 
@@ -200,11 +216,13 @@ export class ShopGatewayController {
   @UseGuards(RolesGuard)
   @Roles(1, 2)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'List every customer who has placed at least one order (staff only)' })
-  async getCustomerList(@Request() req: any) {
+  @ApiOperation({ summary: 'List every customer who has placed at least one order (staff only, paginated, page 1/20 by default)' })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  async getCustomerList(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
     return this.inventoryClient.send(
       { cmd: 'get_customer_list' },
-      { token: req.user.access_token },
+      { token: req.user.access_token, page, pageSize },
     );
   }
 

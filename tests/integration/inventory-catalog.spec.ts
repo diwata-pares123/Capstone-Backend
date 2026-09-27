@@ -8,8 +8,11 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
   });
 
   it('GET /inventory returns the full catalog including a freshly registered item', async () => {
+    // page_size set generously high: the catalog now defaults to page 1/20
+    // (see pagination.spec.ts), and this session alone has accumulated 400+
+    // real items — a fresh item sorted by name could fall on any page.
     const itemId = await registerTestItem(bo.accessToken, 5);
-    const res = await api.get('/inventory', { headers: authHeader(bo.accessToken) });
+    const res = await api.get('/inventory', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
     expect(res.status).toBe(200);
     expect(res.data.data.some((i: any) => i.item_id === itemId)).toBe(true);
   });
@@ -19,7 +22,7 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
     const res = await api.patch(`/inventory/${itemId}`, { is_sale: true, sale_price: 5 }, { headers: authHeader(bo.accessToken) });
     expect(res.status).toBe(200);
 
-    const catalog = await api.get('/inventory', { headers: authHeader(bo.accessToken) });
+    const catalog = await api.get('/inventory', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
     const item = catalog.data.data.find((i: any) => i.item_id === itemId);
     expect(item.is_sale).toBe(true);
     expect(item.sale_price).toBe(5);

@@ -33,12 +33,12 @@ export class BookingController {
   }
 
   @MessagePattern({ cmd: 'get_booking_list' })
-  async handleGetBookingList(@Payload() data: { token: string; date?: string }) {
-    return this.bookingService.getBookingList(data.token, data.date);
+  async handleGetBookingList(@Payload() data: { token: string; date?: string; page?: string; pageSize?: string }) {
+    return this.bookingService.getBookingList(data.token, data.date, data.page, data.pageSize);
   }
 
   @MessagePattern({ cmd: 'get_my_bookings' })
-  async handleGetMyBookings(@Payload() data: { token: string; ownerId: string }) {
+  async handleGetMyBookings(@Payload() data: { token: string; ownerId: string; page?: string; pageSize?: string }) {
     return this.bookingService.getMyBookings(data);
   }
 

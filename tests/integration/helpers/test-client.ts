@@ -110,12 +110,22 @@ export async function registerTestItem(boToken: string, stockQuantity: number): 
 // is run a second time. Randomizing across a wide range keeps collisions
 // negligible across repeated runs, the same fix already applied to test
 // account emails via uniqueSuffix().
-const BUSINESS_HOUR_SLOTS = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
+// GAP FIX: the original 9-fixed-hourly-slots x ~3000-day range (27,000
+// combinations) started producing genuine random collisions today after
+// enough cumulative real bookings from repeated full-suite runs — this is
+// not a bug in any single test, it's this helper's own space being too
+// small now. submitBooking doesn't validate time_slot against a fixed
+// list (confirmed by reading booking.service.ts — it inserts whatever
+// string is given directly as appointment_time), so widening to random
+// minutes within business hours instead of 9 fixed hours is safe and
+// pushes the combination space from 27,000 into the tens of millions.
 export function uniqueBookingSlot(): { date: string; time: string } {
-  const daysOut = 60 + Math.floor(Math.random() * 3000);
+  const daysOut = 60 + Math.floor(Math.random() * 10000);
   const date = new Date();
   date.setDate(date.getDate() + daysOut);
-  const time = BUSINESS_HOUR_SLOTS[Math.floor(Math.random() * BUSINESS_HOUR_SLOTS.length)];
+  const hour = 9 + Math.floor(Math.random() * 9); // 9:00-17:59
+  const minute = Math.floor(Math.random() * 60);
+  const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
   return { date: date.toISOString().slice(0, 10), time };
 }
 

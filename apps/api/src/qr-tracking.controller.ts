@@ -103,9 +103,11 @@ export class QrGatewayController {
 
   @Get('qr-tracking/core/pets') // GAP FIX: list the logged-in Pet Owner's own pets (real UUIDs)
   @Roles(1, 2, 4)
-  @ApiOperation({ summary: "Fetch the logged-in Pet Owner's own pets" })
-  async getMyPets(@Request() req: any) {
-    return this.qrClient.send({ cmd: 'get_my_pets' }, { token: req.user.access_token, ownerId: req.user.user_id });
+  @ApiOperation({ summary: "Fetch the logged-in Pet Owner's own pets (paginated, page 1/20 by default)" })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  async getMyPets(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
+    return this.qrClient.send({ cmd: 'get_my_pets' }, { token: req.user.access_token, ownerId: req.user.user_id, page, pageSize });
   }
 
   @Post('tracking/generate')
@@ -128,5 +130,34 @@ export class QrGatewayController {
   @ApiOperation({ summary: 'Process end-to-end master check-in for a pet' })
   async processCheckIn(@Request() req: any, @Body() body: CheckInDto) {
     return this.qrClient.send({ cmd: 'process_check_in' }, { token: req.user.access_token, qrString: body.qr_string, serviceRequestId: body.service_request_id });
+  }
+
+  // GAP FIX: explicit, separate check-out — releases the kennel occupied at
+  // check-in. Deliberately its own endpoint, not a side effect of payment or
+  // status-update — see today's session discussion for why. Reuses
+  // ScanKennelDto (same shape: a scanned kennel_id) rather than a new DTO.
+  @Post('tracking/check-out')
+  @Roles(1, 2)
+  @ApiOperation({ summary: "Check out a pet, releasing their kennel back to available. Rejects an already-available kennel." })
+  async checkOutKennel(@Request() req: any, @Body() body: ScanKennelDto) {
+    return this.qrClient.send({ cmd: 'check_out_kennel' }, { token: req.user.access_token, kennel_id: body.kennel_id });
+  }
+
+  // GAP FIX: lists individual kennels (kennel_id, species, status), not
+  // just aggregate counts — lets staff find a specific stuck-occupied
+  // kennel to release via check-out above.
+  @Get('tracking/kennels')
+  @Roles(1, 2, 3)
+  @ApiOperation({ summary: 'List individual kennels, optionally filtered by status (e.g. occupied), paginated' })
+  @ApiQuery({ name: 'status', required: false, example: 'occupied' })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  async getKennelList(
+    @Request() req: any,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('page_size') pageSize?: string,
+  ) {
+    return this.qrClient.send({ cmd: 'get_kennel_list' }, { token: req.user.access_token, status, page, pageSize });
   }
 }
