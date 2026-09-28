@@ -10,7 +10,7 @@ import { REQUIRES_CONFIRMATION_KEY } from './confirmation.decorator';
 // API directly. Routes without the decorator are completely unaffected.
 @Injectable()
 export class ConfirmationGuard implements CanActivate {
-  constructor(private reflector: Reflector) {}
+  constructor(private readonly reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
     const requiresConfirmation = this.reflector.getAllAndOverride<boolean>(REQUIRES_CONFIRMATION_KEY, [
