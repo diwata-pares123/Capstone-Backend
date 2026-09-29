@@ -22,12 +22,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
     404: 'NOT_FOUND',
     409: 'CONFLICT',
     429: 'RATE_LIMITED',
+    503: 'SERVICE_UNAVAILABLE',
   };
 
   // Unlike most 4xx errors, a rate-limited request should be retried after
   // backing off — retrying an auth/validation failure without changing
   // anything won't help, but retrying after a 429 genuinely can.
-  private static readonly RETRYABLE_STATUSES = new Set([429]);
+  // GAP FIX: 503 added — verifySupabaseUser now throws a real
+  // ServiceUnavailableException when auth.getUser() fails at the network
+  // layer (not the token being invalid); that case should be retried,
+  // unlike a genuine 401.
+  private static readonly RETRYABLE_STATUSES = new Set([429, 503]);
 
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();

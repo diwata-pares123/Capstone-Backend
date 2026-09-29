@@ -57,7 +57,14 @@ describe('Kennel check-out', () => {
 
     const after = await api.get('/booking/kennels/availability', { headers: authHeader(bo.accessToken) });
     expect(after.data.breakdown.cats.available).toBe(availableBefore + 1);
-  }, 30000);
+    // GAP FIX: checkInFreshCat() chains 5 real sequential HTTP calls before
+    // this test's own body even starts — same class of heavy setup as
+    // qr-tracking-workflow.spec.ts's ~11-call chain, which was already
+    // bumped to 90000ms for the exact same reason (needs headroom once the
+    // full 21-file suite is running 5+ minutes). This file never got the
+    // same treatment and was the one that kept timing out under sustained
+    // full-suite load — not a logic bug, an under-provisioned timeout.
+  }, 90000);
 
   it('rejects checking out a kennel that is already available (not currently occupied)', async () => {
     const kennelId = await checkInFreshCat();
@@ -67,7 +74,7 @@ describe('Kennel check-out', () => {
     const second = await api.post('/tracking/check-out', { kennel_id: kennelId }, { headers: authHeader(bo.accessToken) });
     expect(second.status).toBe(409);
     expect(second.data.message).toMatch(/not currently occupied/i);
-  }, 30000);
+  }, 90000);
 
   it('returns a clean 404 for a kennel that does not exist', async () => {
     const res = await api.post(

@@ -1,5 +1,97 @@
 // apps/api/src/common/supabase.factory.ts
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { UnauthorizedException, ServiceUnavailableException } from '@nestjs/common';
+import { RpcException } from '@nestjs/microservices';
+
+// GAP FIX: client.auth.getUser() can fail two genuinely different ways that
+// were previously collapsed into the same "invalid token" 401 everywhere it
+// was called — found via real sustained-load testing (Node's raw
+// `TypeError: fetch failed` on a transient network blip to Supabase reached
+// the global filter as an unhandled exception, meaning it was never even
+// caught as a returned `{error}` to distinguish from a genuinely invalid
+// token). This helper separates them: a thrown/network-layer failure gets
+// one short retry, then a real 503 the client should retry — never a
+// misleading, non-retryable 401 for a session that was never actually
+// invalid. A cleanly *returned* `{error}` (no throw) is Supabase's own
+// genuine "invalid token" answer and is still a real 401, unchanged.
+export async function verifySupabaseUser(adminClient: SupabaseClient, token: string) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { data: { user }, error } = await adminClient.auth.getUser(token);
+      if (error || !user) throw new UnauthorizedException('Invalid or expired token');
+      return user;
+    } catch (err) {
+      if (err instanceof UnauthorizedException) throw err;
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        continue;
+      }
+      throw new ServiceUnavailableException('Authentication service temporarily unavailable. Please try again.');
+    }
+  }
+  // Unreachable — the loop above always returns or throws — but TypeScript
+  // can't prove that statically, so this satisfies the return type.
+  throw new ServiceUnavailableException('Authentication service temporarily unavailable. Please try again.');
+}
+
+// GAP FIX: same fix as verifySupabaseUser above, for the microservices
+// (booking, qr-tracking), which throw RpcException rather than a NestJS
+// HttpException — the two runtimes need different exception classes for
+// the same underlying error, so this is a parallel helper, not a
+// duplicate of the logic. Also fixes a second, worse bug found while
+// applying this: qr-tracking.service.ts's logActivity never checked the
+// result of client.auth.getUser() at all — a failed check there didn't
+// throw anything, it silently inserted an activity log with
+// logged_by: undefined. This helper always either returns a real user or
+// throws; there's no way to call it and get a falsy user back silently.
+export async function verifySupabaseUserRpc(client: SupabaseClient, token?: string) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { data: { user }, error } = await client.auth.getUser(token);
+      if (error || !user) {
+        throw new RpcException({ statusCode: 401, message: 'Invalid or expired authentication session.' });
+      }
+      return user;
+    } catch (err) {
+      if (err instanceof RpcException) throw err;
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        continue;
+      }
+      throw new RpcException({ statusCode: 503, message: 'Authentication service temporarily unavailable. Please try again.' });
+    }
+  }
+  throw new RpcException({ statusCode: 503, message: 'Authentication service temporarily unavailable. Please try again.' });
+}
+
+// GAP FIX (the wider problem, deliberately deferred and now built as its
+// own follow-up): verifySupabaseUser/Rpc above only protect the 7 places
+// that explicitly check a token. Every other outbound call this codebase
+// makes — every .insert()/.select()/.update()/.delete() across all 4
+// microservices — goes through the same Supabase client and is exposed to
+// the identical failure mode (a network-layer TypeError thrown uncaught,
+// masked as a generic 500 by the exception filter). Fixing that per call
+// site would mean touching dozens of methods across 4 files. Fixing it
+// here instead — one retrying fetch implementation, injected once into
+// both client factories — protects every call any client makes, with zero
+// changes needed anywhere else in the codebase. A transient blip is
+// silently absorbed before Supabase's own SDK code ever sees it; a
+// sustained real outage still surfaces (nothing to hide at that point),
+// same masked-500 behavior as before, now just genuinely rare instead of
+// the common case.
+async function fetchWithRetry(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const maxAttempts = 2;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      return await fetch(input, init);
+    } catch (err) {
+      if (attempt === maxAttempts - 1) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+  }
+  // Unreachable — same TypeScript control-flow limitation as the helpers above.
+  throw new Error('fetchWithRetry: exhausted attempts');
+}
 
 export class SupabaseFactory {
   // Admin Client: Bypasses RLS (Strictly for Auth & System tasks)
@@ -7,7 +99,10 @@ export class SupabaseFactory {
     return createClient(
       process.env.SUPABASE_URL || '',
       process.env.SUPABASE_SERVICE_ROLE_KEY || '',
-      { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }
+      {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+        global: { fetch: fetchWithRetry },
+      }
     );
   }
 
@@ -18,7 +113,7 @@ export class SupabaseFactory {
       process.env.SUPABASE_ANON_KEY || '',
       {
         auth: { persistSession: false, autoRefreshToken: false },
-        global: { headers: { Authorization: `Bearer ${accessToken}` } },
+        global: { headers: { Authorization: `Bearer ${accessToken}` }, fetch: fetchWithRetry },
       }
     );
   }

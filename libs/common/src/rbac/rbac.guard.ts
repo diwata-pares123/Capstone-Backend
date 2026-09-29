@@ -1,13 +1,13 @@
 // apps/api/src/common/guards/rbac/rbac.guard.ts
 import { Injectable, CanActivate, ExecutionContext, UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { SupabaseFactory } from '../supabase.factory';
+import { SupabaseFactory, verifySupabaseUser } from '../supabase.factory';
 // FIX 3: Added the extra '/roles' to match your folder structure
 import { ROLES_KEY } from '../roles/roles.decorator';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
-  constructor(private reflector: Reflector) {}
+  constructor(private readonly reflector: Reflector) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const requiredRoles = this.reflector.getAllAndOverride<number[]>(ROLES_KEY, [
@@ -20,8 +20,7 @@ export class RolesGuard implements CanActivate {
     if (!token) throw new UnauthorizedException('No token provided');
 
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data: { user }, error: authError } = await adminClient.auth.getUser(token);
-    if (authError || !user) throw new UnauthorizedException('Invalid or expired token');
+    const user = await verifySupabaseUser(adminClient, token);
 
     const { data: userData, error: dbError } = await adminClient
       .schema('core')

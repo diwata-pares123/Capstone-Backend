@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, EncryptionUtil, buildPaginatedResponse, parsePagination } from '@app/common'; // 👈 Added EncryptionUtil
+import { SupabaseFactory, EncryptionUtil, buildPaginatedResponse, parsePagination, verifySupabaseUserRpc } from '@app/common'; // 👈 Added EncryptionUtil
 import * as crypto from 'node:crypto';
 
 @Injectable()
@@ -12,13 +12,10 @@ export class QrTrackingService {
   // =====================================
   async createPetProfile(payload: any) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    
-    const { data: authData, error: authError } = await client.auth.getUser();
-    if (authError || !authData?.user) {
-      throw new RpcException({ statusCode: 401, message: 'Invalid or expired authentication session.' });
-    }
 
-    const finalOwnerId = authData.user.id || payload.ownerId || payload.owner_id;
+    const authUser = await verifySupabaseUserRpc(client);
+
+    const finalOwnerId = authUser.id || payload.ownerId || payload.owner_id;
     const weightValue = payload.weight || payload.weight_kg;
 
     const { token, ownerId, owner_id, weight, weight_kg, ...petData } = payload;
@@ -66,16 +63,13 @@ export class QrTrackingService {
     const client = SupabaseFactory.createUserClient(payload.token);
     const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
 
-    const { data: authData, error: authError } = await client.auth.getUser();
-    if (authError || !authData?.user) {
-      throw new RpcException({ statusCode: 401, message: 'Invalid or expired authentication session.' });
-    }
+    const authUser = await verifySupabaseUserRpc(client);
 
     const { data, error, count } = await client
       .schema('core')
       .from('pets')
       .select('*', { count: 'exact' })
-      .eq('owner_id', authData.user.id || payload.ownerId)
+      .eq('owner_id', authUser.id || payload.ownerId)
       .eq('is_active', true)
       .order('created_at', { ascending: false })
       .range(from, to);
@@ -372,8 +366,8 @@ export class QrTrackingService {
       });
     }
 
-    const { data: authData } = await client.auth.getUser();
-    
+    const authUser = await verifySupabaseUserRpc(client);
+
     const { data, error } = await client
       .schema('qr_tracking')
       .from('activity_logs')
@@ -383,7 +377,7 @@ export class QrTrackingService {
         kennel_id: payload.kennel_id,
         activity_type: payload.activity_type,
         notes: payload.notes || '',
-        logged_by: authData.user?.id
+        logged_by: authUser.id
       })
       .select()
       .single();
@@ -487,8 +481,7 @@ export class QrTrackingService {
   async submitFeedback(payload: { token: string; service_request_id: string; rating: number; comments: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     
-    const { data: authData } = await client.auth.getUser();
-    if (!authData?.user) throw new RpcException({ statusCode: 401, message: 'Unauthorized' });
+    const authUser = await verifySupabaseUserRpc(client);
 
     const { data: request, error: reqError } = await client
       .schema('qr_tracking')
@@ -504,7 +497,7 @@ export class QrTrackingService {
       .from('feedback')
       .insert({
         service_request_id: payload.service_request_id,
-        owner_id: authData.user.id,
+        owner_id: authUser.id,
         pet_id: request.pet_id,
         rating: payload.rating,
         comments: payload.comments

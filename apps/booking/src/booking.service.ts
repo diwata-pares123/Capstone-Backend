@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, EncryptionUtil, parsePagination } from '@app/common';
+import { SupabaseFactory, EncryptionUtil, parsePagination, verifySupabaseUserRpc } from '@app/common';
 
 @Injectable()
 export class BookingService {
@@ -110,7 +110,7 @@ export class BookingService {
     const breakdown: { [type: string]: { total: number; available: number } } = {};
     for (const row of rows) {
       const type = row.animal_type ? `${row.animal_type}s` : 'unknown';
-      if (!breakdown[type]) breakdown[type] = { total: 0, available: 0 };
+      breakdown[type] ??= { total: 0, available: 0 };
       breakdown[type].total += 1;
       if (row.status === 'available') breakdown[type].available += 1;
     }
@@ -259,16 +259,13 @@ export class BookingService {
     const client = SupabaseFactory.createUserClient(payload.token);
     const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
 
-    const { data: authData, error: authError } = await client.auth.getUser();
-    if (authError || !authData?.user) {
-      throw new RpcException({ statusCode: 401, message: 'Invalid or expired authentication session.' });
-    }
+    const authUser = await verifySupabaseUserRpc(client);
 
     const { data, error, count } = await client
       .schema('booking')
       .from('bookings')
       .select('*', { count: 'exact' })
-      .eq('owner_id', authData.user.id || payload.ownerId)
+      .eq('owner_id', authUser.id || payload.ownerId)
       .order('booking_date', { ascending: false })
       .range(from, to);
 

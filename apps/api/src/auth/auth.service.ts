@@ -1,6 +1,6 @@
 // apps/api/src/auth/auth.service.ts
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
-import { SupabaseFactory } from '@app/common'; // <-- FIXED IMPORT!
+import { SupabaseFactory, verifySupabaseUser } from '@app/common'; // <-- FIXED IMPORT!
 @Injectable()
 export class AuthService {
 private readonly adminClient = SupabaseFactory.createAdminClient();
@@ -34,8 +34,20 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
     };
   }
 
+  // GAP FIX: signInWithPassword() was previously called on this.adminClient
+  // — the shared, singleton instance every method on this service reuses.
+  // Signing in on a client overwrites its internal session, so every
+  // subsequent query on that SAME instance ran under the just-logged-in
+  // user's RLS context instead of service-role, not just within this
+  // method but for any later call anywhere else in the service too. This
+  // was reproducible for role_id=2 (Front Desk) specifically because no
+  // RLS policy happens to let that role self-select its own row — role 1
+  // only "worked" by RLS coincidence, not by design. Verified directly:
+  // a completely fresh client for the credential check leaves
+  // this.adminClient's service-role session untouched.
   async login(body: any) {
-    const { data: authData, error: authError } = await this.adminClient.auth.signInWithPassword({
+    const authClient = SupabaseFactory.createAdminClient();
+    const { data: authData, error: authError } = await authClient.auth.signInWithPassword({
       email: body.email,
       password: body.password,
     });
@@ -73,13 +85,7 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       throw new HttpException('access_token is required', HttpStatus.BAD_REQUEST);
     }
 
-    const { data: authData, error: authError } = await this.adminClient.auth.getUser(accessToken);
-
-    if (authError || !authData.user) {
-      throw new HttpException('Invalid or expired Google session', HttpStatus.UNAUTHORIZED);
-    }
-
-    const googleUser = authData.user;
+    const googleUser = await verifySupabaseUser(this.adminClient, accessToken);
 
     const { data: existingUser, error: fetchError } = await this.adminClient
       .schema('core')
@@ -148,7 +154,11 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
     }
 
-    const { error: verifyError } = await this.adminClient.auth.signInWithPassword({
+    // GAP FIX: same shared-client session hazard as login() above — use a
+    // throwaway client for the credential check so this.adminClient's
+    // service-role session is never touched, including for the
+    // updateUserById admin call right after this.
+    const { error: verifyError } = await SupabaseFactory.createAdminClient().auth.signInWithPassword({
       email: userData.email,
       password: current_password,
     });

@@ -1,6 +1,6 @@
 import { Injectable, NestInterceptor, ExecutionContext, CallHandler, ConflictException } from '@nestjs/common';
-import { Observable, of } from 'rxjs';
-import { tap, catchError } from 'rxjs/operators';
+import { Observable, of, from } from 'rxjs';
+import { mergeMap, map, catchError } from 'rxjs/operators';
 import { SupabaseFactory } from '@app/common';
 
 // GAP FIX: no idempotency protection existed before this. A caller can now
@@ -52,21 +52,28 @@ export class IdempotencyInterceptor implements NestInterceptor {
       status: 'in_progress',
     });
 
+    // GAP FIX: this write used to be fire-and-forget (.then(() => {}, () => {})
+    // inside a tap()) — the response reached the client before the write was
+    // guaranteed to have landed, a real race condition against an immediate
+    // replay. mergeMap makes the pipeline actually wait for the write to
+    // complete before the result is emitted, closing the race instead of
+    // just narrowing it.
     return next.handle().pipe(
-      tap((result) => {
-        adminClient
-          .schema('system')
-          .from('idempotency_keys')
-          .update({
-            status: 'completed',
-            response_status_code: response.statusCode || 200,
-            response_body: result,
-            completed_at: new Date().toISOString(),
-          })
-          .eq('idempotency_key', idempotencyKey)
-          .eq('user_id', userId)
-          .then(() => {}, () => {});
-      }),
+      mergeMap((result) =>
+        from(
+          adminClient
+            .schema('system')
+            .from('idempotency_keys')
+            .update({
+              status: 'completed',
+              response_status_code: response.statusCode || 200,
+              response_body: result,
+              completed_at: new Date().toISOString(),
+            })
+            .eq('idempotency_key', idempotencyKey)
+            .eq('user_id', userId),
+        ).pipe(map(() => result)),
+      ),
       catchError((err) => {
         adminClient
           .schema('system')
