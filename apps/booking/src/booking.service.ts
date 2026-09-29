@@ -150,7 +150,18 @@ export class BookingService {
       .select()
       .single();
 
-    if (error) throw new RpcException(error.message);
+    // GAP FIX: unique_booking_slot violations were previously masked as a
+    // generic 500 (bare RpcException strings fall through the exception
+    // filter's "unexpected error" branch). A double-booking attempt is
+    // expected, recoverable user input, not an internal failure — surface
+    // it as a real 409 with a real message. Every other DB error still
+    // falls through unchanged, still masked, exactly as before.
+    if (error) {
+      if (error.code === '23505' && error.message?.includes('unique_booking_slot')) {
+        throw new RpcException({ statusCode: 409, message: 'This time slot is already booked. Please choose another time.' });
+      }
+      throw new RpcException(error.message);
+    }
 
     // GAP FIX: soft inventory warning — never blocks the booking, only flags
     // it when the service type is mapped (via inventory.service_type_supplies)
