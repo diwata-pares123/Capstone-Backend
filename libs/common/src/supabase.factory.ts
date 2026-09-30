@@ -79,12 +79,28 @@ export async function verifySupabaseUserRpc(client: SupabaseClient, token?: stri
 // sustained real outage still surfaces (nothing to hide at that point),
 // same masked-500 behavior as before, now just genuinely rare instead of
 // the common case.
+// GAP FIX: this only ever caught a THROWN fetch — a genuine hang (request
+// sent, Supabase never responds, nothing throws, nothing resolves) sailed
+// straight through untouched, since `await fetch(...)` just waits forever.
+// Found via real Agent Layer testing: three separate 30-second ReadTimeouts
+// on different endpoints, no error on the Gateway side at all — because
+// there was nothing here to time the request out and retry it. Each
+// attempt now gets its own AbortController-based timeout, so a hang is
+// treated the same as a throw and gets the same retry treatment. Nothing
+// in this codebase sets its own fetch signal (checked directly), so
+// there's no existing behavior this could conflict with.
 async function fetchWithRetry(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const maxAttempts = 2;
+  const perAttemptTimeoutMs = 12000; // two attempts + backoff still lands well under a typical 30s client timeout
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), perAttemptTimeoutMs);
     try {
-      return await fetch(input, init);
+      const response = await fetch(input, { ...init, signal: controller.signal });
+      clearTimeout(timeoutId);
+      return response;
     } catch (err) {
+      clearTimeout(timeoutId);
       if (attempt === maxAttempts - 1) throw err;
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
