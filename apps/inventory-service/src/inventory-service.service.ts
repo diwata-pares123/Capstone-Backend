@@ -972,13 +972,28 @@ export class InventoryServiceService {
       userStats.set(o.user_id, s);
     }
 
+    // GAP FIX: this used to pass every order_id (unbounded, all customers)
+    // into a single .in() filter. Once the real orders table grew past
+    // ~400 rows, the resulting request URL exceeded undici's ~16KB header
+    // limit and failed on every single call — HeadersOverflowError
+    // (UND_ERR_HEADERS_OVERFLOW), surfacing as a masked "TypeError: fetch
+    // failed" / 500, 100% reproducible, not a transient network issue.
+    // Chunking into safe batches fixes it at any future order count, not
+    // just today's — 150 UUIDs per chunk stays comfortably under the
+    // header limit even accounting for URL-encoding overhead.
     const orderIds = orders.map((o: any) => o.order_id);
-    const { data: items, error: itemsError } = await client
-      .schema('inventory')
-      .from('order_items')
-      .select('order_id, item_id, quantity')
-      .in('order_id', orderIds);
-    if (itemsError) throw new RpcException(itemsError.message);
+    const CHUNK_SIZE = 150;
+    const items: any[] = [];
+    for (let i = 0; i < orderIds.length; i += CHUNK_SIZE) {
+      const chunk = orderIds.slice(i, i + CHUNK_SIZE);
+      const { data: chunkItems, error: itemsError } = await client
+        .schema('inventory')
+        .from('order_items')
+        .select('order_id, item_id, quantity')
+        .in('order_id', chunk);
+      if (itemsError) throw new RpcException(itemsError.message);
+      items.push(...(chunkItems || []));
+    }
 
     const perUserItemStats = new Map<string, Map<string, { total_quantity: number; orderIdsSeen: Set<string> }>>();
     for (const row of items || []) {
