@@ -217,6 +217,12 @@ export class ExecutiveOverviewDto {
   @ApiProperty() average_customer_rating!: number;
   @ApiProperty() previous_clients_count!: number;
   @ApiProperty() new_clients_this_month!: number;
+  @ApiProperty({ description: 'Paid billing invoices + non-cancelled shop orders, for the given month/year.' })
+  total_revenue!: number;
+  @ApiProperty({ description: 'Bookings whose booking_date falls within the given month/year (scheduled for, not submitted during).' })
+  total_bookings!: number;
+  @ApiProperty({ description: 'total_revenue divided by (paid invoices + non-cancelled orders) for the period. 0 if no transactions.' })
+  average_order_value!: number;
 }
 
 export class MonthlyTrendItemDto {
@@ -225,9 +231,34 @@ export class MonthlyTrendItemDto {
   @ApiProperty() inventory_cost_estimate!: number;
 }
 
+export class MonthlyRevenueTrendItemDto {
+  @ApiProperty({ example: 'Jun' }) month!: string;
+  @ApiProperty({ example: 2026 }) year!: number;
+  @ApiProperty() amount!: number;
+}
+
+export class RevenueBreakdownItemDto {
+  @ApiProperty({ example: 'grooming', description: 'Real service_type name (grooming/boarding/daycare/training/vet_consultations/essentials) or "shop". Only categories with actual revenue in the period are included.' })
+  category!: string;
+  @ApiProperty() amount!: number;
+  @ApiProperty({ description: 'Percentage of total_revenue, one decimal place.' }) percentage!: number;
+}
+
+export class TopProductItemDto {
+  @ApiProperty() item_id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty() quantity_sold!: number;
+  @ApiProperty() revenue!: number;
+}
+
 export class GetExecutiveDashboardResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() period!: string;
   @ApiProperty({ type: ExecutiveOverviewDto }) overview!: ExecutiveOverviewDto;
   @ApiProperty({ type: [MonthlyTrendItemDto] }) monthly_trend!: MonthlyTrendItemDto[];
+  @ApiProperty({ type: [MonthlyRevenueTrendItemDto], description: '6-month trailing window ending at the requested month/year.' })
+  monthly_revenue_trend!: MonthlyRevenueTrendItemDto[];
+  @ApiProperty({ type: [RevenueBreakdownItemDto] }) revenue_breakdown!: RevenueBreakdownItemDto[];
+  @ApiProperty({ type: [TopProductItemDto], description: 'Top 5 shop products by quantity sold, for the requested month/year. Empty array if no sales.' })
+  top_products!: TopProductItemDto[];
 }
