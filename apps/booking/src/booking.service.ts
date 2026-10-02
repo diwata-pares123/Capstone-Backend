@@ -4,7 +4,98 @@ import { SupabaseFactory, EncryptionUtil, parsePagination, verifySupabaseUserRpc
 
 @Injectable()
 export class BookingService {
-  
+  // GAP FIX: getBookingList/getMyBookings returned bare service_type_id/
+  // pet_id/owner_id with no way for a staff-facing list UI to display a
+  // name — every other list endpoint in this codebase that returns a
+  // service_type_id (inventory-service's getServiceSupplies/
+  // getProjectedShortages) or a pet_id/owner_id (qr-tracking's
+  // getFeedback/getDailyActivity) already resolves it to a name
+  // server-side before returning. These two were the outliers. Same
+  // SERVICE_TYPE_MAP values as inventory-service.service.ts (kept in
+  // sync manually — no shared constants file exists across apps yet).
+  private static readonly SERVICE_TYPE_NAMES: { [id: number]: string } = {
+    1: 'grooming', 2: 'boarding', 3: 'daycare',
+    4: 'training', 5: 'vet_consultations', 6: 'essentials',
+  };
+
+  // GAP FIX: auto-balanced staff assignment. Only grooming routes to a
+  // groomer; every other service type is attendant-type work, per
+  // explicit business decision (not guessed). Tracking/display only —
+  // does NOT gate who can confirm a booking (Front Desk/BO only, unchanged).
+  private static readonly SPECIALIZATION_BY_SERVICE_TYPE: { [id: number]: 'attendant' | 'groomer' } = {
+    1: 'groomer', 2: 'attendant', 3: 'attendant',
+    4: 'attendant', 5: 'attendant', 6: 'attendant',
+  };
+
+  private async resolveNames(client: any, bookings: any[], opts: { owners: boolean }) {
+    const petIds = [...new Set(bookings.map((b) => b.pet_id).filter(Boolean))];
+    const ownerIds = opts.owners ? [...new Set(bookings.map((b) => b.owner_id).filter(Boolean))] : [];
+    const staffIds = [...new Set(bookings.map((b) => b.assigned_staff_id).filter(Boolean))];
+
+    const [petsResult, ownersResult, staffResult] = await Promise.all([
+      petIds.length
+        ? client.schema('core').from('pets').select('pet_id, name').in('pet_id', petIds)
+        : Promise.resolve({ data: [] }),
+      ownerIds.length
+        ? client.schema('core').from('users').select('user_id, name').in('user_id', ownerIds)
+        : Promise.resolve({ data: [] }),
+      staffIds.length
+        ? client.schema('core').from('users').select('user_id, name').in('user_id', staffIds)
+        : Promise.resolve({ data: [] }),
+    ]);
+
+    const petNameMap = new Map((petsResult.data || []).map((p: any) => [p.pet_id, p.name]));
+    const ownerNameMap = new Map((ownersResult.data || []).map((u: any) => [u.user_id, u.name]));
+    const staffNameMap = new Map((staffResult.data || []).map((u: any) => [u.user_id, u.name]));
+
+    return bookings.map((b) => ({
+      ...b,
+      service_type: BookingService.SERVICE_TYPE_NAMES[b.service_type_id] || String(b.service_type_id),
+      pet_name: petNameMap.get(b.pet_id) || 'Unknown Pet',
+      ...(opts.owners ? { owner_name: ownerNameMap.get(b.owner_id) || 'Unknown Owner' } : {}),
+      assigned_staff_name: b.assigned_staff_id ? staffNameMap.get(b.assigned_staff_id) || 'Unknown Staff' : null,
+    }));
+  }
+
+  // Balanced auto-assignment: among role_id 3 staff whose specialization
+  // matches this service type, pick whoever currently has the fewest
+  // active (pending/confirmed) bookings assigned to them. Count-then-pick
+  // has a small theoretical race window under near-simultaneous
+  // submissions — acceptable at this system's real scale; not worth a
+  // locking/queue mechanism that nothing here actually needs yet.
+  private async assignBalancedStaff(adminClient: any, serviceTypeId: number): Promise<string | null> {
+    const specialization = BookingService.SPECIALIZATION_BY_SERVICE_TYPE[serviceTypeId];
+    if (!specialization) return null;
+
+    const { data: eligibleStaff, error: staffError } = await adminClient
+      .schema('core')
+      .from('users')
+      .select('user_id')
+      .eq('role_id', 3)
+      .eq('specialization', specialization);
+
+    if (staffError || !eligibleStaff || eligibleStaff.length === 0) return null;
+
+    const { data: activeBookings, error: loadError } = await adminClient
+      .schema('booking')
+      .from('bookings')
+      .select('assigned_staff_id')
+      .in('status', ['pending', 'confirmed'])
+      .in('assigned_staff_id', eligibleStaff.map((s: any) => s.user_id));
+
+    if (loadError) return null;
+
+    const loadByStaff = new Map<string, number>(eligibleStaff.map((s: any) => [s.user_id, 0]));
+    for (const b of activeBookings || []) {
+      if (b.assigned_staff_id) loadByStaff.set(b.assigned_staff_id, (loadByStaff.get(b.assigned_staff_id) || 0) + 1);
+    }
+
+    const sorted = [...loadByStaff.entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+    const winner = sorted[0];
+    return winner ? winner[0] : null;
+  }
+
+
   // =====================================
   // SPRINT 2: WAIVERS
   // =====================================
@@ -163,6 +254,23 @@ export class BookingService {
       throw new RpcException(error.message);
     }
 
+    // GAP FIX: auto-balanced staff assignment — tracking/display only, does
+    // NOT gate who can confirm (Front Desk/BO only, unchanged). Uses the
+    // admin client: resolving load across ALL staff and writing an
+    // assignment is a system-internal operation, not something the
+    // submitting Pet Owner's own session has (or should have) RLS rights
+    // to do. Never blocks booking creation — a failed/null assignment just
+    // leaves assigned_staff_id null, same as if this feature didn't exist.
+    const adminClient = SupabaseFactory.createAdminClient();
+    const assignedStaffId = await this.assignBalancedStaff(adminClient, resolvedServiceTypeId);
+    if (assignedStaffId) {
+      await adminClient
+        .schema('booking')
+        .from('bookings')
+        .update({ assigned_staff_id: assignedStaffId })
+        .eq('booking_id', data.booking_id);
+    }
+
     // GAP FIX: soft inventory warning — never blocks the booking, only flags
     // it when the service type is mapped (via inventory.service_type_supplies)
     // to an item whose projected capacity is already exceeded by demand.
@@ -243,10 +351,12 @@ export class BookingService {
     const { data, error, count } = await query;
     if (error) throw new RpcException(error.message);
 
+    const enriched = await this.resolveNames(client, data || [], { owners: true });
+
     return {
       success: true,
       total_bookings: count || 0,
-      bookings: data,
+      bookings: enriched,
       pagination: { page: p, page_size: ps, total: count || 0, total_pages: Math.max(1, Math.ceil((count || 0) / ps)) },
     };
   }
@@ -270,9 +380,12 @@ export class BookingService {
       .range(from, to);
 
     if (error) throw new RpcException(error.message);
+
+    const enriched = await this.resolveNames(client, data || [], { owners: false });
+
     return {
       success: true,
-      data,
+      data: enriched,
       pagination: { page, page_size: pageSize, total: count || 0, total_pages: Math.max(1, Math.ceil((count || 0) / pageSize)) },
     };
   }

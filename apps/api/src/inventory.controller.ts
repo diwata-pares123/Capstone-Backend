@@ -8,6 +8,18 @@ import { UpdateProductDto } from './dto/inventory/update-product.dto';
 import { RestockItemDto } from './dto/inventory/restock-item.dto';
 import { CreateServiceSupplyDto } from './dto/inventory/create-service-supply.dto';
 import { UpdateServiceSupplyDto } from './dto/inventory/update-service-supply.dto';
+import {
+  GetCatalogResponseDto,
+  RegisterProductResponseDto,
+  UpdateProductResponseDto,
+  RestockItemResponseDto,
+  GetLowStockResponseDto,
+  GetDeductionReportResponseDto,
+  GetServiceSuppliesResponseDto,
+  CreateServiceSupplyResponseDto,
+  InventorySimpleMessageResponseDto,
+  GetProjectedShortagesResponseDto,
+} from './dto/inventory/inventory-responses.dto';
 
 @ApiTags('Inventory')
 @ApiBearerAuth()
@@ -20,6 +32,7 @@ export class InventoryGatewayController {
   @Post('report/usage')
   @Roles(1, 2) // Business Owner and Front Desk managers
   @ApiOperation({ summary: 'Fetch aggregated inventory deduction usage for a given month' })
+  @ApiResponse({ status: 201, type: GetDeductionReportResponseDto })
   async getUsageReport(
     @Request() req: any,
     @Body() body: UsageReportDto
@@ -41,6 +54,7 @@ export class InventoryGatewayController {
   @ApiOperation({ summary: "Fetch the product catalog for the Stocks tab (paginated, page 1/20 by default)" })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  @ApiResponse({ status: 200, type: GetCatalogResponseDto })
   async getCatalog(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
     return this.inventoryClient.send(
       { cmd: 'get_catalog' },
@@ -51,7 +65,7 @@ export class InventoryGatewayController {
   @Post()
   @Roles(1)
   @ApiOperation({ summary: 'Register a new product into inventory' })
-  @ApiResponse({ status: 201, description: 'Product registered successfully.' })
+  @ApiResponse({ status: 201, type: RegisterProductResponseDto })
   async registerProduct(@Request() req: any, @Body() body: RegisterProductDto) {
     return this.inventoryClient.send(
       { cmd: 'register_product' },
@@ -64,6 +78,7 @@ export class InventoryGatewayController {
   @Patch(':item_id')
   @Roles(1)
   @ApiOperation({ summary: 'Update an existing product (partial update)' })
+  @ApiResponse({ status: 200, type: UpdateProductResponseDto })
   async updateProduct(@Request() req: any, @Param('item_id') itemId: string, @Body() body: UpdateProductDto) {
     return this.inventoryClient.send(
       { cmd: 'update_product' },
@@ -74,6 +89,7 @@ export class InventoryGatewayController {
   @Post('restock')
   @Roles(1)
   @ApiOperation({ summary: 'Add incoming stock to an existing item and log the transaction' })
+  @ApiResponse({ status: 201, type: RestockItemResponseDto })
   async restockItem(@Request() req: any, @Body() body: RestockItemDto) {
     return this.inventoryClient.send(
       { cmd: 'restock_item' },
@@ -84,6 +100,7 @@ export class InventoryGatewayController {
   @Get('low-stock')
   @Roles(1, 2)
   @ApiOperation({ summary: 'Fetch real-time low-stock alerts' })
+  @ApiResponse({ status: 200, type: GetLowStockResponseDto })
   async getLowStockAlerts(@Request() req: any) {
     return this.inventoryClient.send(
       { cmd: 'get_low_stock' },
@@ -96,6 +113,7 @@ export class InventoryGatewayController {
   @ApiOperation({ summary: 'Fetch inventory deduction report for a given month via query params' })
   @ApiQuery({ name: 'month', example: '08' })
   @ApiQuery({ name: 'year', example: '2026' })
+  @ApiResponse({ status: 200, type: GetDeductionReportResponseDto })
   async getDeductionReport(
     @Request() req: any,
     @Query('month') month: string,
@@ -115,6 +133,7 @@ export class InventoryGatewayController {
   @Get('service-supplies')
   @Roles(1)
   @ApiOperation({ summary: 'List all service-type-to-supply mappings' })
+  @ApiResponse({ status: 200, type: GetServiceSuppliesResponseDto })
   async getServiceSupplies(@Request() req: any) {
     return this.inventoryClient.send(
       { cmd: 'get_service_supplies' },
@@ -125,7 +144,7 @@ export class InventoryGatewayController {
   @Post('service-supplies')
   @Roles(1)
   @ApiOperation({ summary: 'Define a new service-type-to-supply mapping' })
-  @ApiResponse({ status: 201, description: 'Mapping created.' })
+  @ApiResponse({ status: 201, type: CreateServiceSupplyResponseDto })
   async createServiceSupply(@Request() req: any, @Body() body: CreateServiceSupplyDto) {
     return this.inventoryClient.send(
       { cmd: 'create_service_supply' },
@@ -136,6 +155,7 @@ export class InventoryGatewayController {
   @Patch('service-supplies/:mapping_id')
   @Roles(1)
   @ApiOperation({ summary: "Update a mapping's uses_per_item" })
+  @ApiResponse({ status: 200, type: InventorySimpleMessageResponseDto })
   async updateServiceSupply(@Request() req: any, @Param('mapping_id') mappingId: string, @Body() body: UpdateServiceSupplyDto) {
     return this.inventoryClient.send(
       { cmd: 'update_service_supply' },
@@ -146,6 +166,7 @@ export class InventoryGatewayController {
   @Delete('service-supplies/:mapping_id')
   @Roles(1)
   @ApiOperation({ summary: 'Remove a service-type-to-supply mapping' })
+  @ApiResponse({ status: 200, type: InventorySimpleMessageResponseDto })
   async deleteServiceSupply(@Request() req: any, @Param('mapping_id') mappingId: string) {
     return this.inventoryClient.send(
       { cmd: 'delete_service_supply' },
@@ -162,6 +183,7 @@ export class InventoryGatewayController {
   @Roles(1, 2)
   @ApiOperation({ summary: 'Project which items are likely to run short based on upcoming booking demand' })
   @ApiQuery({ name: 'lookahead_days', required: false, example: 7 })
+  @ApiResponse({ status: 200, type: GetProjectedShortagesResponseDto })
   async getProjectedShortages(@Request() req: any, @Query('lookahead_days') lookaheadDays?: string) {
     return this.inventoryClient.send(
       { cmd: 'get_projected_shortages' },

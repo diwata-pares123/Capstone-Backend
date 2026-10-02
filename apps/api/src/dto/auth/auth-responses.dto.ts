@@ -1,0 +1,50 @@
+import { ApiProperty } from '@nestjs/swagger';
+
+// Documentation-only response shapes — see qr-tracking-responses.dto.ts for
+// why these exist and why they're safe. Field lists taken directly from
+// apps/api/src/auth/auth.service.ts and libs/common/src/rbac/rbac.guard.ts
+// (for getProfile, which echoes request.user set by the guard).
+
+export class SignUpDataDto {
+  @ApiProperty() user_id!: string;
+  @ApiProperty() role_id!: number;
+}
+
+export class SignUpResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() message!: string;
+  @ApiProperty({ type: SignUpDataDto }) data!: SignUpDataDto;
+}
+
+export class AuthUserProfileDto {
+  @ApiProperty() user_id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty() email!: string;
+  @ApiProperty() role_id!: number;
+}
+
+export class LoginDataDto {
+  @ApiProperty() access_token!: string;
+  @ApiProperty({ type: AuthUserProfileDto }) user!: AuthUserProfileDto;
+}
+
+export class LoginResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: LoginDataDto }) data!: LoginDataDto;
+}
+
+export class ChangePasswordResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() message!: string;
+}
+
+export class AuthMeDataDto {
+  @ApiProperty() user_id!: string;
+  @ApiProperty() role_id!: number;
+  @ApiProperty({ description: "The caller's own bearer token, echoed back as received" }) access_token!: string;
+}
+
+export class GetProfileResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: AuthMeDataDto }) data!: AuthMeDataDto;
+}

@@ -9,6 +9,20 @@ import { UpdateCartItemDto } from './dto/shop/update-cart-item.dto';
 import { CheckoutDto } from './dto/shop/checkout.dto';
 import { UpdateOrderStatusDto } from './dto/shop/update-order-status.dto';
 import { ConfirmActionDto } from './dto/shared/confirm-action.dto';
+import {
+  GetShopProductsResponseDto,
+  GetWishlistResponseDto,
+  AddToWishlistResponseDto,
+  SimpleMessageResponseDto,
+  GetCartResponseDto,
+  CheckoutResponseDto,
+  GetMyOrdersResponseDto,
+  UpdateOrderStatusResponseDto,
+  CancelMyOrderResponseDto,
+  GetCustomerListResponseDto,
+  GetCustomerPurchasePatternsResponseDto,
+  GetCustomerPurchaseSummaryResponseDto,
+} from './dto/shop/shop-responses.dto';
 
 // No class-level @UseGuards here on purpose: GET /shop/products is a public
 // storefront browse route (guests aren't logged in yet), while every other
@@ -38,6 +52,7 @@ export class ShopGatewayController {
   @ApiQuery({ name: 'max_price', required: false })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  @ApiResponse({ status: 200, type: GetShopProductsResponseDto })
   async getShopProducts(
     @Query('category') category?: string,
     @Query('search') search?: string,
@@ -60,6 +75,7 @@ export class ShopGatewayController {
   @Roles(4)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Fetch the logged-in Pet Owner's wishlist" })
+  @ApiResponse({ status: 200, type: GetWishlistResponseDto })
   async getWishlist(@Request() req: any) {
     return this.inventoryClient.send(
       { cmd: 'get_wishlist' },
@@ -72,6 +88,7 @@ export class ShopGatewayController {
   @Roles(4)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Add an item to the wishlist' })
+  @ApiResponse({ status: 201, type: AddToWishlistResponseDto })
   async addToWishlist(@Request() req: any, @Body() body: WishlistItemDto) {
     return this.inventoryClient.send(
       { cmd: 'add_to_wishlist' },
@@ -84,6 +101,7 @@ export class ShopGatewayController {
   @Roles(4)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Remove an item from the wishlist' })
+  @ApiResponse({ status: 200, type: SimpleMessageResponseDto })
   async removeFromWishlist(@Request() req: any, @Param('item_id') itemId: string) {
     return this.inventoryClient.send(
       { cmd: 'remove_from_wishlist' },
@@ -99,6 +117,7 @@ export class ShopGatewayController {
   @Roles(4)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Fetch the logged-in Pet Owner's cart" })
+  @ApiResponse({ status: 200, type: GetCartResponseDto })
   async getCart(@Request() req: any) {
     return this.inventoryClient.send(
       { cmd: 'get_cart' },
@@ -111,6 +130,7 @@ export class ShopGatewayController {
   @Roles(4)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Add an item to the cart' })
+  @ApiResponse({ status: 201, type: SimpleMessageResponseDto })
   async addToCart(@Request() req: any, @Body() body: AddToCartDto) {
     return this.inventoryClient.send(
       { cmd: 'add_to_cart' },
@@ -123,6 +143,7 @@ export class ShopGatewayController {
   @Roles(4)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update the quantity of a cart item' })
+  @ApiResponse({ status: 200, type: SimpleMessageResponseDto })
   async updateCartItem(@Request() req: any, @Param('item_id') itemId: string, @Body() body: UpdateCartItemDto) {
     return this.inventoryClient.send(
       { cmd: 'update_cart_item' },
@@ -135,6 +156,7 @@ export class ShopGatewayController {
   @Roles(4)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Remove an item from the cart' })
+  @ApiResponse({ status: 200, type: SimpleMessageResponseDto })
   async removeFromCart(@Request() req: any, @Param('item_id') itemId: string) {
     return this.inventoryClient.send(
       { cmd: 'remove_from_cart' },
@@ -151,7 +173,7 @@ export class ShopGatewayController {
   @RequiresConfirmation()
   @ApiBearerAuth()
   @ApiOperation({ summary: "Check out the Pet Owner's cart into an order. Requires \"confirmed\": true in the body." })
-  @ApiResponse({ status: 201, description: 'Order created from cart contents.' })
+  @ApiResponse({ status: 201, type: CheckoutResponseDto })
   async checkout(@Request() req: any, @Body() body: CheckoutDto) {
     return this.inventoryClient.send(
       { cmd: 'checkout' },
@@ -166,6 +188,7 @@ export class ShopGatewayController {
   @ApiOperation({ summary: "Fetch the logged-in Pet Owner's order history (paginated, page 1/20 by default)" })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  @ApiResponse({ status: 200, type: GetMyOrdersResponseDto })
   async getMyOrders(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
     return this.inventoryClient.send(
       { cmd: 'get_my_orders' },
@@ -180,6 +203,7 @@ export class ShopGatewayController {
   @Roles(1, 2)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Update an order's fulfillment status (staff only)" })
+  @ApiResponse({ status: 200, type: UpdateOrderStatusResponseDto })
   async updateOrderStatus(@Request() req: any, @Param('order_id') orderId: string, @Body() body: UpdateOrderStatusDto) {
     return this.inventoryClient.send(
       { cmd: 'update_order_status' },
@@ -197,6 +221,7 @@ export class ShopGatewayController {
   @RequiresConfirmation()
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Cancel your own order. Blocked once the order is already "ready" or later. Requires "confirmed": true in the body.' })
+  @ApiResponse({ status: 200, type: CancelMyOrderResponseDto })
   async cancelMyOrder(@Request() req: any, @Param('order_id') orderId: string, @Body() _body: ConfirmActionDto) {
     return this.inventoryClient.send(
       { cmd: 'cancel_my_order' },
@@ -219,6 +244,7 @@ export class ShopGatewayController {
   @ApiOperation({ summary: 'List every customer who has placed at least one order (staff only, paginated, page 1/20 by default)' })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  @ApiResponse({ status: 200, type: GetCustomerListResponseDto })
   async getCustomerList(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
     return this.inventoryClient.send(
       { cmd: 'get_customer_list' },
@@ -231,6 +257,7 @@ export class ShopGatewayController {
   @Roles(1, 2)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Dashboard overview of every customer's top 3 most-bought items (staff only)" })
+  @ApiResponse({ status: 200, type: GetCustomerPurchasePatternsResponseDto })
   async getCustomerPurchasePatterns(@Request() req: any) {
     return this.inventoryClient.send(
       { cmd: 'get_customer_purchase_patterns' },
@@ -243,6 +270,7 @@ export class ShopGatewayController {
   @Roles(1, 2)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Full buying-pattern drill-down for one specific customer (staff only)" })
+  @ApiResponse({ status: 200, type: GetCustomerPurchaseSummaryResponseDto })
   async getCustomerPurchaseSummary(@Request() req: any, @Param('user_id') userId: string) {
     return this.inventoryClient.send(
       { cmd: 'get_customer_purchase_summary' },

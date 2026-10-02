@@ -1,0 +1,233 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+// Documentation-only response shapes for Swagger. These classes are never
+// used to validate or transform actual responses (no ValidationPipe/
+// ClassSerializerInterceptor is applied to outgoing data) — they exist only
+// so @ApiResponse({ type }) can generate an accurate schema. Field lists are
+// taken directly from apps/qr-tracking/src/qr-tracking.service.ts — only
+// fields the service code actually reads or writes are included.
+
+export class PetRecordDto {
+  @ApiProperty() pet_id!: string;
+  @ApiProperty() owner_id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty() species!: string;
+  @ApiPropertyOptional() breed?: string;
+  @ApiPropertyOptional() birthdate?: string;
+  @ApiPropertyOptional() age?: number;
+  @ApiProperty() weight_kg!: number;
+  @ApiPropertyOptional() size?: string;
+  @ApiPropertyOptional() sex?: string;
+  @ApiPropertyOptional() photo_url?: string;
+  @ApiPropertyOptional() vaccination_status?: string;
+  @ApiPropertyOptional() allergies?: string;
+  @ApiPropertyOptional() medications?: string;
+  @ApiPropertyOptional() dietary_restrictions?: string;
+  @ApiPropertyOptional() temperament?: string;
+  @ApiPropertyOptional() social_preference?: string;
+  @ApiPropertyOptional() triggers?: string;
+  @ApiPropertyOptional() compatibility?: string;
+  @ApiPropertyOptional() qr_code_url?: string;
+  @ApiPropertyOptional() qr_code_id?: string;
+  @ApiProperty() is_active!: boolean;
+  @ApiProperty() created_at!: string;
+  @ApiProperty() updated_at!: string;
+}
+
+export class PaginationMetaDto {
+  @ApiProperty() page!: number;
+  @ApiProperty() page_size!: number;
+  @ApiProperty() total!: number;
+  @ApiProperty() total_pages!: number;
+}
+
+export class CreatePetResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() pet_id!: string;
+  @ApiProperty() message!: string;
+}
+
+export class GetMyPetsResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: [PetRecordDto] }) data!: PetRecordDto[];
+  @ApiProperty({ type: PaginationMetaDto }) pagination!: PaginationMetaDto;
+}
+
+export class GenerateQrResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() qr_string!: string;
+  @ApiProperty({ type: PetRecordDto }) pet!: PetRecordDto;
+}
+
+export class LookupQrResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: PetRecordDto }) data!: PetRecordDto;
+}
+
+export class KennelRecordDto {
+  @ApiProperty() kennel_id!: string;
+  @ApiProperty() kennel_number!: number;
+  @ApiProperty() room!: string;
+  @ApiPropertyOptional() animal_type?: string;
+  @ApiProperty() status!: string;
+  @ApiPropertyOptional() current_pet_id?: string | null;
+}
+
+export class ServiceRequestRecordDto {
+  @ApiProperty() request_id!: string;
+  @ApiProperty() pet_id!: string;
+  @ApiPropertyOptional() kennel_id?: string;
+  @ApiProperty() status!: string;
+  @ApiPropertyOptional() check_in_timestamp?: string;
+  @ApiPropertyOptional() check_out_timestamp?: string;
+  @ApiProperty() created_at!: string;
+}
+
+export class CheckInKennelSummaryDto {
+  @ApiProperty() kennel_id!: string;
+  @ApiProperty() kennel_number!: number;
+  @ApiProperty() room!: string;
+}
+
+export class ProcessCheckInDataDto {
+  @ApiProperty({ type: PetRecordDto }) pet_profile!: PetRecordDto;
+  @ApiProperty({ type: CheckInKennelSummaryDto }) assigned_kennel!: CheckInKennelSummaryDto;
+  @ApiProperty({ type: ServiceRequestRecordDto }) service_request!: ServiceRequestRecordDto;
+}
+
+export class ProcessCheckInResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() message!: string;
+  @ApiProperty({ type: ProcessCheckInDataDto }) data!: ProcessCheckInDataDto;
+}
+
+export class CheckOutKennelResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() kennel_id!: string;
+  @ApiProperty() message!: string;
+}
+
+export class GetKennelListResponseDto {
+  // GAP FIX: unlike every other endpoint in this controller, the service
+  // method returns buildPaginatedResponse(...) directly with no `success`
+  // wrapper — that's the real shape, not an oversight here.
+  @ApiProperty({ type: [KennelRecordDto] }) data!: KennelRecordDto[];
+  @ApiProperty({ type: PaginationMetaDto }) pagination!: PaginationMetaDto;
+}
+
+export class ScanKennelPetDto {
+  @ApiProperty() pet_id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty() owner_id!: string;
+  @ApiProperty() owner_name!: string;
+}
+
+export class ScanKennelResponseDto {
+  @ApiProperty() success!: boolean;
+  // Only present on a successful scan — an empty/unregistered kennel or
+  // missing pet returns { success: false, message } with none of these.
+  @ApiPropertyOptional() service_request_id?: string;
+  @ApiPropertyOptional({ type: ScanKennelPetDto }) pet?: ScanKennelPetDto;
+  @ApiPropertyOptional() current_status?: string;
+  @ApiPropertyOptional() message?: string;
+}
+
+export class LogActivityResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() log_id!: string;
+  @ApiProperty() activity_type!: string;
+  @ApiProperty() timestamp!: string;
+  @ApiProperty() message!: string;
+}
+
+export class UpdateStatusResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() previous_status!: string;
+  @ApiProperty() new_status!: string;
+  @ApiProperty() message!: string;
+}
+
+export class ActivityFeedItemDto {
+  @ApiProperty() log_id!: string;
+  @ApiProperty() activity_type!: string;
+  @ApiProperty() timestamp!: string;
+  @ApiProperty() logged_by_name!: string;
+}
+
+export class GetActivityFeedResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() pet_id!: string;
+  @ApiProperty() current_status!: string;
+  @ApiProperty({ type: [ActivityFeedItemDto] }) activity_feed!: ActivityFeedItemDto[];
+}
+
+export class SubmitFeedbackResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() feedback_id!: string;
+  @ApiProperty() message!: string;
+}
+
+export class FeedbackItemDto {
+  @ApiProperty() feedback_id!: string;
+  @ApiProperty() pet_name!: string;
+  @ApiProperty() owner_name!: string;
+  @ApiProperty() rating!: number;
+  @ApiPropertyOptional() comments?: string;
+  @ApiProperty() submitted_at!: string;
+}
+
+export class GetFeedbackResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: [FeedbackItemDto] }) data!: FeedbackItemDto[];
+}
+
+export class DailyActivityItemDto {
+  @ApiProperty() log_id!: string;
+  @ApiProperty() time!: string;
+  @ApiProperty() pet_name!: string;
+  @ApiProperty() activity_type!: string;
+  @ApiProperty() logged_by!: string;
+}
+
+export class GetDailyActivityResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() report_date!: string;
+  @ApiProperty() total_activities_logged!: number;
+  @ApiProperty({ type: [DailyActivityItemDto] }) data!: DailyActivityItemDto[];
+}
+
+export class SlaBreachItemDto {
+  @ApiProperty() request_id!: string;
+  @ApiPropertyOptional() pet_name?: string;
+  @ApiProperty() breach_reason!: string;
+}
+
+export class GetSlaComplianceResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() period!: string;
+  @ApiProperty() total_service_requests!: number;
+  @ApiProperty() sla_met_count!: number;
+  @ApiProperty() sla_breached_count!: number;
+  @ApiProperty() compliance_rate_percentage!: number;
+  @ApiProperty({ type: [SlaBreachItemDto] }) data!: SlaBreachItemDto[];
+}
+
+export class ExecutiveOverviewDto {
+  @ApiProperty() total_active_pets_today!: number;
+  @ApiProperty() average_customer_rating!: number;
+  @ApiProperty() previous_clients_count!: number;
+  @ApiProperty() new_clients_this_month!: number;
+}
+
+export class MonthlyTrendItemDto {
+  @ApiProperty() week!: string;
+  @ApiProperty() completed_services!: number;
+  @ApiProperty() inventory_cost_estimate!: number;
+}
+
+export class GetExecutiveDashboardResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() period!: string;
+  @ApiProperty({ type: ExecutiveOverviewDto }) overview!: ExecutiveOverviewDto;
+  @ApiProperty({ type: [MonthlyTrendItemDto] }) monthly_trend!: MonthlyTrendItemDto[];
+}

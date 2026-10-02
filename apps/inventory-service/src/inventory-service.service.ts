@@ -1007,23 +1007,38 @@ export class InventoryServiceService {
       itemMap.set(row.item_id, stat);
     }
 
+    // GAP FIX: same HeadersOverflowError class as the order_items chunking
+    // fix above, just a different unbounded .in() in this same function —
+    // the real catalog/customer base grew past this one's safe threshold
+    // too. Chunking both remaining unbounded .in() calls here defensively,
+    // not just the one that already broke.
     const allItemIds = [...new Set((items || []).map((i: any) => i.item_id))];
-    const { data: products, error: productsError } = await client
-      .schema('inventory')
-      .from('inventory')
-      .select('item_id, name')
-      .in('item_id', allItemIds.length ? allItemIds : ['00000000-0000-0000-0000-000000000000']);
-    if (productsError) throw new RpcException(productsError.message);
-    const productNameMap = new Map((products || []).map((p: any) => [p.item_id, p.name]));
+    const products: any[] = [];
+    for (let i = 0; i < allItemIds.length; i += CHUNK_SIZE) {
+      const chunk = allItemIds.slice(i, i + CHUNK_SIZE);
+      const { data: chunkProducts, error: productsError } = await client
+        .schema('inventory')
+        .from('inventory')
+        .select('item_id, name')
+        .in('item_id', chunk);
+      if (productsError) throw new RpcException(productsError.message);
+      products.push(...(chunkProducts || []));
+    }
+    const productNameMap = new Map(products.map((p: any) => [p.item_id, p.name]));
 
     const userIds = [...userStats.keys()];
-    const { data: users, error: usersError } = await client
-      .schema('core')
-      .from('users')
-      .select('user_id, name, email')
-      .in('user_id', userIds);
-    if (usersError) throw new RpcException(usersError.message);
-    const userMap = new Map((users || []).map((u: any) => [u.user_id, u]));
+    const users: any[] = [];
+    for (let i = 0; i < userIds.length; i += CHUNK_SIZE) {
+      const chunk = userIds.slice(i, i + CHUNK_SIZE);
+      const { data: chunkUsers, error: usersError } = await client
+        .schema('core')
+        .from('users')
+        .select('user_id, name, email')
+        .in('user_id', chunk);
+      if (usersError) throw new RpcException(usersError.message);
+      users.push(...(chunkUsers || []));
+    }
+    const userMap = new Map(users.map((u: any) => [u.user_id, u]));
 
     const data = userIds
       .map((userId) => {

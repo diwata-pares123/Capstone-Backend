@@ -23,6 +23,7 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       role_id: body.role_id,
       contact_number: body.contact_number,
       address: body.address,
+      specialization: body.specialization,
     });
 
     if (dbError) throw new HttpException(dbError.message, HttpStatus.INTERNAL_SERVER_ERROR);

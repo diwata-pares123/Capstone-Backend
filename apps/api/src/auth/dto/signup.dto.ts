@@ -29,4 +29,13 @@ export class SignUpDto {
   @IsOptional()
   @IsString()
   address?: string;
+
+  @ApiProperty({
+    example: 'groomer',
+    description: "Only meaningful when role_id is 3 (Attendant/Groomer) — 'attendant' or 'groomer'. Drives auto-balanced booking assignment.",
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  specialization?: string;
 }

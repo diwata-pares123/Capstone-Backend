@@ -6,6 +6,17 @@ import { SubmitWaiverDto } from './dto/booking/submit-waiver.dto';
 import { SubmitBookingDto } from './dto/booking/submit-booking.dto';
 import { RescheduleBookingDto } from './dto/booking/reschedule-booking.dto';
 import { ConfirmActionDto } from './dto/shared/confirm-action.dto';
+import {
+  SubmitWaiverResponseDto,
+  CheckKennelAvailabilityResponseDto,
+  CheckSlotAvailabilityResponseDto,
+  SubmitBookingResponseDto,
+  GetBookingListResponseDto,
+  GetMyBookingsResponseDto,
+  ConfirmBookingResponseDto,
+  CancelBookingResponseDto,
+  RescheduleBookingResponseDto,
+} from './dto/booking/booking-responses.dto';
 
 @ApiTags('Booking')
 @ApiBearerAuth()
@@ -22,7 +33,7 @@ export class BookingGatewayController {
   @Post('waiver')
   @Roles(1, 2, 4)
   @ApiOperation({ summary: 'File a digital waiver for a booking' })
-  @ApiResponse({ status: 201, description: 'Waiver filed and signature encrypted.' })
+  @ApiResponse({ status: 201, type: SubmitWaiverResponseDto })
   async submitWaiver(
     @Request() req: any,
     @Body() body: SubmitWaiverDto,
@@ -37,6 +48,7 @@ export class BookingGatewayController {
   @Get('kennels/availability')
   @Roles(1, 2)
   @ApiOperation({ summary: 'Check current kennel occupancy/availability counts' })
+  @ApiResponse({ status: 200, type: CheckKennelAvailabilityResponseDto })
   async checkAvailability(@Request() req: any) {
     return this.bookingClient.send({ cmd: 'check_kennel_availability' }, { token: req.user.access_token });
   }
@@ -49,6 +61,7 @@ export class BookingGatewayController {
   @ApiOperation({ summary: 'Check available time slots for a given date and service type' })
   @ApiQuery({ name: 'date', example: '2026-06-20' })
   @ApiQuery({ name: 'service_type', example: 'grooming' })
+  @ApiResponse({ status: 200, type: CheckSlotAvailabilityResponseDto })
   async checkSlotAvailability(@Request() req: any, @Query('date') date: string, @Query('service_type') serviceType: string) {
     return this.bookingClient.send({ cmd: 'check_slot_availability' }, { token: req.user.access_token, date, serviceType });
   }
@@ -56,7 +69,7 @@ export class BookingGatewayController {
   @Post('submit')
   @Roles(1, 2, 4)
   @ApiOperation({ summary: 'Submit a new booking request' })
-  @ApiResponse({ status: 201, description: 'Booking created with status Pending.' })
+  @ApiResponse({ status: 201, type: SubmitBookingResponseDto })
   async submitBooking(@Request() req: any, @Body() body: SubmitBookingDto) {
     return this.bookingClient.send(
       { cmd: 'submit_booking' },
@@ -70,6 +83,7 @@ export class BookingGatewayController {
   @ApiQuery({ name: 'date', required: false, example: '2026-06-20' })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  @ApiResponse({ status: 200, type: GetBookingListResponseDto })
   async getBookingList(@Request() req: any, @Query('date') date?: string, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
     return this.bookingClient.send({ cmd: 'get_booking_list' }, { token: req.user.access_token, date, page, pageSize });
   }
@@ -80,6 +94,7 @@ export class BookingGatewayController {
   @ApiOperation({ summary: "Fetch the logged-in Pet Owner's own bookings (paginated, page 1/20 by default)" })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  @ApiResponse({ status: 200, type: GetMyBookingsResponseDto })
   async getMyBookings(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
     return this.bookingClient.send(
       { cmd: 'get_my_bookings' },
@@ -90,6 +105,7 @@ export class BookingGatewayController {
   @Patch('manage/:booking_id/confirm')
   @Roles(1, 2)
   @ApiOperation({ summary: 'Confirm a pending booking (generates ITIL service request + email)' })
+  @ApiResponse({ status: 200, type: ConfirmBookingResponseDto })
   async confirmBooking(@Request() req: any, @Param('booking_id') bookingId: string) {
     return this.bookingClient.send(
       { cmd: 'confirm_booking' },
@@ -102,6 +118,7 @@ export class BookingGatewayController {
   @UseGuards(ConfirmationGuard)
   @RequiresConfirmation()
   @ApiOperation({ summary: 'Cancel a booking. Requires "confirmed": true in the body.' })
+  @ApiResponse({ status: 200, type: CancelBookingResponseDto })
   async cancelBooking(@Request() req: any, @Param('booking_id') bookingId: string, @Body() _body: ConfirmActionDto) {
     return this.bookingClient.send(
       { cmd: 'cancel_booking' },
@@ -112,6 +129,7 @@ export class BookingGatewayController {
   @Patch('manage/:booking_id/reschedule')
   @Roles(1, 2, 4)
   @ApiOperation({ summary: 'Reschedule a booking to a new date/time' })
+  @ApiResponse({ status: 200, type: RescheduleBookingResponseDto })
   async rescheduleBooking(@Request() req: any, @Param('booking_id') bookingId: string, @Body() body: RescheduleBookingDto) {
     return this.bookingClient.send(
       { cmd: 'reschedule_booking' },

@@ -12,6 +12,24 @@ import { UpdateStatusDto } from './dto/qr-tracking/update-status.dto';
 import { CreatePetDto } from './dto/qr-tracking/create-pet.dto';
 import { GenerateQrDto } from './dto/qr-tracking/generate-qr.dto';
 import { CheckInDto } from './dto/qr-tracking/check-in.dto';
+import {
+  SubmitFeedbackResponseDto,
+  GetFeedbackResponseDto,
+  GetDailyActivityResponseDto,
+  GetSlaComplianceResponseDto,
+  GetExecutiveDashboardResponseDto,
+  ScanKennelResponseDto,
+  LogActivityResponseDto,
+  UpdateStatusResponseDto,
+  GetActivityFeedResponseDto,
+  CreatePetResponseDto,
+  GetMyPetsResponseDto,
+  GenerateQrResponseDto,
+  LookupQrResponseDto,
+  ProcessCheckInResponseDto,
+  CheckOutKennelResponseDto,
+  GetKennelListResponseDto,
+} from './dto/qr-tracking/qr-tracking-responses.dto';
 
 @ApiTags('QR Tracking')
 @ApiBearerAuth()
@@ -26,6 +44,7 @@ export class QrGatewayController {
   @Post('feedback')
   @Roles(1, 2, 4) // Pet Owner
   @ApiOperation({ summary: 'Submit feedback for a completed service request' })
+  @ApiResponse({ status: 201, type: SubmitFeedbackResponseDto })
   async submitFeedback(@Request() req: any, @Body() body: SubmitFeedbackDto) {
     return this.qrClient.send({ cmd: 'submit_feedback' }, { token: req.user.access_token, ...body });
   }
@@ -34,6 +53,7 @@ export class QrGatewayController {
   @Roles(1, 2) // Business Owner, Front Desk
   @ApiOperation({ summary: 'Fetch aggregated feedback for the admin dashboard' })
   @ApiQuery({ name: 'limit', required: false, example: 50 })
+  @ApiResponse({ status: 200, type: GetFeedbackResponseDto })
   async getFeedback(@Request() req: any, @Query('limit') limit?: number) {
     return this.qrClient.send({ cmd: 'get_feedback' }, { token: req.user.access_token, limit: limit || 50 });
   }
@@ -44,6 +64,7 @@ export class QrGatewayController {
   @Post('reports/daily-activity')
   @Roles(1, 2)
   @ApiOperation({ summary: 'Fetch all logged activities/statuses for a specific day' })
+  @ApiResponse({ status: 201, type: GetDailyActivityResponseDto })
   async getDailyActivity(@Request() req: any, @Body() body: DailyActivityDto) {
     return this.qrClient.send({ cmd: 'get_daily_activity' }, { token: req.user.access_token, target_date: body.target_date });
   }
@@ -51,6 +72,7 @@ export class QrGatewayController {
   @Post('reports/sla-compliance')
   @Roles(1, 2)
   @ApiOperation({ summary: 'Calculate monthly ITIL SLA compliance metrics' })
+  @ApiResponse({ status: 201, type: GetSlaComplianceResponseDto })
   async getSlaCompliance(@Request() req: any, @Body() body: SlaComplianceDto) {
     return this.qrClient.send({ cmd: 'get_sla_compliance' }, { token: req.user.access_token, month: body.month, year: body.year });
   }
@@ -58,6 +80,7 @@ export class QrGatewayController {
   @Post('dashboard/executive')
   @Roles(1) // Business Owner ONLY
   @ApiOperation({ summary: 'Fetch aggregated executive business health metrics' })
+  @ApiResponse({ status: 201, type: GetExecutiveDashboardResponseDto })
   async getExecutiveDashboard(@Request() req: any, @Body() body: ExecutiveDashboardDto) {
     return this.qrClient.send({ cmd: 'get_executive_dashboard' }, { token: req.user.access_token, month: body.month, year: body.year });
   }
@@ -68,6 +91,7 @@ export class QrGatewayController {
   @Post('tracking/scan-kennel')
   @Roles(1, 2, 3)
   @ApiOperation({ summary: 'Resolve a scanned kennel QR to the assigned pet/owner/service request' })
+  @ApiResponse({ status: 201, type: ScanKennelResponseDto })
   async scanKennel(@Request() req: any, @Body() body: ScanKennelDto) {
     return this.qrClient.send({ cmd: 'scan_kennel' }, { token: req.user.access_token, ...body });
   }
@@ -75,6 +99,7 @@ export class QrGatewayController {
   @Post('tracking/activity')
   @Roles(1, 2, 3)
   @ApiOperation({ summary: 'Log a quick-tap staff activity (e.g. Fed, Potty Break)' })
+  @ApiResponse({ status: 201, type: LogActivityResponseDto })
   async logActivity(@Request() req: any, @Body() body: LogActivityDto) {
     return this.qrClient.send({ cmd: 'log_activity' }, { token: req.user.access_token, ...body });
   }
@@ -82,6 +107,7 @@ export class QrGatewayController {
   @Patch('tracking/status')
   @Roles(1, 2, 3)
   @ApiOperation({ summary: 'Update the ITIL pipeline status of a service request' })
+  @ApiResponse({ status: 200, type: UpdateStatusResponseDto })
   async updateStatus(@Request() req: any, @Body() body: UpdateStatusDto) {
     return this.qrClient.send({ cmd: 'update_status' }, { token: req.user.access_token, ...body });
   }
@@ -89,6 +115,7 @@ export class QrGatewayController {
   @Get('tracking/feed/:pet_id')
   @Roles(1, 2, 4)
   @ApiOperation({ summary: "Fetch a pet's historical activity feed" })
+  @ApiResponse({ status: 200, type: GetActivityFeedResponseDto })
   async getActivityFeed(@Request() req: any, @Param('pet_id') petId: string) {
     return this.qrClient.send({ cmd: 'get_activity_feed' }, { token: req.user.access_token, pet_id: petId });
   }
@@ -96,7 +123,7 @@ export class QrGatewayController {
   @Post('qr-tracking/core/pets') // Preserving your exact gap-fix path from earlier
   @Roles(1, 2, 4)
   @ApiOperation({ summary: 'Create a new pet profile' })
-  @ApiResponse({ status: 201, description: 'Pet profile created successfully.' })
+  @ApiResponse({ status: 201, type: CreatePetResponseDto })
   async createPet(@Request() req: any, @Body() petData: CreatePetDto) {
     return this.qrClient.send({ cmd: 'create_pet' }, { token: req.user.access_token, ownerId: req.user.user_id, ...petData });
   }
@@ -106,6 +133,7 @@ export class QrGatewayController {
   @ApiOperation({ summary: "Fetch the logged-in Pet Owner's own pets (paginated, page 1/20 by default)" })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  @ApiResponse({ status: 200, type: GetMyPetsResponseDto })
   async getMyPets(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
     return this.qrClient.send({ cmd: 'get_my_pets' }, { token: req.user.access_token, ownerId: req.user.user_id, page, pageSize });
   }
@@ -113,7 +141,7 @@ export class QrGatewayController {
   @Post('tracking/generate')
   @Roles(1, 2)
   @ApiOperation({ summary: 'Generate a QR code for a pet' })
-  @ApiResponse({ status: 201, description: 'QR string and code URL generated.' })
+  @ApiResponse({ status: 201, type: GenerateQrResponseDto })
   async generateQr(@Request() req: any, @Body() body: GenerateQrDto) {
     return this.qrClient.send({ cmd: 'generate_qr' }, { token: req.user.access_token, petId: body.pet_id });
   }
@@ -121,6 +149,7 @@ export class QrGatewayController {
   @Get('tracking/lookup/:qr_string')
   @Roles(1, 2, 3)
   @ApiOperation({ summary: 'Look up a pet profile by scanned QR string' })
+  @ApiResponse({ status: 200, type: LookupQrResponseDto })
   async lookupQr(@Request() req: any, @Param('qr_string') qrString: string) {
     return this.qrClient.send({ cmd: 'lookup_qr' }, { token: req.user.access_token, qrString });
   }
@@ -128,6 +157,7 @@ export class QrGatewayController {
   @Post('tracking/check-in')
   @Roles(1, 2)
   @ApiOperation({ summary: 'Process end-to-end master check-in for a pet' })
+  @ApiResponse({ status: 201, type: ProcessCheckInResponseDto })
   async processCheckIn(@Request() req: any, @Body() body: CheckInDto) {
     return this.qrClient.send({ cmd: 'process_check_in' }, { token: req.user.access_token, qrString: body.qr_string, serviceRequestId: body.service_request_id });
   }
@@ -139,6 +169,7 @@ export class QrGatewayController {
   @Post('tracking/check-out')
   @Roles(1, 2)
   @ApiOperation({ summary: "Check out a pet, releasing their kennel back to available. Rejects an already-available kennel." })
+  @ApiResponse({ status: 201, type: CheckOutKennelResponseDto })
   async checkOutKennel(@Request() req: any, @Body() body: ScanKennelDto) {
     return this.qrClient.send({ cmd: 'check_out_kennel' }, { token: req.user.access_token, kennel_id: body.kennel_id });
   }
@@ -152,6 +183,7 @@ export class QrGatewayController {
   @ApiQuery({ name: 'status', required: false, example: 'occupied' })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  @ApiResponse({ status: 200, type: GetKennelListResponseDto })
   async getKennelList(
     @Request() req: any,
     @Query('status') status?: string,
