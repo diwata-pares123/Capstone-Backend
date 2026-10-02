@@ -21,7 +21,7 @@ export class ProductRecordDto {
   @ApiPropertyOptional({ type: [String] }) image_urls?: string[];
   @ApiPropertyOptional() is_new?: boolean;
   @ApiPropertyOptional() is_sale?: boolean;
-  @ApiPropertyOptional({ nullable: true }) sale_price?: number | null;
+  @ApiPropertyOptional({ type: Number, nullable: true }) sale_price?: number | null;
 }
 
 export class ShopPaginationMetaDto {
@@ -159,8 +159,8 @@ export class GetCustomerPurchaseSummaryResponseDto {
   @ApiProperty() total_orders!: number;
   @ApiProperty() total_spent!: number;
   @ApiProperty() average_order_value!: number;
-  @ApiPropertyOptional({ nullable: true }) first_order_date?: string | null;
-  @ApiPropertyOptional({ nullable: true }) most_recent_order_date?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) first_order_date?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) most_recent_order_date?: string | null;
   @ApiProperty({ type: [MostOrderedItemDto] }) most_ordered_items!: MostOrderedItemDto[];
 }
 

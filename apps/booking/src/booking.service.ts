@@ -27,26 +27,64 @@ export class BookingService {
     4: 'attendant', 5: 'attendant', 6: 'attendant',
   };
 
+  // GAP FIX: same HeadersOverflowError class already fixed 3x in
+  // inventory-service's getCustomerPurchasePatterns — an .in() filter with
+  // enough UUIDs exceeds undici's ~16KB header limit and the request fails
+  // outright. Discovered here the same way: getBookingList's resolveNames
+  // was building unbounded .in() filters from ALL pet/owner/staff/booking
+  // ids across the full list — fine at small page_size, silently broken
+  // once the real table (1000+ bookings) gets fetched with a large one,
+  // exactly what Front Desk's check-in flow needs. Chunking generically so
+  // every .in() lookup here (and any added later) gets the same safety.
+  private async fetchChunked(
+    makeQuery: () => any,
+    column: string,
+    ids: string[],
+    select: string,
+  ): Promise<any[]> {
+    const CHUNK_SIZE = 150;
+    const rows: any[] = [];
+    for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+      const chunk = ids.slice(i, i + CHUNK_SIZE);
+      const { data, error } = await makeQuery().select(select).in(column, chunk);
+      if (error) throw new RpcException(error.message);
+      rows.push(...(data || []));
+    }
+    return rows;
+  }
+
   private async resolveNames(client: any, bookings: any[], opts: { owners: boolean }) {
     const petIds = [...new Set(bookings.map((b) => b.pet_id).filter(Boolean))];
     const ownerIds = opts.owners ? [...new Set(bookings.map((b) => b.owner_id).filter(Boolean))] : [];
     const staffIds = [...new Set(bookings.map((b) => b.assigned_staff_id).filter(Boolean))];
+    // GAP FIX: staff list only — Front Desk's real Check-In action needs
+    // qr_string (= pets.qr_code_id, confirmed identical in
+    // generatePetQrCode/lookupPetByQr) + service_request_id, neither of
+    // which existed anywhere in this response before. service_request_id
+    // only exists for already-confirmed bookings (the ITIL trigger creates
+    // it on confirm) — absent/null here correctly means "not confirmed
+    // yet, can't check in."
+    const bookingIds = opts.owners ? [...new Set(bookings.map((b) => b.booking_id).filter(Boolean))] : [];
 
-    const [petsResult, ownersResult, staffResult] = await Promise.all([
-      petIds.length
-        ? client.schema('core').from('pets').select('pet_id, name').in('pet_id', petIds)
-        : Promise.resolve({ data: [] }),
-      ownerIds.length
-        ? client.schema('core').from('users').select('user_id, name').in('user_id', ownerIds)
-        : Promise.resolve({ data: [] }),
-      staffIds.length
-        ? client.schema('core').from('users').select('user_id, name').in('user_id', staffIds)
-        : Promise.resolve({ data: [] }),
+    const [petsRows, ownersRows, staffRows, requestsRows] = await Promise.all([
+      this.fetchChunked(() => client.schema('core').from('pets'), 'pet_id', petIds, 'pet_id, name, qr_code_id'),
+      this.fetchChunked(() => client.schema('core').from('users'), 'user_id', ownerIds, 'user_id, name'),
+      this.fetchChunked(() => client.schema('core').from('users'), 'user_id', staffIds, 'user_id, name'),
+      this.fetchChunked(() => client.schema('qr_tracking').from('service_requests'), 'booking_id', bookingIds, 'request_id, booking_id, status'),
     ]);
 
-    const petNameMap = new Map((petsResult.data || []).map((p: any) => [p.pet_id, p.name]));
-    const ownerNameMap = new Map((ownersResult.data || []).map((u: any) => [u.user_id, u.name]));
-    const staffNameMap = new Map((staffResult.data || []).map((u: any) => [u.user_id, u.name]));
+    const petNameMap = new Map(petsRows.map((p: any) => [p.pet_id, p.name]));
+    const petQrMap = new Map(petsRows.map((p: any) => [p.pet_id, p.qr_code_id]));
+    const ownerNameMap = new Map(ownersRows.map((u: any) => [u.user_id, u.name]));
+    const staffNameMap = new Map(staffRows.map((u: any) => [u.user_id, u.name]));
+    const serviceRequestMap = new Map(requestsRows.map((r: any) => [r.booking_id, r.request_id]));
+    // GAP FIX: service_request_id alone doesn't tell the FE whether a pet
+    // has already been checked in — that's this separate, more granular
+    // lifecycle status (confirmed -> checked_in -> ...), not the booking's
+    // own status. Without it there's no way to know whether to show
+    // Check-In, hide it because it already happened, or show Check-Out
+    // instead.
+    const serviceRequestStatusMap = new Map(requestsRows.map((r: any) => [r.booking_id, r.status]));
 
     return bookings.map((b) => ({
       ...b,
@@ -54,6 +92,13 @@ export class BookingService {
       pet_name: petNameMap.get(b.pet_id) || 'Unknown Pet',
       ...(opts.owners ? { owner_name: ownerNameMap.get(b.owner_id) || 'Unknown Owner' } : {}),
       assigned_staff_name: b.assigned_staff_id ? staffNameMap.get(b.assigned_staff_id) || 'Unknown Staff' : null,
+      ...(opts.owners
+        ? {
+            pet_qr_code_id: petQrMap.get(b.pet_id) || null,
+            service_request_id: serviceRequestMap.get(b.booking_id) || null,
+            service_request_status: serviceRequestStatusMap.get(b.booking_id) || null,
+          }
+        : {}),
     }));
   }
 

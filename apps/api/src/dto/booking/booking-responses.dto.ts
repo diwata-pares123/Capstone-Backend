@@ -71,16 +71,22 @@ export class BookingRecordDto {
   @ApiProperty() pet_name!: string;
   @ApiPropertyOptional({ description: 'Only present on booking/manage/list (staff), not booking/my-bookings' })
   owner_name?: string;
-  @ApiPropertyOptional({ nullable: true, description: 'Auto-balanced attendant/groomer, by service type. Tracking/display only — does not gate who can confirm.' })
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Auto-balanced attendant/groomer, by service type. Tracking/display only — does not gate who can confirm.' })
   assigned_staff_id?: string | null;
-  @ApiPropertyOptional({ nullable: true }) assigned_staff_name?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) assigned_staff_name?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Only present on booking/manage/list (staff). Same value as the pet\'s qr_code_id — use directly as tracking/check-in\'s qr_string.' })
+  pet_qr_code_id?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Only present on booking/manage/list (staff). Null until the booking is confirmed (ITIL trigger creates it on confirm) — null means not checkable-in yet.' })
+  service_request_id?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, example: 'pending', description: 'Only present on booking/manage/list (staff). Verified real progression: null (not confirmed) -> "pending" (confirmed, not checked in) -> "checked_in". Use to decide whether to show Check-In, hide it, or show Check-Out instead.' })
+  service_request_status?: string | null;
   @ApiProperty() booking_date!: string;
   @ApiProperty() appointment_time!: string;
-  @ApiPropertyOptional({ nullable: true }) pickup_time?: string | null;
-  @ApiPropertyOptional({ nullable: true }) confirmed_by?: string | null;
-  @ApiPropertyOptional({ nullable: true }) notes?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) pickup_time?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) confirmed_by?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) notes?: string | null;
   @ApiPropertyOptional() ai_generated?: boolean;
-  @ApiPropertyOptional({ nullable: true }) ai_verification_status?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) ai_verification_status?: string | null;
   @ApiPropertyOptional() created_at?: string;
   @ApiPropertyOptional() updated_at?: string;
 }

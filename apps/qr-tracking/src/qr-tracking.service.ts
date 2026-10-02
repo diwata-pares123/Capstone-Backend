@@ -134,25 +134,93 @@ export class QrTrackingService {
     return { success: true, data };
   }
 
+  // GAP FIX: smart kennel assignment. Lives here, not behind an external AI
+  // call — it's a synchronous default on check-in itself, so it works
+  // identically whether triggered from the traditional UI or eventually
+  // from the chatbot (both call this same check-in flow), and never
+  // depends on a separate service being up. Keyword-based, not invented
+  // data: reads the real free-text triggers/temperament/social_preference
+  // fields already on core.pets. When the checking-in pet has no
+  // sensitivity-indicating triggers (true for most pets today, since this
+  // data is usually empty), behavior is byte-identical to the old
+  // lowest-kennel-number logic — zero regression risk for the common case.
+  private static readonly SENSITIVE_TRIGGER_KEYWORDS = [
+    'loud', 'noise', 'barking', 'other dogs', 'other animals', 'strangers', 'children',
+  ];
+  private static readonly HIGH_STIMULATION_KEYWORDS = [
+    'energetic', 'vocal', 'aggressive', 'reactive', 'boisterous', 'dominant', 'loud',
+  ];
+
+  private hasAnyKeyword(text: string | null | undefined, keywords: string[]): boolean {
+    if (!text) return false;
+    const lower = text.toLowerCase();
+    return keywords.some((k) => lower.includes(k));
+  }
+
+  private async selectBestKennel(client: any, species: string, newPetTriggers: string | null | undefined) {
+    const { data: candidates, error } = await client
+      .schema('core')
+      .from('kennels')
+      .select('kennel_id, kennel_number, room')
+      .eq('animal_type', species.toLowerCase())
+      .eq('status', 'available')
+      .is('current_pet_id', null)
+      .order('kennel_number', { ascending: true });
+
+    if (error) throw new RpcException(error.message);
+    if (!candidates || candidates.length === 0) return null;
+
+    const isSensitive = this.hasAnyKeyword(newPetTriggers, QrTrackingService.SENSITIVE_TRIGGER_KEYWORDS);
+    if (!isSensitive) return candidates[0];
+
+    const rooms = [...new Set(candidates.map((k: any) => k.room))];
+    const { data: occupied, error: occError } = await client
+      .schema('core')
+      .from('kennels')
+      .select('room, current_pet_id')
+      .in('room', rooms)
+      .eq('status', 'occupied')
+      .not('current_pet_id', 'is', null);
+    if (occError) throw new RpcException(occError.message);
+
+    const occupantPetIds = [...new Set((occupied || []).map((k: any) => k.current_pet_id))];
+    let petsMap = new Map<string, any>();
+    if (occupantPetIds.length > 0) {
+      const { data: occupantPets, error: petsError } = await client
+        .schema('core')
+        .from('pets')
+        .select('pet_id, temperament, social_preference')
+        .in('pet_id', occupantPetIds);
+      if (petsError) throw new RpcException(petsError.message);
+      petsMap = new Map((occupantPets || []).map((p: any) => [p.pet_id, p]));
+    }
+
+    const roomConflictCount = new Map<string, number>();
+    for (const k of occupied || []) {
+      const occupantPet = petsMap.get(k.current_pet_id);
+      const isHighStim =
+        this.hasAnyKeyword(occupantPet?.temperament, QrTrackingService.HIGH_STIMULATION_KEYWORDS) ||
+        this.hasAnyKeyword(occupantPet?.social_preference, QrTrackingService.HIGH_STIMULATION_KEYWORDS);
+      if (isHighStim) {
+        roomConflictCount.set(k.room, (roomConflictCount.get(k.room) || 0) + 1);
+      }
+    }
+
+    const scored = candidates.map((k: any) => ({ kennel: k, conflicts: roomConflictCount.get(k.room) || 0 }));
+    scored.sort((a: any, b: any) => a.conflicts - b.conflicts || a.kennel.kennel_number - b.kennel.kennel_number);
+    return scored[0].kennel;
+  }
+
   async masterCheckInWorkflow(accessToken: string, qrString: string, serviceRequestId: string) {
     const client = SupabaseFactory.createUserClient(accessToken);
 
     const petData = await this.lookupPetByQr(accessToken, qrString); // Automatically decrypted by lookupPetByQr
     const pet = petData.data;
 
-    const { data: kennel, error: kennelError } = await client
-      .schema('core')
-      .from('kennels')
-      .select('kennel_id, kennel_number, room')
-      .eq('animal_type', pet.species.toLowerCase())
-      .eq('status', 'available')
-      .is('current_pet_id', null)
-      .order('kennel_number', { ascending: true })
-      .limit(1)
-      .single();
+    const kennel = await this.selectBestKennel(client, pet.species, pet.triggers);
 
-    if (kennelError || !kennel) {
-      throw new RpcException(kennelError?.message || `No available kennels for a ${pet.species}`);
+    if (!kennel) {
+      throw new RpcException(`No available kennels for a ${pet.species}`);
     }
 
     const { error: assignError } = await client
