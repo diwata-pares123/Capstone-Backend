@@ -265,6 +265,22 @@ export class BookingService {
     // 1. Destructure the mismatched fields out of the frontend payload
     const { token, ownerId, service_type, time_slot, ...bookingData } = payload;
 
+    // GAP FIX: a booking may only be made for a pet registered to the caller.
+    // Previously any authenticated caller could submit a booking against any
+    // pet_id (confirmed by repro: owner B booked owner A's pet, success: true).
+    // Checked with the caller's own client, so an unowned pet simply isn't
+    // visible and returns null here.
+    const { data: ownedPet, error: ownershipError } = await client
+      .schema('core')
+      .from('pets')
+      .select('pet_id, owner_id')
+      .eq('pet_id', bookingData.pet_id)
+      .maybeSingle();
+    if (ownershipError) throw new RpcException(ownershipError.message);
+    if (!ownedPet || ownedPet.owner_id !== ownerId) {
+      throw new RpcException({ statusCode: 403, message: 'You can only book a pet that is registered to your account.' });
+    }
+
     // 2. Map frontend strings to Candice's database integer IDs
     const serviceTypeMap: { [key: string]: number } = {
       'grooming': 1, 'boarding': 2, 'daycare': 3,
