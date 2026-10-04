@@ -14,6 +14,7 @@ export class InventoryServiceService {
       .from('inventory')
       .select('*', { count: 'exact' })
       .order('name', { ascending: true })
+      .order('item_id', { ascending: true }) // unique tiebreaker: duplicate names would tie across pages
       .range(from, to);
 
     if (error) throw new RpcException(error.message);
@@ -248,7 +249,10 @@ export class InventoryServiceService {
     if (filters.minPrice) query = query.gte('price', Number(filters.minPrice));
     if (filters.maxPrice) query = query.lte('price', Number(filters.maxPrice));
 
-    const { data, error, count } = await query.order('name', { ascending: true }).range(from, to);
+    const { data, error, count } = await query
+      .order('name', { ascending: true })
+      .order('item_id', { ascending: true }) // unique tiebreaker: duplicate names would tie across pages
+      .range(from, to);
 
     if (error) throw new RpcException(error.message);
     return { success: true, ...buildPaginatedResponse(data || [], page, pageSize, count || 0) };
@@ -518,6 +522,7 @@ export class InventoryServiceService {
       .select('*', { count: 'exact' })
       .eq('user_id', payload.ownerId)
       .order('created_at', { ascending: false })
+      .order('order_id', { ascending: true }) // unique tiebreaker: same-timestamp orders tie across pages
       .range(from, to);
 
     if (error) throw new RpcException(error.message);
@@ -831,11 +836,7 @@ export class InventoryServiceService {
     const client = SupabaseFactory.createUserClient(payload.token);
     const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
 
-    const { data: orders, error } = await client
-      .schema('inventory')
-      .from('orders')
-      .select('user_id, total');
-    if (error) throw new RpcException(error.message);
+    const orders = await this.fetchAllOrders(client, 'user_id, total');
 
     const statsByUser = new Map<string, { total_orders: number; total_spent: number }>();
     for (const o of orders || []) {
@@ -848,20 +849,32 @@ export class InventoryServiceService {
     const userIds = [...statsByUser.keys()];
     if (userIds.length === 0) return { success: true, ...buildPaginatedResponse([], page, pageSize, 0) };
 
-    const { data: users, error: usersError } = await client
-      .schema('core')
-      .from('users')
-      .select('user_id, name, email')
-      .in('user_id', userIds);
-    if (usersError) throw new RpcException(usersError.message);
+    // Chunked: one .in() with every customer ID overflows undici's header limit
+    // (same failure as getCustomerPurchasePatterns). Sorted by user_id after
+    // collecting, because the DB gives no order for these rows and page
+    // slices would otherwise shift between requests.
+    const CHUNK_SIZE = 150;
+    const users: any[] = [];
+    for (let i = 0; i < userIds.length; i += CHUNK_SIZE) {
+      const chunk = userIds.slice(i, i + CHUNK_SIZE);
+      const { data: chunkUsers, error: usersError } = await client
+        .schema('core')
+        .from('users')
+        .select('user_id, name, email')
+        .in('user_id', chunk);
+      if (usersError) throw new RpcException(usersError.message);
+      users.push(...(chunkUsers || []));
+    }
 
-    const fullData = (users || []).map((u: any) => ({
-      user_id: u.user_id,
-      name: u.name,
-      email: u.email,
-      total_orders: statsByUser.get(u.user_id)!.total_orders,
-      total_spent: Math.round(statsByUser.get(u.user_id)!.total_spent * 100) / 100,
-    }));
+    const fullData = users
+      .map((u: any) => ({
+        user_id: u.user_id,
+        name: u.name,
+        email: u.email,
+        total_orders: statsByUser.get(u.user_id)!.total_orders,
+        total_spent: Math.round(statsByUser.get(u.user_id)!.total_spent * 100) / 100,
+      }))
+      .sort((a, b) => (a.user_id < b.user_id ? -1 : a.user_id > b.user_id ? 1 : 0));
 
     return { success: true, ...buildPaginatedResponse(fullData.slice(from, to + 1), page, pageSize, fullData.length) };
   }
@@ -952,14 +965,31 @@ export class InventoryServiceService {
   // response a readable dashboard list rather than a full per-owner dump.
   private static readonly CUSTOMER_PATTERNS_TOP_N = 3;
 
+  // Reads every order, in pages. A single unbounded select is silently cut
+  // at PostgREST's max_rows (1000 on this project), so totals went wrong
+  // once orders passed 1000. Ordered by order_id (unique) so pages can't
+  // overlap or skip. Stops on the first empty page, so it works at any cap.
+  private async fetchAllOrders(client: any, select: string) {
+    const PAGE = 1000;
+    const rows: any[] = [];
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await client
+        .schema('inventory')
+        .from('orders')
+        .select(select)
+        .order('order_id', { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (error) throw new RpcException(error.message);
+      if (!data || data.length === 0) break;
+      rows.push(...data);
+    }
+    return rows;
+  }
+
   async getCustomerPurchasePatterns(payload: { token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
-    const { data: orders, error } = await client
-      .schema('inventory')
-      .from('orders')
-      .select('order_id, user_id, total');
-    if (error) throw new RpcException(error.message);
+    const orders = await this.fetchAllOrders(client, 'order_id, user_id, total');
 
     if (!orders || orders.length === 0) return { success: true, data: [] };
 

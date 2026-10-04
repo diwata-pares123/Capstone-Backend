@@ -72,6 +72,7 @@ export class QrTrackingService {
       .eq('owner_id', authUser.id || payload.ownerId)
       .eq('is_active', true)
       .order('created_at', { ascending: false })
+      .order('pet_id', { ascending: true }) // unique tiebreaker: same-timestamp pets tie across pages
       .range(from, to);
 
     if (error) {
@@ -172,7 +173,8 @@ export class QrTrackingService {
       .eq('animal_type', species.toLowerCase())
       .eq('status', 'available')
       .is('current_pet_id', null)
-      .order('kennel_number', { ascending: true });
+      .order('kennel_number', { ascending: true })
+      .order('kennel_id', { ascending: true }); // deterministic pick when kennel_number ties across rooms
 
     if (error) throw new RpcException(error.message);
     if (!candidates || candidates.length === 0) return null;
@@ -332,6 +334,7 @@ export class QrTrackingService {
       .from('kennels')
       .select('kennel_id, kennel_number, room, animal_type, status, current_pet_id', { count: 'exact' })
       .order('kennel_number', { ascending: true })
+      .order('kennel_id', { ascending: true }) // unique tiebreaker: kennel_number is not unique across rooms
       .range(from, to);
 
     if (payload.status) query = query.eq('status', payload.status);

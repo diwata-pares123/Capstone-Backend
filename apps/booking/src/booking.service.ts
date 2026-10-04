@@ -406,8 +406,14 @@ export class BookingService {
     let query = client.schema('booking').from('bookings').select('*', { count: 'exact' });
     if (date) query = query.eq('booking_date', date);
 
-    // Added to fulfill Candice's "ORDER BY appointment_time ASC" requirement
-    query = query.order('appointment_time', { ascending: true }).range(from, to);
+    // Added to fulfill Candice's "ORDER BY appointment_time ASC" requirement.
+    // booking_id is a unique tiebreaker: appointment_time alone ties on
+    // same-time bookings, and the DB may reorder ties between page requests
+    // (live-confirmed: 1,407 reported, 1,300 unique IDs across pages).
+    query = query
+      .order('appointment_time', { ascending: true })
+      .order('booking_id', { ascending: true })
+      .range(from, to);
 
     const { data, error, count } = await query;
     if (error) throw new RpcException(error.message);
@@ -438,6 +444,7 @@ export class BookingService {
       .select('*', { count: 'exact' })
       .eq('owner_id', authUser.id || payload.ownerId)
       .order('booking_date', { ascending: false })
+      .order('booking_id', { ascending: true }) // unique tiebreaker: same-date bookings tie otherwise
       .range(from, to);
 
     if (error) throw new RpcException(error.message);
