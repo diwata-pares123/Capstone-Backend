@@ -760,7 +760,7 @@ export class QrTrackingService {
       .schema('core')
       .from('users')
       .select('*', { count: 'exact', head: true })
-      .eq('role_id', 4) 
+      .eq('role_id', 4)
       .lt('created_at', startOfMonth);
 
     const { count: newClients } = await client
@@ -815,27 +815,67 @@ export class QrTrackingService {
     const transactionCount = (invoices?.length || 0) + (orders?.length || 0);
     const averageOrderValue = transactionCount > 0 ? totalRevenue / transactionCount : 0;
 
-    // GAP FIX: revenue_breakdown — real category attribution, not invented.
-    // invoices only carry service_request_id, not a service type, so this
-    // walks the real chain: invoice -> service_request -> booking ->
-    // service_type_id -> name (same SERVICE_TYPE_NAMES values as
-    // booking.service.ts; duplicated here since no shared constants file
-    // exists across apps yet — same reasoning as that file's own copy).
-    // Shop is its own slice since shop orders never go through billing.
-    const serviceRequestIds = [...new Set((invoices || []).map((i: any) => i.service_request_id).filter(Boolean))];
-    const { data: invoiceRequests } = serviceRequestIds.length
-      ? await client.schema('qr_tracking').from('service_requests').select('request_id, booking_id').in('request_id', serviceRequestIds)
-      : { data: [] as any[] };
-    const requestToBooking = new Map((invoiceRequests || []).map((r: any) => [r.request_id, r.booking_id]));
+    const revenueBreakdown = await this.computeRevenueBreakdown(client, invoices || [], orderRevenue, totalRevenue);
+    const monthlyRevenueTrend = await this.computeMonthlyRevenueTrend(client, yearNum, monthNum);
+    const topProducts = await this.computeTopProducts(client, startOfMonth, endOfMonth);
+    const monthlyTrend = await this.computeWeeklyTrend(client, startOfMonth, endOfMonth);
+
+    return {
+      success: true,
+      period: `${payload.month}/${payload.year}`,
+      overview: {
+        total_active_pets_today: activeCount || 0,
+        average_customer_rating: Number.parseFloat(avgRating.toFixed(1)),
+        previous_clients_count: previousClients || 0,
+        new_clients_this_month: newClients || 0,
+        total_revenue: Number.parseFloat(totalRevenue.toFixed(2)),
+        total_bookings: totalBookings || 0,
+        average_order_value: Number.parseFloat(averageOrderValue.toFixed(2))
+      },
+      monthly_trend: monthlyTrend,
+      monthly_revenue_trend: monthlyRevenueTrend,
+      revenue_breakdown: revenueBreakdown,
+      top_products: topProducts
+    };
+  }
+
+  // Fetches rows for a long id list in chunks of 150 (keeps each .in() URL
+  // under undici's header limit). Chunks run in parallel instead of one
+  // awaited request per loop iteration. Callers aggregate the rows, so the
+  // order of the combined result does not matter.
+  private async fetchInChunks(client: any, schema: string, table: string, select: string, column: string, ids: any[]): Promise<any[]> {
+    const CHUNK_SIZE = 150;
+    const chunks: any[][] = [];
+    for (let i = 0; i < ids.length; i += CHUNK_SIZE) chunks.push(ids.slice(i, i + CHUNK_SIZE));
+
+    const results = await Promise.all(
+      chunks.map(async (chunk) => {
+        const { data, error } = await client.schema(schema).from(table).select(select).in(column, chunk);
+        if (error) throw new RpcException(error.message);
+        return data || [];
+      }),
+    );
+    return ([] as any[]).concat(...results);
+  }
+
+  // GAP FIX: revenue_breakdown — real category attribution, not invented.
+  // invoices only carry service_request_id, not a service type, so this
+  // walks the real chain: invoice -> service_request -> booking ->
+  // service_type_id -> name (same SERVICE_TYPE_NAMES values as
+  // booking.service.ts; duplicated here since no shared constants file
+  // exists across apps yet — same reasoning as that file's own copy).
+  // Shop is its own slice since shop orders never go through billing.
+  private async computeRevenueBreakdown(client: any, invoices: any[], orderRevenue: number, totalRevenue: number) {
+    const serviceRequestIds = [...new Set(invoices.map((i: any) => i.service_request_id).filter(Boolean))];
+    const invoiceRequests = await this.fetchInChunks(client, 'qr_tracking', 'service_requests', 'request_id, booking_id', 'request_id', serviceRequestIds);
+    const requestToBooking = new Map(invoiceRequests.map((r: any) => [r.request_id, r.booking_id]));
 
     const categoryBookingIds = [...new Set([...requestToBooking.values()].filter(Boolean))];
-    const { data: categoryBookings } = categoryBookingIds.length
-      ? await client.schema('booking').from('bookings').select('booking_id, service_type_id').in('booking_id', categoryBookingIds)
-      : { data: [] as any[] };
-    const bookingToServiceType = new Map((categoryBookings || []).map((b: any) => [b.booking_id, b.service_type_id]));
+    const categoryBookings = await this.fetchInChunks(client, 'booking', 'bookings', 'booking_id, service_type_id', 'booking_id', categoryBookingIds);
+    const bookingToServiceType = new Map(categoryBookings.map((b: any) => [b.booking_id, b.service_type_id]));
 
     const categoryRevenue: { [category: string]: number } = {};
-    for (const inv of invoices || []) {
+    for (const inv of invoices) {
       const bookingId = requestToBooking.get(inv.service_request_id);
       const serviceTypeId = bookingId ? bookingToServiceType.get(bookingId) : null;
       const category = serviceTypeId ? QrTrackingService.SERVICE_TYPE_NAMES[serviceTypeId] || String(serviceTypeId) : 'unknown';
@@ -843,7 +883,7 @@ export class QrTrackingService {
     }
     if (orderRevenue > 0) categoryRevenue['shop'] = orderRevenue;
 
-    const revenueBreakdown = Object.entries(categoryRevenue)
+    return Object.entries(categoryRevenue)
       .filter(([, amount]) => amount > 0)
       .map(([category, amount]) => ({
         category,
@@ -851,11 +891,13 @@ export class QrTrackingService {
         percentage: totalRevenue > 0 ? Math.round((amount / totalRevenue) * 1000) / 10 : 0,
       }))
       .sort((a, b) => b.amount - a.amount);
+  }
 
-    // GAP FIX: monthly_revenue_trend — 6-month trailing window ending at
-    // the requested month, same paid-invoice + non-cancelled-order revenue
-    // logic as total_revenue, bucketed per month. Two wide queries +
-    // in-memory bucketing, not 12 narrow ones.
+  // GAP FIX: monthly_revenue_trend — 6-month trailing window ending at
+  // the requested month, same paid-invoice + non-cancelled-order revenue
+  // logic as total_revenue, bucketed per month. Two wide queries +
+  // in-memory bucketing, not 12 narrow ones.
+  private async computeMonthlyRevenueTrend(client: any, yearNum: number, monthNum: number) {
     const trendStart = new Date(yearNum, monthNum - 6, 1);
     const trendEnd = new Date(yearNum, monthNum, 0, 23, 59, 59, 999);
 
@@ -875,6 +917,14 @@ export class QrTrackingService {
       .gte('created_at', trendStart.toISOString())
       .lte('created_at', trendEnd.toISOString());
 
+    const sumInMonth = (rows: any[], valueField: string, year: number, month: number) =>
+      (rows || [])
+        .filter((row: any) => {
+          const d = new Date(row.created_at);
+          return d.getFullYear() === year && d.getMonth() === month;
+        })
+        .reduce((sum: number, row: any) => sum + (Number(row[valueField]) || 0), 0);
+
     const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const monthlyRevenueTrend = [];
     for (let i = 5; i >= 0; i--) {
@@ -882,12 +932,8 @@ export class QrTrackingService {
       const bucketYear = bucketDate.getFullYear();
       const bucketMonth = bucketDate.getMonth();
 
-      const invSum = (trendInvoices || [])
-        .filter((inv: any) => { const d = new Date(inv.created_at); return d.getFullYear() === bucketYear && d.getMonth() === bucketMonth; })
-        .reduce((sum: number, inv: any) => sum + (Number(inv.total_amount) || 0), 0);
-      const ordSum = (trendOrders || [])
-        .filter((o: any) => { const d = new Date(o.created_at); return d.getFullYear() === bucketYear && d.getMonth() === bucketMonth; })
-        .reduce((sum: number, o: any) => sum + (Number(o.total) || 0), 0);
+      const invSum = sumInMonth(trendInvoices || [], 'total_amount', bucketYear, bucketMonth);
+      const ordSum = sumInMonth(trendOrders || [], 'total', bucketYear, bucketMonth);
 
       monthlyRevenueTrend.push({
         month: monthLabels[bucketMonth],
@@ -895,16 +941,19 @@ export class QrTrackingService {
         amount: Math.round((invSum + ordSum) * 100) / 100,
       });
     }
+    return monthlyRevenueTrend;
+  }
 
-    // GAP FIX: Top Products — real shop product sales for the period, not
-    // invented. Aggregates inventory.order_items by item_id, scoped to
-    // orders CREATED within this month/year (same window as everything
-    // else here), resolves names via inventory.inventory. Uses the
-    // caller's own user-scoped client (confirmed live: the admin/
-    // service-role client actually lacks a GRANT on order_items — the
-    // authenticated-user path already works, same as checkout/
-    // getCustomerPurchasePatterns use elsewhere). Sorted by quantity sold
-    // descending, top 5 — FE can slice further if it only wants 3.
+  // GAP FIX: Top Products — real shop product sales for the period, not
+  // invented. Aggregates inventory.order_items by item_id, scoped to
+  // orders CREATED within this month/year (same window as everything
+  // else here), resolves names via inventory.inventory. Uses the
+  // caller's own user-scoped client (confirmed live: the admin/
+  // service-role client actually lacks a GRANT on order_items — the
+  // authenticated-user path already works, same as checkout/
+  // getCustomerPurchasePatterns use elsewhere). Sorted by quantity sold
+  // descending, top 5 — FE can slice further if it only wants 3.
+  private async computeTopProducts(client: any, startOfMonth: string, endOfMonth: string) {
     const { data: monthOrders } = await client
       .schema('inventory')
       .from('orders')
@@ -914,18 +963,7 @@ export class QrTrackingService {
       .lte('created_at', endOfMonth);
 
     const monthOrderIds = (monthOrders || []).map((o: any) => o.order_id);
-    const PRODUCTS_CHUNK_SIZE = 150;
-    const monthOrderItems: any[] = [];
-    for (let i = 0; i < monthOrderIds.length; i += PRODUCTS_CHUNK_SIZE) {
-      const chunk = monthOrderIds.slice(i, i + PRODUCTS_CHUNK_SIZE);
-      const { data: chunkItems, error: itemsError } = await client
-        .schema('inventory')
-        .from('order_items')
-        .select('item_id, quantity, subtotal')
-        .in('order_id', chunk);
-      if (itemsError) throw new RpcException(itemsError.message);
-      monthOrderItems.push(...(chunkItems || []));
-    }
+    const monthOrderItems = await this.fetchInChunks(client, 'inventory', 'order_items', 'item_id, quantity, subtotal', 'order_id', monthOrderIds);
 
     const productStats = new Map<string, { quantity: number; revenue: number }>();
     for (const row of monthOrderItems) {
@@ -935,21 +973,10 @@ export class QrTrackingService {
       productStats.set(row.item_id, stat);
     }
 
-    const productIds = [...productStats.keys()];
-    const productNameRows: any[] = [];
-    for (let i = 0; i < productIds.length; i += PRODUCTS_CHUNK_SIZE) {
-      const chunk = productIds.slice(i, i + PRODUCTS_CHUNK_SIZE);
-      const { data: chunkProducts, error: productsError } = await client
-        .schema('inventory')
-        .from('inventory')
-        .select('item_id, name')
-        .in('item_id', chunk);
-      if (productsError) throw new RpcException(productsError.message);
-      productNameRows.push(...(chunkProducts || []));
-    }
+    const productNameRows = await this.fetchInChunks(client, 'inventory', 'inventory', 'item_id, name', 'item_id', [...productStats.keys()]);
     const productNameMap = new Map(productNameRows.map((p: any) => [p.item_id, p.name]));
 
-    const topProducts = [...productStats.entries()]
+    return [...productStats.entries()]
       .map(([itemId, stat]) => ({
         item_id: itemId,
         name: productNameMap.get(itemId) || 'Unknown Item',
@@ -958,7 +985,11 @@ export class QrTrackingService {
       }))
       .sort((a, b) => b.quantity_sold - a.quantity_sold)
       .slice(0, 5);
+  }
 
+  // Weekly completed-service counts for the month, bucketed into four
+  // 7-day windows, with the inventory cost estimate per week.
+  private async computeWeeklyTrend(client: any, startOfMonth: string, endOfMonth: string) {
     const { data: monthRequests } = await client
       .schema('qr_tracking')
       .from('service_requests')
@@ -980,29 +1011,11 @@ export class QrTrackingService {
       else weeklyData["Week 4"]++;
     });
 
-    const monthlyTrend = [
+    return [
       { week: "Week 1", completed_services: weeklyData["Week 1"], inventory_cost_estimate: weeklyData["Week 1"] * 5.5 },
       { week: "Week 2", completed_services: weeklyData["Week 2"], inventory_cost_estimate: weeklyData["Week 2"] * 5.5 },
       { week: "Week 3", completed_services: weeklyData["Week 3"], inventory_cost_estimate: weeklyData["Week 3"] * 5.5 },
       { week: "Week 4", completed_services: weeklyData["Week 4"], inventory_cost_estimate: weeklyData["Week 4"] * 5.5 }
     ];
-
-    return {
-      success: true,
-      period: `${payload.month}/${payload.year}`,
-      overview: {
-        total_active_pets_today: activeCount || 0,
-        average_customer_rating: Number.parseFloat(avgRating.toFixed(1)),
-        previous_clients_count: previousClients || 0,
-        new_clients_this_month: newClients || 0,
-        total_revenue: Number.parseFloat(totalRevenue.toFixed(2)),
-        total_bookings: totalBookings || 0,
-        average_order_value: Number.parseFloat(averageOrderValue.toFixed(2))
-      },
-      monthly_trend: monthlyTrend,
-      monthly_revenue_trend: monthlyRevenueTrend,
-      revenue_breakdown: revenueBreakdown,
-      top_products: topProducts
-    };
   }
 }
