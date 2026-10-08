@@ -16,7 +16,7 @@ export class SignUpDto {
   @IsNotEmpty()
   name!: string;
 
-  @ApiProperty({ example: 4, description: '1=Business Owner, 2=Front Desk, 3=Attendant/Groomer, 4=Pet Owner' })
+  @ApiProperty({ example: 4, description: '1=Business Owner, 2=Front Desk, 3=Attendant/Groomer, 4=Pet Owner, 5=Manager (operational role: facility care, belongings reads, inventory/staff per the frontend Manager view — not the executive dashboard, which stays Business-Owner-only)' })
   @IsInt()
   role_id!: number;
 

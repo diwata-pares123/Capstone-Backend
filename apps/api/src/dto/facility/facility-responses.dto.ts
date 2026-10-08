@@ -1,0 +1,73 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+// Documentation-only response shapes for Swagger — see
+// qr-tracking-responses.dto.ts for why these exist and why they're safe.
+
+export class CareTaskRecordDto {
+  @ApiProperty() task_id!: string;
+  @ApiProperty() type!: string;
+  @ApiProperty() title!: string;
+  @ApiProperty() area!: string;
+  @ApiProperty() assignee!: string;
+  @ApiProperty() time!: string;
+  @ApiProperty() frequency!: string;
+  @ApiPropertyOptional({ type: [Number] }) weekdays?: number[];
+  @ApiPropertyOptional({ type: Number, nullable: true }) day_of_month?: number | null;
+  @ApiPropertyOptional({ type: Number, nullable: true }) every_months?: number | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) start_date?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) once_date?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) notes?: string | null;
+  @ApiProperty() created_by!: string;
+  @ApiProperty() created_at!: string;
+  @ApiProperty() updated_at!: string;
+}
+
+export class ListCareTasksResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: [CareTaskRecordDto] }) data!: CareTaskRecordDto[];
+}
+
+export class SaveCareTaskResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: CareTaskRecordDto }) data!: CareTaskRecordDto;
+}
+
+export class DeleteCareTaskResponseDto {
+  @ApiProperty() success!: boolean;
+}
+
+export class CareCompletionRecordDto {
+  @ApiProperty() task_id!: string;
+  @ApiProperty() date!: string;
+  @ApiProperty() by!: string;
+  @ApiProperty() at!: string;
+}
+
+export class ListCareCompletionsResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: [CareCompletionRecordDto] }) data!: CareCompletionRecordDto[];
+}
+
+export class SetCareCompletionResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiPropertyOptional({ type: CareCompletionRecordDto, nullable: true }) data?: CareCompletionRecordDto | null;
+}
+
+export class BelongingsRecordDto {
+  @ApiProperty() booking_id!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) basket?: string | null;
+  @ApiProperty({ type: [String] }) items!: string[];
+  @ApiPropertyOptional({ type: String, nullable: true }) note?: string | null;
+  @ApiProperty({ description: 'The staff member\'s display name, resolved server-side — not a raw user_id.' }) recorded_by!: string;
+  @ApiProperty() recorded_at!: string;
+}
+
+export class GetBelongingsResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiPropertyOptional({ type: BelongingsRecordDto, nullable: true }) data?: BelongingsRecordDto | null;
+}
+
+export class SaveBelongingsResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: BelongingsRecordDto }) data!: BelongingsRecordDto;
+}

@@ -1018,4 +1018,267 @@ export class QrTrackingService {
       { week: "Week 4", completed_services: weeklyData["Week 4"], inventory_cost_estimate: weeklyData["Week 4"] * 5.5 }
     ];
   }
+
+  // =====================================
+  // FACILITY CARE SCHEDULE
+  // Replaces Capstone-Frontend's utils/facilityCareStore.js (localStorage
+  // only, per its own header comment — "kept in localStorage until the
+  // backend has an endpoint for it"). Field names mirror that file's
+  // CARE_TYPES / ASSIGNEES / DEFAULT_TASKS shape; snake_case over the wire
+  // like every other endpoint in this codebase, translated by the FE's
+  // own service layer the same way booking/inventory responses already are.
+  // =====================================
+
+  private static readonly CARE_FREQUENCIES = ['daily', 'weekly', 'monthly', 'once'];
+
+  // Business rule: which fields a frequency requires, enforced here rather
+  // than in the DTO — easier to read as one place than scattered
+  // @ValidateIf conditions, and matches how this codebase already does
+  // cross-field checks (e.g. the booking ownership check in
+  // booking.service.ts).
+  private validateCareTaskFrequency(task: any) {
+    if (!QrTrackingService.CARE_FREQUENCIES.includes(task.frequency)) {
+      throw new RpcException({ statusCode: 400, message: `frequency must be one of ${QrTrackingService.CARE_FREQUENCIES.join(', ')}.` });
+    }
+    if (task.frequency === 'weekly' && (!Array.isArray(task.weekdays) || task.weekdays.length === 0)) {
+      throw new RpcException({ statusCode: 400, message: 'weekdays is required (and non-empty) when frequency is weekly.' });
+    }
+    if (task.frequency === 'monthly' && (task.day_of_month == null || task.every_months == null || !task.start_date)) {
+      throw new RpcException({ statusCode: 400, message: 'day_of_month, every_months and start_date are all required when frequency is monthly.' });
+    }
+    if (task.frequency === 'once' && !task.once_date) {
+      throw new RpcException({ statusCode: 400, message: 'once_date is required when frequency is once.' });
+    }
+  }
+
+  private formatCareTask(row: any) {
+    return {
+      task_id: row.task_id,
+      type: row.type,
+      title: row.title,
+      area: row.area,
+      assignee: row.assignee,
+      time: typeof row.time_of_day === 'string' ? row.time_of_day.slice(0, 5) : row.time_of_day,
+      frequency: row.frequency,
+      weekdays: row.weekdays ?? undefined,
+      day_of_month: row.day_of_month,
+      every_months: row.every_months,
+      start_date: row.start_date,
+      once_date: row.once_date,
+      notes: row.notes,
+      created_by: row.created_by,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
+
+  async listCareTasks(payload: { token: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { data, error } = await client
+      .schema('facility')
+      .from('care_tasks')
+      .select('*')
+      .order('time_of_day', { ascending: true });
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: (data || []).map((row: any) => this.formatCareTask(row)) };
+  }
+
+  async createCareTask(payload: { token: string; task: any }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    this.validateCareTaskFrequency(payload.task);
+
+    const { data, error } = await client
+      .schema('facility')
+      .from('care_tasks')
+      .insert({
+        type: payload.task.type,
+        title: payload.task.title,
+        area: payload.task.area,
+        assignee: payload.task.assignee,
+        time_of_day: payload.task.time,
+        frequency: payload.task.frequency,
+        weekdays: payload.task.weekdays ?? null,
+        day_of_month: payload.task.day_of_month ?? null,
+        every_months: payload.task.every_months ?? null,
+        start_date: payload.task.start_date ?? null,
+        once_date: payload.task.once_date ?? null,
+        notes: payload.task.notes ?? null,
+        created_by: authUser.id,
+      })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: this.formatCareTask(data) };
+  }
+
+  async updateCareTask(payload: { token: string; taskId: string; task: any }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    this.validateCareTaskFrequency(payload.task);
+
+    const { data, error } = await client
+      .schema('facility')
+      .from('care_tasks')
+      .update({
+        type: payload.task.type,
+        title: payload.task.title,
+        area: payload.task.area,
+        assignee: payload.task.assignee,
+        time_of_day: payload.task.time,
+        frequency: payload.task.frequency,
+        weekdays: payload.task.weekdays ?? null,
+        day_of_month: payload.task.day_of_month ?? null,
+        every_months: payload.task.every_months ?? null,
+        start_date: payload.task.start_date ?? null,
+        once_date: payload.task.once_date ?? null,
+        notes: payload.task.notes ?? null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('task_id', payload.taskId)
+      .select()
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Care task not found.' });
+    return { success: true, data: this.formatCareTask(data) };
+  }
+
+  async deleteCareTask(payload: { token: string; taskId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { error } = await client.schema('facility').from('care_tasks').delete().eq('task_id', payload.taskId);
+    if (error) throw new RpcException(error.message);
+    return { success: true };
+  }
+
+  async listCareCompletions(payload: { token: string; from: string; to: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { data, error } = await client
+      .schema('facility')
+      .from('care_completions')
+      .select('task_id, occurrence_date, completed_by, completed_at')
+      .gte('occurrence_date', payload.from)
+      .lte('occurrence_date', payload.to);
+    if (error) throw new RpcException(error.message);
+
+    const rows = data || [];
+    const staffIds = [...new Set(rows.map((r: any) => r.completed_by).filter(Boolean))];
+    let staffMap = new Map<string, string>();
+    if (staffIds.length > 0) {
+      const { data: staff, error: staffError } = await client.schema('core').from('users').select('user_id, name').in('user_id', staffIds);
+      if (staffError) throw new RpcException(staffError.message);
+      staffMap = new Map((staff || []).map((s: any) => [s.user_id, s.name]));
+    }
+
+    return {
+      success: true,
+      data: rows.map((r: any) => ({
+        task_id: r.task_id,
+        date: r.occurrence_date,
+        by: staffMap.get(r.completed_by) || 'Staff Member',
+        at: r.completed_at,
+      })),
+    };
+  }
+
+  async setCareCompletion(payload: { token: string; completion: { task_id: string; date: string; done: boolean } }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    const { task_id, date, done } = payload.completion;
+
+    if (!done) {
+      const { error } = await client
+        .schema('facility')
+        .from('care_completions')
+        .delete()
+        .eq('task_id', task_id)
+        .eq('occurrence_date', date);
+      if (error) throw new RpcException(error.message);
+      return { success: true, data: null };
+    }
+
+    const { data, error } = await client
+      .schema('facility')
+      .from('care_completions')
+      .upsert(
+        { task_id, occurrence_date: date, completed_by: authUser.id, completed_at: new Date().toISOString() },
+        { onConflict: 'task_id,occurrence_date' }
+      )
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    const { data: staff } = await client.schema('core').from('users').select('name').eq('user_id', authUser.id).maybeSingle();
+    return {
+      success: true,
+      data: { task_id: data.task_id, date: data.occurrence_date, by: staff?.name || 'Staff Member', at: data.completed_at },
+    };
+  }
+
+  // =====================================
+  // PET BELONGINGS (check-in)
+  // Replaces Capstone-Frontend's utils/belongingsStore.js (same
+  // localStorage-only pattern and header comment as facility care above).
+  // One row per booking, upserted — matches saveBelongings always
+  // overwriting rather than keeping history.
+  // =====================================
+
+  async getBelongings(payload: { token: string; bookingId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { data, error } = await client
+      .schema('qr_tracking')
+      .from('pet_belongings')
+      .select('*')
+      .eq('booking_id', payload.bookingId)
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) return { success: true, data: null };
+
+    const { data: staff } = await client.schema('core').from('users').select('name').eq('user_id', data.recorded_by).maybeSingle();
+
+    return {
+      success: true,
+      data: {
+        booking_id: data.booking_id,
+        basket: data.basket,
+        items: data.items || [],
+        note: data.note,
+        recorded_by: staff?.name || 'Front Desk',
+        recorded_at: data.recorded_at,
+      },
+    };
+  }
+
+  async saveBelongings(payload: { token: string; bookingId: string; belongings: { basket?: string | null; items: string[]; note?: string } }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+
+    const { data, error } = await client
+      .schema('qr_tracking')
+      .from('pet_belongings')
+      .upsert(
+        {
+          booking_id: payload.bookingId,
+          basket: payload.belongings.basket ?? null,
+          items: payload.belongings.items || [],
+          note: payload.belongings.note ?? null,
+          recorded_by: authUser.id,
+          recorded_at: new Date().toISOString(),
+        },
+        { onConflict: 'booking_id' }
+      )
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    const { data: staff } = await client.schema('core').from('users').select('name').eq('user_id', authUser.id).maybeSingle();
+
+    return {
+      success: true,
+      data: {
+        booking_id: data.booking_id,
+        basket: data.basket,
+        items: data.items || [],
+        note: data.note,
+        recorded_by: staff?.name || 'Front Desk',
+        recorded_at: data.recorded_at,
+      },
+    };
+  }
 }

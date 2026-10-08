@@ -1,0 +1,112 @@
+import { Controller, Post, Patch, Delete, Get, Put, Param, Body, Query, UseGuards, Request, Inject, HttpCode } from '@nestjs/common';
+import { ClientProxy } from '@nestjs/microservices';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
+import { RolesGuard, Roles } from '@app/common';
+import { CareTaskDto } from './dto/facility/care-task.dto';
+import { CareCompletionDto } from './dto/facility/care-completion.dto';
+import { SaveBelongingsDto } from './dto/facility/belongings.dto';
+import {
+  ListCareTasksResponseDto,
+  SaveCareTaskResponseDto,
+  DeleteCareTaskResponseDto,
+  ListCareCompletionsResponseDto,
+  SetCareCompletionResponseDto,
+  GetBelongingsResponseDto,
+  SaveBelongingsResponseDto,
+} from './dto/facility/facility-responses.dto';
+
+// Replaces Capstone-Frontend/frontend/src/utils/facilityCareStore.js and
+// utils/belongingsStore.js (both currently localStorage-only — each file's
+// own header comment says "kept in localStorage until the backend has an
+// endpoint for it"). Field names and shapes match those two files
+// directly; this is a new feature area, not a change to existing booking/
+// inventory/qr-tracking logic. Reuses the QR Tracking microservice rather
+// than standing up a new one.
+@ApiTags('Facility')
+@ApiBearerAuth()
+@Controller('facility')
+@UseGuards(RolesGuard)
+export class FacilityGatewayController {
+  constructor(@Inject('QR_SERVICE') private readonly qrClient: ClientProxy) {}
+
+  // =====================================
+  // FACILITY CARE SCHEDULE
+  // =====================================
+
+  @Get('care-tasks')
+  @Roles(2, 3, 5) // Front Desk, Attendant/Groomer, Manager
+  @ApiOperation({ summary: 'List the recurring facility care task definitions (disinfection, sanitation, aircon)' })
+  @ApiResponse({ status: 200, type: ListCareTasksResponseDto })
+  async listCareTasks(@Request() req: any) {
+    return this.qrClient.send({ cmd: 'list_care_tasks' }, { token: req.user.access_token });
+  }
+
+  @Post('care-tasks')
+  @Roles(2, 5) // Front Desk, Manager
+  @ApiOperation({ summary: 'Create a facility care task definition' })
+  @ApiResponse({ status: 201, type: SaveCareTaskResponseDto })
+  async createCareTask(@Request() req: any, @Body() body: CareTaskDto) {
+    return this.qrClient.send({ cmd: 'create_care_task' }, { token: req.user.access_token, task: body });
+  }
+
+  @Patch('care-tasks/:task_id')
+  @Roles(2, 5) // Front Desk, Manager
+  @ApiOperation({ summary: 'Update a facility care task definition' })
+  @ApiResponse({ status: 200, type: SaveCareTaskResponseDto })
+  async updateCareTask(@Request() req: any, @Param('task_id') taskId: string, @Body() body: CareTaskDto) {
+    return this.qrClient.send(
+      { cmd: 'update_care_task' },
+      { token: req.user.access_token, taskId, task: body }
+    );
+  }
+
+  @Delete('care-tasks/:task_id')
+  @Roles(2, 5) // Front Desk, Manager
+  @ApiOperation({ summary: 'Delete a facility care task definition' })
+  @ApiResponse({ status: 200, type: DeleteCareTaskResponseDto })
+  async deleteCareTask(@Request() req: any, @Param('task_id') taskId: string) {
+    return this.qrClient.send({ cmd: 'delete_care_task' }, { token: req.user.access_token, taskId });
+  }
+
+  @Get('care-completions')
+  @Roles(2, 3, 5) // Front Desk, Attendant/Groomer, Manager
+  @ApiOperation({ summary: "Fetch completion records for a date range (the FE's week view queries one range at a time)" })
+  @ApiQuery({ name: 'from', required: true, example: '2026-10-05', description: 'YYYY-MM-DD' })
+  @ApiQuery({ name: 'to', required: true, example: '2026-10-11', description: 'YYYY-MM-DD' })
+  @ApiResponse({ status: 200, type: ListCareCompletionsResponseDto })
+  async listCareCompletions(@Request() req: any, @Query('from') from: string, @Query('to') to: string) {
+    return this.qrClient.send({ cmd: 'list_care_completions' }, { token: req.user.access_token, from, to });
+  }
+
+  @Post('care-completions')
+  @HttpCode(200) // state-set, not resource-creation — done:false actually deletes a row, so 201 Created would be wrong
+  @Roles(2, 3, 5) // Front Desk, Attendant/Groomer, Manager
+  @ApiOperation({ summary: "Mark one task occurrence done or undone (done:false removes the completion record)" })
+  @ApiResponse({ status: 200, type: SetCareCompletionResponseDto })
+  async setCareCompletion(@Request() req: any, @Body() body: CareCompletionDto) {
+    return this.qrClient.send({ cmd: 'set_care_completion' }, { token: req.user.access_token, completion: body });
+  }
+
+  // =====================================
+  // PET BELONGINGS (check-in)
+  // =====================================
+
+  @Get('belongings/:booking_id')
+  @Roles(2, 3) // Front Desk, Attendant/Groomer
+  @ApiOperation({ summary: "Fetch the belongings recorded for a booking's check-in, if any" })
+  @ApiResponse({ status: 200, type: GetBelongingsResponseDto })
+  async getBelongings(@Request() req: any, @Param('booking_id') bookingId: string) {
+    return this.qrClient.send({ cmd: 'get_belongings' }, { token: req.user.access_token, bookingId });
+  }
+
+  @Put('belongings/:booking_id')
+  @Roles(2) // Front Desk only
+  @ApiOperation({ summary: 'Record or update the belongings for a booking at check-in' })
+  @ApiResponse({ status: 200, type: SaveBelongingsResponseDto })
+  async saveBelongings(@Request() req: any, @Param('booking_id') bookingId: string, @Body() body: SaveBelongingsDto) {
+    return this.qrClient.send(
+      { cmd: 'save_belongings' },
+      { token: req.user.access_token, bookingId, belongings: body }
+    );
+  }
+}

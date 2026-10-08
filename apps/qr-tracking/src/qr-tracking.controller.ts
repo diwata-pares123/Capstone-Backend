@@ -97,4 +97,50 @@ export class QrTrackingController {
   async getActivityFeed(@Payload() data: { token: string; pet_id: string }) {
     return this.qrTrackingService.getActivityFeed(data);
   }
+
+  // =====================================
+  // FACILITY CARE SCHEDULE
+  // =====================================
+  @MessagePattern({ cmd: 'list_care_tasks' })
+  async listCareTasks(@Payload() data: { token: string }) {
+    return this.qrTrackingService.listCareTasks(data);
+  }
+
+  @MessagePattern({ cmd: 'create_care_task' })
+  async createCareTask(@Payload() data: { token: string; task: any }) {
+    return this.qrTrackingService.createCareTask(data);
+  }
+
+  @MessagePattern({ cmd: 'update_care_task' })
+  async updateCareTask(@Payload() data: { token: string; taskId: string; task: any }) {
+    return this.qrTrackingService.updateCareTask(data);
+  }
+
+  @MessagePattern({ cmd: 'delete_care_task' })
+  async deleteCareTask(@Payload() data: { token: string; taskId: string }) {
+    return this.qrTrackingService.deleteCareTask(data);
+  }
+
+  @MessagePattern({ cmd: 'list_care_completions' })
+  async listCareCompletions(@Payload() data: { token: string; from: string; to: string }) {
+    return this.qrTrackingService.listCareCompletions(data);
+  }
+
+  @MessagePattern({ cmd: 'set_care_completion' })
+  async setCareCompletion(@Payload() data: { token: string; completion: { task_id: string; date: string; done: boolean } }) {
+    return this.qrTrackingService.setCareCompletion(data);
+  }
+
+  // =====================================
+  // PET BELONGINGS (check-in)
+  // =====================================
+  @MessagePattern({ cmd: 'get_belongings' })
+  async getBelongings(@Payload() data: { token: string; bookingId: string }) {
+    return this.qrTrackingService.getBelongings(data);
+  }
+
+  @MessagePattern({ cmd: 'save_belongings' })
+  async saveBelongings(@Payload() data: { token: string; bookingId: string; belongings: any }) {
+    return this.qrTrackingService.saveBelongings(data);
+  }
 }

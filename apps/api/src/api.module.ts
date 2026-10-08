@@ -9,6 +9,7 @@ import { CustomThrottlerGuard } from './guards/custom-throttler.guard';
 import { ApiController } from './api.controller';
 import { QrGatewayController } from './qr-tracking.controller';
 import { BookingGatewayController } from './booking.controller';
+import { FacilityGatewayController } from './facility.controller';
 import { ApiService } from './api.service';
 import { AuthModule } from './auth/auth.module';
 
@@ -52,9 +53,10 @@ import { ShopGatewayController } from './shop.controller';
     ]),
   ],
   controllers: [
-    ApiController, 
-    QrGatewayController, 
-    BookingGatewayController, 
+    ApiController,
+    QrGatewayController,
+    BookingGatewayController,
+    FacilityGatewayController,
     InventoryGatewayController, // FIX: Updated class name
     BillingGatewayController,   // FIX: Updated class name
     PosGatewayController,       // FIX: Updated class name
