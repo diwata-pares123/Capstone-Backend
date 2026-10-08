@@ -5,7 +5,19 @@ import { SupabaseFactory, verifySupabaseUser } from '@app/common'; // <-- FIXED 
 export class AuthService {
 private readonly adminClient = SupabaseFactory.createAdminClient();
 
+  // GAP FIX (security): role_id used to come straight from the client
+  // with no restriction (@IsInt() only, no @IsIn — anyone unauthenticated
+  // could POST role_id: 1 and get a Business Owner account). Public
+  // signup is now Pet Owner only, hardcoded here, not read from body.
+  // Staff accounts go through createAccountByStaff below instead.
   async signUp(body: any) {
+    return this.createAccount({ ...body, role_id: 4 });
+  }
+
+  // Shared by the public Pet Owner signup and the staff-only
+  // create-account endpoint — same Supabase Auth + core.users insert
+  // either way, only the caller decides role_id now.
+  private async createAccount(body: { email: string; password: string; name: string; role_id: number; contact_number?: string; address?: string; specialization?: string }) {
     const { data: authData, error: authError } = await this.adminClient.auth.admin.createUser({
       email: body.email,
       password: body.password,
@@ -28,11 +40,55 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
 
     if (dbError) throw new HttpException(dbError.message, HttpStatus.INTERNAL_SERVER_ERROR);
 
-    return { 
-      success: true, 
+    return {
+      success: true,
       message: 'Account created successfully.',
-      data: { user_id: authData.user.id, role_id: body.role_id }
+      data: { user_id: authData.user.id, role_id: body.role_id },
     };
+  }
+
+  // Staff-only — Business Owner and Manager, gated in the controller.
+  // Manager additionally cannot create a Business Owner account: enforced
+  // here, not just hidden from MANAGEABLE_ROLES in the frontend.
+  async createAccountByStaff(callerRoleId: number, body: { email: string; password: string; name: string; role_id: number; contact_number?: string; address?: string; specialization?: string }) {
+    if (callerRoleId === 5 && body.role_id === 1) {
+      throw new HttpException('Managers cannot create Business Owner accounts.', HttpStatus.FORBIDDEN);
+    }
+    return this.createAccount(body);
+  }
+
+  // Staff-only — Business Owner and Manager. Manager does not see
+  // Business Owner accounts, matching ManagerAccountsPage.jsx's own
+  // existing filter (acc.role !== 'bussowner'), enforced server-side here
+  // rather than only hidden in the frontend.
+  async listAccounts(callerRoleId: number, search?: string) {
+    let query = this.adminClient.schema('core').from('users').select('user_id, name, email, role_id, is_active, created_at');
+    if (callerRoleId === 5) query = query.neq('role_id', 1);
+    if (search) query = query.or(`name.ilike.%${search}%,email.ilike.%${search}%`);
+
+    const { data, error } = await query.order('created_at', { ascending: false });
+    if (error) throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    return { success: true, data: data || [] };
+  }
+
+  // Staff-only — Business Owner and Manager. "Deactivate" rather than
+  // delete (business decision): this project uses no foreign-key
+  // constraints, so deleting a user would leave their bookings, pets, and
+  // activity records pointing at a user_id that no longer exists.
+  // is_active is enforced on login() and on every RolesGuard-protected
+  // request (libs/common/src/rbac/rbac.guard.ts) — without that, this
+  // flag would do nothing.
+  async setAccountActive(callerRoleId: number, targetUserId: string, active: boolean) {
+    const { data: target, error: fetchError } = await this.adminClient.schema('core').from('users').select('role_id').eq('user_id', targetUserId).maybeSingle();
+    if (fetchError) throw new HttpException(fetchError.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    if (!target) throw new HttpException('Account not found.', HttpStatus.NOT_FOUND);
+    if (callerRoleId === 5 && target.role_id === 1) {
+      throw new HttpException('Managers cannot deactivate Business Owner accounts.', HttpStatus.FORBIDDEN);
+    }
+
+    const { error } = await this.adminClient.schema('core').from('users').update({ is_active: active, updated_at: new Date().toISOString() }).eq('user_id', targetUserId);
+    if (error) throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    return { success: true, message: active ? 'Account reactivated.' : 'Account deactivated.' };
   }
 
   // GAP FIX: signInWithPassword() was previously called on this.adminClient
@@ -60,11 +116,19 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
     const { data: userData, error: dbError } = await this.adminClient
       .schema('core')
       .from('users')
-      .select('user_id, name, email, role_id')
+      .select('user_id, name, email, role_id, is_active')
       .eq('user_id', authData.user.id)
       .single();
 
     if (dbError) throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
+    // GAP FIX: is_active did nothing before this — accounts.service's
+    // "deactivate" only set the column, nothing ever read it. Checked
+    // here (zero regression risk: every existing account already has
+    // is_active defaulting to true) and in RolesGuard for every
+    // subsequent request from an already-issued token.
+    if (userData.is_active === false) {
+      throw new HttpException('This account has been deactivated.', HttpStatus.FORBIDDEN);
+    }
 
     return {
       success: true,

@@ -1,6 +1,14 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsInt, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
+// GAP FIX (security): this used to accept an arbitrary role_id with no
+// validation at all — @IsInt() only, no @IsIn — so any unauthenticated
+// caller could POST here with role_id: 1 and get a Business Owner
+// account. Public signup is now Pet Owner only; role_id is hardcoded to 4
+// server-side in auth.service.ts and is no longer accepted from the
+// client at all. Staff accounts (any role_id) are created through the new
+// POST /auth/accounts, gated to Business Owner and Manager — see
+// create-account.dto.ts.
 export class SignUpDto {
   @ApiProperty({ example: 'petowner@example.com' })
   @IsEmail()
@@ -16,10 +24,6 @@ export class SignUpDto {
   @IsNotEmpty()
   name!: string;
 
-  @ApiProperty({ example: 4, description: '1=Business Owner, 2=Front Desk, 3=Attendant/Groomer, 4=Pet Owner, 5=Manager (operational role: facility care, belongings reads, inventory/staff per the frontend Manager view — not the executive dashboard, which stays Business-Owner-only)' })
-  @IsInt()
-  role_id!: number;
-
   @ApiProperty({ example: '09171234567', required: false })
   @IsOptional()
   @IsString()
@@ -29,13 +33,4 @@ export class SignUpDto {
   @IsOptional()
   @IsString()
   address?: string;
-
-  @ApiProperty({
-    example: 'groomer',
-    description: "Only meaningful when role_id is 3 (Attendant/Groomer) — 'attendant' or 'groomer'. Drives auto-balanced booking assignment.",
-    required: false,
-  })
-  @IsOptional()
-  @IsString()
-  specialization?: string;
 }

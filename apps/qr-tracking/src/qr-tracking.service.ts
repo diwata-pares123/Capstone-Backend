@@ -1163,7 +1163,15 @@ export class QrTrackingService {
     const staffIds = [...new Set(rows.map((r: any) => r.completed_by).filter(Boolean))];
     let staffMap = new Map<string, string>();
     if (staffIds.length > 0) {
-      const { data: staff, error: staffError } = await client.schema('core').from('users').select('user_id, name').in('user_id', staffIds);
+      // Admin client, not the caller's own: core.users RLS only lets a
+      // user read their own row, so a Front Desk client resolving a
+      // Groomer's name here would silently get zero rows back (no error —
+      // RLS filters, it doesn't reject) and always fall through to the
+      // generic label. Confirmed live: the same gap already exists in
+      // booking.service.ts's assigned_staff_name ("Unknown Staff"),
+      // flagged separately rather than fixed here.
+      const adminClient = SupabaseFactory.createAdminClient();
+      const { data: staff, error: staffError } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', staffIds);
       if (staffError) throw new RpcException(staffError.message);
       staffMap = new Map((staff || []).map((s: any) => [s.user_id, s.name]));
     }
@@ -1231,7 +1239,13 @@ export class QrTrackingService {
     if (error) throw new RpcException(error.message);
     if (!data) return { success: true, data: null };
 
-    const { data: staff } = await client.schema('core').from('users').select('name').eq('user_id', data.recorded_by).maybeSingle();
+    // Admin client — same reason as listCareCompletions above: an
+    // Attendant/Groomer client resolving a Front Desk staff member's name
+    // is a cross-user read, which core.users RLS silently filters to zero
+    // rows rather than erroring.
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data: staff, error: staffError } = await adminClient.schema('core').from('users').select('name').eq('user_id', data.recorded_by).maybeSingle();
+    if (staffError) throw new RpcException(staffError.message);
 
     return {
       success: true,
@@ -1279,6 +1293,436 @@ export class QrTrackingService {
         recorded_by: staff?.name || 'Front Desk',
         recorded_at: data.recorded_at,
       },
+    };
+  }
+
+  // =====================================
+  // STAFF: ALL PETS (Manager Pet Profiles tab)
+  // get_my_pets is hardcoded to the caller's own owner_id — see the
+  // comment on this route in qr-tracking.controller.ts (gateway). This is
+  // a separate, additive endpoint, not a change to that one. Admin client,
+  // not user-scoped: this is inherently a cross-user read (staff reading
+  // every pet owner's pets), and the name-resolution bug fixed elsewhere
+  // this session confirmed user-scoped cross-user reads on core.users
+  // silently return nothing rather than erroring — using admin here
+  // avoids that trap for both the pets and the owner-name lookup.
+  // =====================================
+  async getAllPets(payload: { token: string; search?: string; page?: string | number; pageSize?: string | number }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+
+    let ownerIdsMatchingSearch: string[] = [];
+    if (payload.search) {
+      const { data: matchedOwners } = await adminClient.schema('core').from('users').select('user_id').ilike('name', `%${payload.search}%`);
+      ownerIdsMatchingSearch = (matchedOwners || []).map((u: any) => u.user_id);
+    }
+
+    let query = adminClient.schema('core').from('pets').select('*', { count: 'exact' }).eq('is_active', true);
+    if (payload.search) {
+      const ownerClause = ownerIdsMatchingSearch.length > 0 ? `,owner_id.in.(${ownerIdsMatchingSearch.join(',')})` : '';
+      query = query.or(`name.ilike.%${payload.search}%,species.ilike.%${payload.search}%,breed.ilike.%${payload.search}%${ownerClause}`);
+    }
+
+    const { data, error, count } = await query
+      .order('created_at', { ascending: false })
+      .order('pet_id', { ascending: true })
+      .range(from, to);
+    if (error) throw new RpcException(error.message);
+
+    const pets = data || [];
+    const ownerIds = [...new Set(pets.map((p: any) => p.owner_id).filter(Boolean))];
+    let ownerMap = new Map<string, { name: string; contact_number: string | null }>();
+    if (ownerIds.length > 0) {
+      const { data: owners, error: ownersError } = await adminClient.schema('core').from('users').select('user_id, name, contact_number').in('user_id', ownerIds);
+      if (ownersError) throw new RpcException(ownersError.message);
+      ownerMap = new Map((owners || []).map((o: any) => [o.user_id, { name: o.name, contact_number: o.contact_number }]));
+    }
+
+    // Same AES-256 decryption as getMyPets above — these fields are
+    // encrypted at rest regardless of who reads them.
+    const enriched = pets.map((pet: any) => {
+      if (pet.vaccination_status) pet.vaccination_status = EncryptionUtil.decrypt(pet.vaccination_status);
+      if (pet.allergies) pet.allergies = EncryptionUtil.decrypt(pet.allergies);
+      if (pet.medications) pet.medications = EncryptionUtil.decrypt(pet.medications);
+      if (pet.dietary_restrictions) pet.dietary_restrictions = EncryptionUtil.decrypt(pet.dietary_restrictions);
+      if (pet.triggers) pet.triggers = EncryptionUtil.decrypt(pet.triggers);
+      const owner = ownerMap.get(pet.owner_id);
+      return { ...pet, owner_name: owner?.name || 'Unknown Owner', owner_contact_number: owner?.contact_number || null };
+    });
+
+    return { success: true, ...buildPaginatedResponse(enriched, page, pageSize, count || 0) };
+  }
+
+  // =====================================
+  // PROMOTIONS
+  // Replaces Capstone-Frontend's hooks/usePromotions.js (localStorage
+  // only). Field names match that hook exactly — see the migration's own
+  // comment for why this isn't the broader title/description/date-range
+  // shape first proposed.
+  // =====================================
+
+  private formatPromotion(row: any) {
+    return {
+      promotion_id: row.promotion_id,
+      image: row.image,
+      alt: row.alt,
+      heading: row.heading,
+      text: row.text,
+      btnText: row.btn_text,
+      services: row.services || [],
+      requiresAuth: row.requires_auth,
+      created_by: row.created_by,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
+
+  // Admin client: LandingPage.jsx shows promotions to logged-out
+  // visitors, so this has to work with no token at all, not just a
+  // user-scoped one.
+  async listPromotions() {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient.schema('marketing').from('promotions').select('*').order('created_at', { ascending: false });
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: (data || []).map((row: any) => this.formatPromotion(row)) };
+  }
+
+  async createPromotion(payload: { token: string; promotion: any }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+
+    const { data, error } = await client
+      .schema('marketing')
+      .from('promotions')
+      .insert({
+        image: payload.promotion.image ?? null,
+        alt: payload.promotion.alt ?? null,
+        heading: payload.promotion.heading,
+        text: payload.promotion.text ?? null,
+        btn_text: payload.promotion.btnText ?? 'Learn More',
+        services: payload.promotion.services ?? [],
+        requires_auth: payload.promotion.requiresAuth ?? false,
+        created_by: authUser.id,
+      })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: this.formatPromotion(data) };
+  }
+
+  async updatePromotion(payload: { token: string; promotionId: string; promotion: any }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data, error } = await client
+      .schema('marketing')
+      .from('promotions')
+      .update({
+        image: payload.promotion.image ?? null,
+        alt: payload.promotion.alt ?? null,
+        heading: payload.promotion.heading,
+        text: payload.promotion.text ?? null,
+        btn_text: payload.promotion.btnText ?? 'Learn More',
+        services: payload.promotion.services ?? [],
+        requires_auth: payload.promotion.requiresAuth ?? false,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('promotion_id', payload.promotionId)
+      .select()
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Promotion not found.' });
+    return { success: true, data: this.formatPromotion(data) };
+  }
+
+  async deletePromotion(payload: { token: string; promotionId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { error } = await client.schema('marketing').from('promotions').delete().eq('promotion_id', payload.promotionId);
+    if (error) throw new RpcException(error.message);
+    return { success: true };
+  }
+
+  // =====================================
+  // AUDIT LOG
+  // Moved here from the gateway (apps/api/src/audit-log.service.ts) for
+  // consistency: every other new, ownerless feature this session
+  // (Facility Care, Promotions, staff pets listing) lives in this
+  // microservice, not the gateway. Reads system.action_log, written by
+  // ActionLogInterceptor, which stays in the gateway process (it has to —
+  // it reads request.user off the live request) — only the read moves.
+  // Admin client, unchanged from the original: no RLS story exists for
+  // system.action_log, authorization is enforced entirely by the
+  // gateway's @Roles(1, 5) on this route, same as before the move.
+  // =====================================
+  async listAuditLog(payload: { page?: string | number; pageSize?: string | number }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+
+    const { data, error, count } = await adminClient
+      .schema('system')
+      .from('action_log')
+      .select('log_id, user_id, endpoint, method, status_code, success, source, created_at', { count: 'exact' })
+      .order('created_at', { ascending: false })
+      .order('log_id', { ascending: true }) // unique tiebreaker: same-timestamp entries tie across pages
+      .range(from, to);
+    if (error) throw new RpcException(error.message);
+
+    const rows = data || [];
+    const userIds = [...new Set(rows.map((r: any) => r.user_id).filter(Boolean))];
+    let userMap = new Map<string, string>();
+    if (userIds.length > 0) {
+      const { data: users, error: usersError } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', userIds);
+      if (usersError) throw new RpcException(usersError.message);
+      userMap = new Map((users || []).map((u: any) => [u.user_id, u.name]));
+    }
+
+    const formatted = rows.map((r: any) => ({
+      id: r.log_id,
+      actor: r.user_id ? userMap.get(r.user_id) || 'Unknown User' : 'Guest',
+      endpoint: r.endpoint,
+      method: r.method,
+      status_code: r.status_code,
+      success: r.success,
+      source: r.source,
+      timestamp: r.created_at,
+    }));
+
+    return { success: true, ...buildPaginatedResponse(formatted, page, pageSize, count || 0) };
+  }
+
+  // =====================================
+  // STAFF SHIFT SCHEDULE + ATTENDANCE
+  // Moved here from the gateway (apps/api/src/staff.service.ts), same
+  // reasoning as Audit Log above — no special tie to the gateway process,
+  // should live alongside Facility Care/Promotions/pets-all. Logic is
+  // unchanged, only HttpException -> RpcException per this microservice's
+  // convention.
+  // =====================================
+
+  private static readonly SERVICE_TYPE_NAMES_FOR_STAFF: Record<number, string> = {
+    1: 'grooming',
+    2: 'boarding',
+    3: 'daycare',
+    4: 'training',
+    5: 'vet_consultations',
+    6: 'essentials',
+  };
+
+  // Minutes of leeway after the scheduled shift_start before a clock-in
+  // counts as 'late' — business decision, confirmed this session.
+  private static readonly LATE_GRACE_MINUTES = 10;
+
+  async getStaffSchedule(payload: { token: string; staffId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { data, error } = await client
+      .schema('staff')
+      .from('shift_schedule')
+      .select('*')
+      .eq('staff_id', payload.staffId)
+      .order('day_of_week', { ascending: true });
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: data || [] };
+  }
+
+  async setStaffSchedule(payload: { token: string; staffId: string; schedule: { day_of_week: number; shift_start?: string; shift_end?: string; is_day_off?: boolean } }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    const body = payload.schedule;
+
+    const { data, error } = await client
+      .schema('staff')
+      .from('shift_schedule')
+      .upsert(
+        {
+          staff_id: payload.staffId,
+          day_of_week: body.day_of_week,
+          shift_start: body.is_day_off ? null : body.shift_start ?? null,
+          shift_end: body.is_day_off ? null : body.shift_end ?? null,
+          is_day_off: body.is_day_off ?? false,
+          updated_by: authUser.id,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'staff_id,day_of_week' },
+      )
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  private async resolveMarkedByNames(rows: any[]) {
+    const markerIds = [...new Set(rows.map((r: any) => r.marked_by).filter(Boolean))];
+    if (markerIds.length === 0) return new Map<string, string>();
+    // Admin client: a Front Desk record resolving a Manager's name (or
+    // vice versa) is a cross-user read, which core.users RLS silently
+    // filters to zero rows for a user-scoped client — same fix applied
+    // to listCareCompletions/getBelongings/booking.service.ts earlier
+    // this session.
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data: markers, error } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', markerIds);
+    if (error) throw new RpcException(error.message);
+    return new Map((markers || []).map((m: any) => [m.user_id, m.name]));
+  }
+
+  async getStaffAttendance(payload: { token: string; staffId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { data, error } = await client
+      .schema('staff')
+      .from('attendance')
+      .select('*')
+      .eq('staff_id', payload.staffId)
+      .order('date', { ascending: false });
+    if (error) throw new RpcException(error.message);
+
+    const rows = data || [];
+    const markerMap = await this.resolveMarkedByNames(rows);
+    return {
+      success: true,
+      data: rows.map((r: any) => ({ ...r, marked_by: r.marked_by ? markerMap.get(r.marked_by) || 'Unknown' : null })),
+    };
+  }
+
+  async clockIn(payload: { token: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    const now = new Date();
+    const today = now.toISOString().slice(0, 10);
+
+    const { data: existing, error: existingError } = await client
+      .schema('staff')
+      .from('attendance')
+      .select('attendance_id')
+      .eq('staff_id', authUser.id)
+      .eq('date', today)
+      .maybeSingle();
+    if (existingError) throw new RpcException(existingError.message);
+    if (existing) throw new RpcException({ statusCode: 409, message: 'Already clocked in today.' });
+
+    const dayOfWeek = now.getDay(); // 0=Sun..6=Sat, same convention as facility.care_tasks.weekdays
+    const { data: schedule } = await client
+      .schema('staff')
+      .from('shift_schedule')
+      .select('shift_start, is_day_off')
+      .eq('staff_id', authUser.id)
+      .eq('day_of_week', dayOfWeek)
+      .maybeSingle();
+
+    let status = 'on_time';
+    if (schedule?.shift_start && !schedule.is_day_off) {
+      const [h, m] = schedule.shift_start.split(':').map(Number);
+      const scheduledStart = new Date(now);
+      scheduledStart.setHours(h, m, 0, 0);
+      const graceDeadline = new Date(scheduledStart.getTime() + QrTrackingService.LATE_GRACE_MINUTES * 60000);
+      if (now > graceDeadline) status = 'late';
+    }
+
+    const { data, error } = await client
+      .schema('staff')
+      .from('attendance')
+      .insert({ staff_id: authUser.id, date: today, clock_in: now.toISOString(), status })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  async clockOut(payload: { token: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    const today = new Date().toISOString().slice(0, 10);
+
+    const { data: todayRow, error: fetchError } = await client
+      .schema('staff')
+      .from('attendance')
+      .select('attendance_id, clock_out')
+      .eq('staff_id', authUser.id)
+      .eq('date', today)
+      .maybeSingle();
+    if (fetchError) throw new RpcException(fetchError.message);
+    if (!todayRow) throw new RpcException({ statusCode: 404, message: 'No clock-in record for today.' });
+    if (todayRow.clock_out) throw new RpcException({ statusCode: 409, message: 'Already clocked out today.' });
+
+    const { data, error } = await client
+      .schema('staff')
+      .from('attendance')
+      .update({ clock_out: new Date().toISOString(), updated_at: new Date().toISOString() })
+      .eq('attendance_id', todayRow.attendance_id)
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  async markAttendance(payload: { token: string; staffId: string; mark: { date: string; status: string; clock_in?: string; clock_out?: string } }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    const body = payload.mark;
+
+    const toTimestamp = (hhmm?: string) => {
+      if (!hhmm) return null;
+      const parts = hhmm.split(':').map(Number);
+      const d = new Date(body.date + 'T00:00:00');
+      d.setHours(parts[0] ?? 0, parts[1] ?? 0, 0, 0);
+      return d.toISOString();
+    };
+
+    const { data, error } = await client
+      .schema('staff')
+      .from('attendance')
+      .upsert(
+        {
+          staff_id: payload.staffId,
+          date: body.date,
+          status: body.status,
+          clock_in: toTimestamp(body.clock_in),
+          clock_out: toTimestamp(body.clock_out),
+          marked_by: authUser.id,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'staff_id,date' },
+      )
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  async getStaffAssignments(payload: { token: string; staffId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { data: bookings, error } = await client
+      .schema('booking')
+      .from('bookings')
+      .select('booking_id, pet_id, owner_id, service_type_id')
+      .eq('assigned_staff_id', payload.staffId)
+      .in('status', ['pending', 'confirmed']);
+    if (error) throw new RpcException(error.message);
+
+    const rows = bookings || [];
+    const petIds = [...new Set(rows.map((b: any) => b.pet_id).filter(Boolean))];
+    const ownerIds = [...new Set(rows.map((b: any) => b.owner_id).filter(Boolean))];
+
+    const [{ data: pets, error: petsError }, { data: owners, error: ownersError }] = await Promise.all([
+      client.schema('core').from('pets').select('pet_id, name').in('pet_id', petIds.length ? petIds : ['00000000-0000-0000-0000-000000000000']),
+      client.schema('core').from('users').select('user_id, name, contact_number').in('user_id', ownerIds.length ? ownerIds : ['00000000-0000-0000-0000-000000000000']),
+    ]);
+    if (petsError) throw new RpcException(petsError.message);
+    if (ownersError) throw new RpcException(ownersError.message);
+
+    const petMap = new Map((pets || []).map((p: any) => [p.pet_id, p.name]));
+    const ownerMap = new Map((owners || []).map((o: any) => [o.user_id, { name: o.name, contact_number: o.contact_number }]));
+
+    return {
+      success: true,
+      data: rows.map((b: any) => {
+        const owner = ownerMap.get(b.owner_id);
+        return {
+          booking_id: b.booking_id,
+          pet_id: b.pet_id,
+          pet_name: petMap.get(b.pet_id) || 'Unknown Pet',
+          owner_name: owner?.name || 'Unknown Owner',
+          owner_contact_number: owner?.contact_number || null,
+          service: QrTrackingService.SERVICE_TYPE_NAMES_FOR_STAFF[b.service_type_id] || String(b.service_type_id),
+        };
+      }),
     };
   }
 }

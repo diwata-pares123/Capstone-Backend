@@ -25,13 +25,18 @@ export class RolesGuard implements CanActivate {
     const { data: userData, error: dbError } = await adminClient
       .schema('core')
       .from('users')
-      .select('role_id')
+      .select('role_id, is_active')
       .eq('user_id', user.id)
       .single();
 
     if (dbError || !userData) throw new UnauthorizedException('User profile not found');
+    // GAP FIX: deactivating an account (auth.service.ts setAccountActive)
+    // did nothing without this — a deactivated user's existing token kept
+    // working on every protected route. Zero regression risk: every
+    // existing account already has is_active defaulting to true.
+    if (userData.is_active === false) throw new UnauthorizedException('This account has been deactivated.');
 
-    request.user = { 
+    request.user = {
       user_id: user.id, 
       role_id: userData.role_id,
       access_token: token 

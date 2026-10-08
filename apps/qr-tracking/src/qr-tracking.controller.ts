@@ -143,4 +143,35 @@ export class QrTrackingController {
   async saveBelongings(@Payload() data: { token: string; bookingId: string; belongings: any }) {
     return this.qrTrackingService.saveBelongings(data);
   }
+
+  // =====================================
+  // STAFF: ALL PETS
+  // =====================================
+  @MessagePattern({ cmd: 'get_all_pets' })
+  async getAllPets(@Payload() data: { token: string; search?: string; page?: string; pageSize?: string }) {
+    return this.qrTrackingService.getAllPets(data);
+  }
+
+  // =====================================
+  // PROMOTIONS
+  // =====================================
+  @MessagePattern({ cmd: 'list_promotions' })
+  async listPromotions() {
+    return this.qrTrackingService.listPromotions();
+  }
+
+  @MessagePattern({ cmd: 'create_promotion' })
+  async createPromotion(@Payload() data: { token: string; promotion: any }) {
+    return this.qrTrackingService.createPromotion(data);
+  }
+
+  @MessagePattern({ cmd: 'update_promotion' })
+  async updatePromotion(@Payload() data: { token: string; promotionId: string; promotion: any }) {
+    return this.qrTrackingService.updatePromotion(data);
+  }
+
+  @MessagePattern({ cmd: 'delete_promotion' })
+  async deletePromotion(@Payload() data: { token: string; promotionId: string }) {
+    return this.qrTrackingService.deletePromotion(data);
+  }
 }

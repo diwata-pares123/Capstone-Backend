@@ -48,3 +48,22 @@ export class GetProfileResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: AuthMeDataDto }) data!: AuthMeDataDto;
 }
+
+export class AccountRecordDto {
+  @ApiProperty() user_id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty() email!: string;
+  @ApiProperty() role_id!: number;
+  @ApiProperty() is_active!: boolean;
+  @ApiProperty() created_at!: string;
+}
+
+export class ListAccountsResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: [AccountRecordDto] }) data!: AccountRecordDto[];
+}
+
+export class SetAccountActiveResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() message!: string;
+}

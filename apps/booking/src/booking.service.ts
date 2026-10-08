@@ -66,10 +66,21 @@ export class BookingService {
     // yet, can't check in."
     const bookingIds = opts.owners ? [...new Set(bookings.map((b) => b.booking_id).filter(Boolean))] : [];
 
+    // GAP FIX: assigned_staff_name was silently resolving to "Unknown
+    // Staff" for every booking — confirmed live. core.users RLS lets a
+    // caller read their own row and (separately) pet-owner rows, but not
+    // another staff member's row: a Front Desk client reading a Groomer's
+    // name got zero rows back, not an error, so it always fell to the
+    // fallback label. owner_name doesn't have this problem (pet-owner rows
+    // read fine), so only the staff lookup needs the admin client — same
+    // fix applied to listCareCompletions/getBelongings in
+    // qr-tracking.service.ts, same root cause.
+    const adminClient = SupabaseFactory.createAdminClient();
+
     const [petsRows, ownersRows, staffRows, requestsRows] = await Promise.all([
       this.fetchChunked(() => client.schema('core').from('pets'), 'pet_id', petIds, 'pet_id, name, qr_code_id'),
       this.fetchChunked(() => client.schema('core').from('users'), 'user_id', ownerIds, 'user_id, name'),
-      this.fetchChunked(() => client.schema('core').from('users'), 'user_id', staffIds, 'user_id, name'),
+      this.fetchChunked(() => adminClient.schema('core').from('users'), 'user_id', staffIds, 'user_id, name'),
       this.fetchChunked(() => client.schema('qr_tracking').from('service_requests'), 'booking_id', bookingIds, 'request_id, booking_id, status'),
     ]);
 

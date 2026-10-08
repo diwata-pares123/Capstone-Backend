@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, buildPaginatedResponse, parsePagination } from '@app/common';
+import { SupabaseFactory, buildPaginatedResponse, parsePagination, verifySupabaseUserRpc, verifyUserPassword } from '@app/common';
 
 @Injectable()
 export class InventoryServiceService {
@@ -21,8 +21,18 @@ export class InventoryServiceService {
     return { success: true, ...buildPaginatedResponse(data || [], p, ps, count || 0) };
   }
 
+  // GAP FIX: this replaces the old frontend-only PIN entirely — there's no
+  // separate "verify" endpoint or token, the caller's own account password
+  // is checked as part of the same request that performs the mutation, so
+  // it can't be skipped by any direct caller (including the upcoming
+  // agentic AI tool-calling layer). Same verification auth.service.ts's
+  // changePassword already uses for current_password, just without the
+  // password-change half.
   async registerProduct(payload: any) {
     const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    await verifyUserPassword(authUser.email as string, payload.confirm_password);
+
     const { barcode, item_name, category, stock_quantity, reorder_level, unit_price, image_urls, is_new, is_sale, sale_price } = payload;
 
     const insertRow: any = {
@@ -101,8 +111,11 @@ export class InventoryServiceService {
     return { success: true, data, message: 'Product updated successfully.' };
   }
 
-  async restockItem(payload: { item_id: string; quantity_added: number; token: string }) {
+  async restockItem(payload: { item_id: string; quantity_added: number; token: string; confirm_password: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    await verifyUserPassword(authUser.email as string, payload.confirm_password);
+
     const { item_id, quantity_added } = payload;
 
     const { data: item, error: fetchError } = await client

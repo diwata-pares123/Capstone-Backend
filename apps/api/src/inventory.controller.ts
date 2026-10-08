@@ -63,8 +63,8 @@ export class InventoryGatewayController {
   }
 
   @Post()
-  @Roles(1)
-  @ApiOperation({ summary: 'Register a new product into inventory' })
+  @Roles(1, 5) // Business Owner, Manager — confirm_password re-verifies the caller regardless of role
+  @ApiOperation({ summary: 'Register a new product into inventory (requires confirm_password: the caller\'s own account password)' })
   @ApiResponse({ status: 201, type: RegisterProductResponseDto })
   async registerProduct(@Request() req: any, @Body() body: RegisterProductDto) {
     return this.inventoryClient.send(
@@ -87,8 +87,8 @@ export class InventoryGatewayController {
   }
 
   @Post('restock')
-  @Roles(1)
-  @ApiOperation({ summary: 'Add incoming stock to an existing item and log the transaction' })
+  @Roles(1, 5) // Business Owner, Manager — confirm_password re-verifies the caller regardless of role
+  @ApiOperation({ summary: 'Add incoming stock to an existing item and log the transaction (requires confirm_password: the caller\'s own account password)' })
   @ApiResponse({ status: 201, type: RestockItemResponseDto })
   async restockItem(@Request() req: any, @Body() body: RestockItemDto) {
     return this.inventoryClient.send(

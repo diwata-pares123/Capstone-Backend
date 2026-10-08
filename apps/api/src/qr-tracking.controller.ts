@@ -29,6 +29,7 @@ import {
   ProcessCheckInResponseDto,
   CheckOutKennelResponseDto,
   GetKennelListResponseDto,
+  GetAllPetsResponseDto,
 } from './dto/qr-tracking/qr-tracking-responses.dto';
 
 @ApiTags('QR Tracking')
@@ -50,7 +51,7 @@ export class QrGatewayController {
   }
 
   @Get('feedback')
-  @Roles(1, 2) // Business Owner, Front Desk
+  @Roles(1, 2, 5) // Business Owner, Front Desk, Manager — RLS on qr_tracking.feedback already allows this read, confirmed live
   @ApiOperation({ summary: 'Fetch aggregated feedback for the admin dashboard' })
   @ApiQuery({ name: 'limit', required: false, example: 50 })
   @ApiResponse({ status: 200, type: GetFeedbackResponseDto })
@@ -136,6 +137,25 @@ export class QrGatewayController {
   @ApiResponse({ status: 200, type: GetMyPetsResponseDto })
   async getMyPets(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
     return this.qrClient.send({ cmd: 'get_my_pets' }, { token: req.user.access_token, ownerId: req.user.user_id, page, pageSize });
+  }
+
+  // GAP FIX: get_my_pets is hardcoded to the caller's own owner_id, so it's
+  // functionally empty for staff even though roles 1/2 were allowed to
+  // call it — confirmed in qr-tracking.service.ts (.eq('owner_id', ...)).
+  // Rather than altering that existing, already-working Pet Owner route, this
+  // is a new, separate staff-only endpoint. Manager (5) needs it for the
+  // Pet Profiles tab; Front Desk/Attendant/Groomer (2,3) get it too since
+  // they already see individual pet profiles via scan flows — only Pet
+  // Owner (4) is excluded, same as every other staff-wide listing.
+  @Get('qr-tracking/core/pets/all')
+  @Roles(1, 2, 3, 5)
+  @ApiOperation({ summary: 'Staff: list pets across every owner, with owner name/contact (paginated, searchable by pet name/species/breed/owner name)' })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  @ApiResponse({ status: 200, type: GetAllPetsResponseDto })
+  async getAllPets(@Request() req: any, @Query('search') search?: string, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
+    return this.qrClient.send({ cmd: 'get_all_pets' }, { token: req.user.access_token, search, page, pageSize });
   }
 
   @Post('tracking/generate')

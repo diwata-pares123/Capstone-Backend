@@ -64,6 +64,24 @@ export async function verifySupabaseUserRpc(client: SupabaseClient, token?: stri
   throw new RpcException({ statusCode: 503, message: 'Authentication service temporarily unavailable. Please try again.' });
 }
 
+// Verifies a plain-text password belongs to the given email, without
+// signing in as that user on any shared/singleton client — same
+// reasoning as auth.service.ts's changePassword fix: signInWithPassword()
+// overwrites a client's internal session, so this always uses a fresh,
+// throwaway admin client that's discarded right after. Used for
+// re-authorizing a sensitive mutation (e.g. inventory register/restock)
+// within the same request that performs it — this replaces a
+// frontend-only PIN that any direct API caller could simply skip.
+// Returns quietly on success; throws RpcException(401) on a wrong
+// password, matching changePassword's own 401 for the same failure.
+export async function verifyUserPassword(email: string, password: string): Promise<void> {
+  const throwaway = SupabaseFactory.createAdminClient();
+  const { error } = await throwaway.auth.signInWithPassword({ email, password });
+  if (error) {
+    throw new RpcException({ statusCode: 401, message: 'Incorrect password.' });
+  }
+}
+
 // GAP FIX (the wider problem, deliberately deferred and now built as its
 // own follow-up): verifySupabaseUser/Rpc above only protect the 7 places
 // that explicitly check a token. Every other outbound call this codebase

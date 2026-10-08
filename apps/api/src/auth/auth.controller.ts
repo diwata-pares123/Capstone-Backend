@@ -1,6 +1,6 @@
 // apps/api/src/auth/auth.controller.ts
-import { Controller, Post, Body, Get, UseGuards, Request } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import { Controller, Post, Patch, Body, Get, Param, Query, UseGuards, Request } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { RolesGuard, Roles } from '@app/common'; // <-- FIXED IMPORT!
@@ -8,11 +8,14 @@ import { SignUpDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
 import { GoogleSyncDto } from './dto/google-sync.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
+import { CreateAccountDto } from './dto/create-account.dto';
 import {
   SignUpResponseDto,
   LoginResponseDto,
   ChangePasswordResponseDto,
   GetProfileResponseDto,
+  ListAccountsResponseDto,
+  SetAccountActiveResponseDto,
 } from '../dto/auth/auth-responses.dto';
 
 @ApiTags('Auth')
@@ -64,5 +67,49 @@ export class AuthController {
       success: true,
       data: req.user
     };
+  }
+
+  // =====================================
+  // ACCOUNT MANAGEMENT (Business Owner, Manager)
+  // =====================================
+  @Post('accounts')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @Roles(1, 5)
+  @ApiOperation({ summary: 'Staff-only: create an account of any role (Manager cannot create role_id 1)' })
+  @ApiResponse({ status: 201, type: SignUpResponseDto })
+  async createAccount(@Request() req: any, @Body() body: CreateAccountDto) {
+    return this.authService.createAccountByStaff(req.user.role_id, body);
+  }
+
+  @Get('accounts')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @Roles(1, 5)
+  @ApiOperation({ summary: 'Staff-only: list all accounts (Manager does not see Business Owner accounts)' })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiResponse({ status: 200, type: ListAccountsResponseDto })
+  async listAccounts(@Request() req: any, @Query('search') search?: string) {
+    return this.authService.listAccounts(req.user.role_id, search);
+  }
+
+  @Patch('accounts/:user_id/deactivate')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @Roles(1, 5)
+  @ApiOperation({ summary: 'Staff-only: deactivate an account (blocks login and every API call, does not delete data)' })
+  @ApiResponse({ status: 200, type: SetAccountActiveResponseDto })
+  async deactivateAccount(@Request() req: any, @Param('user_id') userId: string) {
+    return this.authService.setAccountActive(req.user.role_id, userId, false);
+  }
+
+  @Patch('accounts/:user_id/reactivate')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @Roles(1, 5)
+  @ApiOperation({ summary: 'Staff-only: reactivate a previously deactivated account' })
+  @ApiResponse({ status: 200, type: SetAccountActiveResponseDto })
+  async reactivateAccount(@Request() req: any, @Param('user_id') userId: string) {
+    return this.authService.setAccountActive(req.user.role_id, userId, true);
   }
 }
