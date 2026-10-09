@@ -12,9 +12,8 @@ import { BookingGatewayController } from './booking.controller';
 import { FacilityGatewayController } from './facility.controller';
 import { PromotionsGatewayController } from './promotions.controller';
 import { AuditLogController } from './audit-log.controller';
-import { AuditLogService } from './audit-log.service';
 import { StaffController } from './staff.controller';
-import { StaffService } from './staff.service';
+import { PublicGatewayController } from './public.controller';
 import { ApiService } from './api.service';
 import { AuthModule } from './auth/auth.module';
 
@@ -65,6 +64,7 @@ import { ShopGatewayController } from './shop.controller';
     PromotionsGatewayController,
     AuditLogController,
     StaffController,
+    PublicGatewayController,
     InventoryGatewayController, // FIX: Updated class name
     BillingGatewayController,   // FIX: Updated class name
     PosGatewayController,       // FIX: Updated class name
@@ -72,8 +72,6 @@ import { ShopGatewayController } from './shop.controller';
   ],
   providers: [
     ApiService,
-    AuditLogService,
-    StaffService,
     { provide: APP_GUARD, useClass: CustomThrottlerGuard },
   ],
 })

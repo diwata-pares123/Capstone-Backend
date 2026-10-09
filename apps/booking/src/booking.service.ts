@@ -53,18 +53,27 @@ export class BookingService {
     return rows;
   }
 
-  private async resolveNames(client: any, bookings: any[], opts: { owners: boolean }) {
+  // GAP FIX: service_request_id/status used to be bundled under the same
+  // `owners` flag as owner_name — fine for getBookingList (staff list,
+  // wants both), wrong for getMyBookings, which needs service_request_id
+  // (a Pet Owner has no other way to learn it, and POST /feedback
+  // requires it) but not owner_name (redundant on your own bookings).
+  // `serviceRequest` defaults to `opts.owners` when omitted, so
+  // getBookingList's existing call is completely unchanged — only
+  // getMyBookings opts in explicitly.
+  private async resolveNames(client: any, bookings: any[], opts: { owners: boolean; serviceRequest?: boolean }) {
+    const includeServiceRequest = opts.serviceRequest ?? opts.owners;
     const petIds = [...new Set(bookings.map((b) => b.pet_id).filter(Boolean))];
     const ownerIds = opts.owners ? [...new Set(bookings.map((b) => b.owner_id).filter(Boolean))] : [];
     const staffIds = [...new Set(bookings.map((b) => b.assigned_staff_id).filter(Boolean))];
-    // GAP FIX: staff list only — Front Desk's real Check-In action needs
-    // qr_string (= pets.qr_code_id, confirmed identical in
-    // generatePetQrCode/lookupPetByQr) + service_request_id, neither of
-    // which existed anywhere in this response before. service_request_id
-    // only exists for already-confirmed bookings (the ITIL trigger creates
-    // it on confirm) — absent/null here correctly means "not confirmed
-    // yet, can't check in."
-    const bookingIds = opts.owners ? [...new Set(bookings.map((b) => b.booking_id).filter(Boolean))] : [];
+    // GAP FIX: Front Desk's real Check-In action needs qr_string (=
+    // pets.qr_code_id, confirmed identical in generatePetQrCode/
+    // lookupPetByQr) + service_request_id, neither of which existed
+    // anywhere in this response before. service_request_id only exists
+    // for already-confirmed bookings (the ITIL trigger creates it on
+    // confirm) — absent/null here correctly means "not confirmed yet,
+    // can't check in."
+    const bookingIds = includeServiceRequest ? [...new Set(bookings.map((b) => b.booking_id).filter(Boolean))] : [];
 
     // GAP FIX: assigned_staff_name was silently resolving to "Unknown
     // Staff" for every booking — confirmed live. core.users RLS lets a
@@ -103,7 +112,7 @@ export class BookingService {
       pet_name: petNameMap.get(b.pet_id) || 'Unknown Pet',
       ...(opts.owners ? { owner_name: ownerNameMap.get(b.owner_id) || 'Unknown Owner' } : {}),
       assigned_staff_name: b.assigned_staff_id ? staffNameMap.get(b.assigned_staff_id) || 'Unknown Staff' : null,
-      ...(opts.owners
+      ...(includeServiceRequest
         ? {
             pet_qr_code_id: petQrMap.get(b.pet_id) || null,
             service_request_id: serviceRequestMap.get(b.booking_id) || null,
@@ -460,7 +469,11 @@ export class BookingService {
 
     if (error) throw new RpcException(error.message);
 
-    const enriched = await this.resolveNames(client, data || [], { owners: false });
+    // GAP FIX: the owner needs service_request_id to submit feedback
+    // (POST /feedback requires it, and this is the only endpoint they can
+    // read their own bookings from) — owner_name stays off, it's just
+    // their own name, redundant here.
+    const enriched = await this.resolveNames(client, data || [], { owners: false, serviceRequest: true });
 
     return {
       success: true,

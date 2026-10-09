@@ -74,11 +74,11 @@ export class BookingRecordDto {
   @ApiPropertyOptional({ type: String, nullable: true, description: 'Auto-balanced attendant/groomer, by service type. Tracking/display only — does not gate who can confirm.' })
   assigned_staff_id?: string | null;
   @ApiPropertyOptional({ type: String, nullable: true }) assigned_staff_name?: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true, description: 'Only present on booking/manage/list (staff). Same value as the pet\'s qr_code_id — use directly as tracking/check-in\'s qr_string.' })
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Present on both booking/manage/list (staff) and booking/my-bookings (owner). Same value as the pet\'s qr_code_id — use directly as tracking/check-in\'s qr_string.' })
   pet_qr_code_id?: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true, description: 'Only present on booking/manage/list (staff). Null until the booking is confirmed (ITIL trigger creates it on confirm) — null means not checkable-in yet.' })
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Present on both booking/manage/list (staff) and booking/my-bookings (owner) — needed to submit POST /feedback. Null until the booking is confirmed (ITIL trigger creates it on confirm) — null means not checkable-in yet, and feedback isn\'t submittable yet either.' })
   service_request_id?: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true, example: 'pending', description: 'Only present on booking/manage/list (staff). Verified real progression: null (not confirmed) -> "pending" (confirmed, not checked in) -> "checked_in". Use to decide whether to show Check-In, hide it, or show Check-Out instead.' })
+  @ApiPropertyOptional({ type: String, nullable: true, example: 'pending', description: 'Present on both booking/manage/list (staff) and booking/my-bookings (owner). Verified real progression: null (not confirmed) -> "pending" (confirmed, not checked in) -> "checked_in". Staff use it to decide whether to show Check-In, hide it, or show Check-Out instead; the owner can use it to decide whether leaving feedback makes sense yet.' })
   service_request_status?: string | null;
   @ApiProperty() booking_date!: string;
   @ApiProperty() appointment_time!: string;

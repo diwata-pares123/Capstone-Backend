@@ -50,7 +50,7 @@ export class InventoryGatewayController {
   // LEGACY INVENTORY ENDPOINTS (UNTOUCHED)
   // =====================================
   @Get()
-  @Roles(1, 2, 3)
+  @Roles(1, 2, 3, 5) // Business Owner, Front Desk, Attendant/Groomer, Manager — RLS already allows this read, confirmed live
   @ApiOperation({ summary: "Fetch the product catalog for the Stocks tab (paginated, page 1/20 by default)" })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })

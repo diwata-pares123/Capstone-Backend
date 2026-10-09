@@ -556,26 +556,61 @@ export class QrTrackingService {
   // SPRINT 6: FEEDBACK & REPORTS 
   // =====================================
   
-  async submitFeedback(payload: { token: string; service_request_id: string; rating: number; comments: string }) {
+  // GAP FIX: this never verified the caller actually owned the booking
+  // behind service_request_id — any authenticated caller could attribute
+  // feedback to themselves for any service_request_id they could learn.
+  // Now: self-submission requires the caller to own the booking;
+  // Front Desk/Business Owner can instead supply on_behalf_of_owner_id,
+  // which is verified against the booking's real owner before being
+  // trusted — not just taken on the caller's word. Pet Owner may not use
+  // on_behalf_of_owner_id at all (business decision: would otherwise let
+  // a Pet Owner who doesn't own this booking impersonate the real owner
+  // simply by supplying their id).
+  async submitFeedback(payload: { token: string; roleId?: number; service_request_id: string; rating: number; comments: string; on_behalf_of_owner_id?: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    
+
     const authUser = await verifySupabaseUserRpc(client);
 
     const { data: request, error: reqError } = await client
       .schema('qr_tracking')
       .from('service_requests')
-      .select('pet_id')
+      .select('pet_id, booking_id')
       .eq('request_id', payload.service_request_id)
       .single();
 
     if (reqError || !request) throw new RpcException({ statusCode: 404, message: 'Invalid Service Request ID' });
+
+    const { data: booking, error: bookingError } = await client
+      .schema('booking')
+      .from('bookings')
+      .select('owner_id')
+      .eq('booking_id', request.booking_id)
+      .maybeSingle();
+
+    if (bookingError || !booking) throw new RpcException({ statusCode: 404, message: 'Booking not found for this service request.' });
+
+    let ownerId: string;
+    if (payload.on_behalf_of_owner_id) {
+      if (payload.roleId === 4) {
+        throw new RpcException({ statusCode: 403, message: 'Pet Owner cannot submit feedback on behalf of another customer.' });
+      }
+      if (payload.on_behalf_of_owner_id !== booking.owner_id) {
+        throw new RpcException({ statusCode: 403, message: 'on_behalf_of_owner_id does not match the real owner of this booking.' });
+      }
+      ownerId = payload.on_behalf_of_owner_id;
+    } else {
+      if (authUser.id !== booking.owner_id) {
+        throw new RpcException({ statusCode: 403, message: 'You can only submit feedback for your own bookings.' });
+      }
+      ownerId = authUser.id;
+    }
 
     const { data, error } = await client
       .schema('qr_tracking')
       .from('feedback')
       .insert({
         service_request_id: payload.service_request_id,
-        owner_id: authUser.id,
+        owner_id: ownerId,
         pet_id: request.pet_id,
         rating: payload.rating,
         comments: payload.comments
@@ -734,8 +769,19 @@ export class QrTrackingService {
     };
   }
 
-  async getExecutiveDashboard(payload: { token: string; month: string; year: string }) {
+  async getExecutiveDashboard(payload: { token: string; roleId?: number; month: string; year: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
+    // GAP FIX: confirmed live — billing.invoices, inventory.orders, and
+    // booking.bookings only grant Business Owner read access via RLS, not
+    // Manager (a Manager-scoped read silently returned zero rows, not an
+    // error, same silent-filter pattern found elsewhere this session).
+    // These overview queries are aggregate sums/counts, not raw record
+    // exposure, and access is already fully gated by this endpoint's own
+    // @Roles(1, 5) — so they use the admin client rather than opening a
+    // new round of per-table RLS policies for role 5. The three deeper
+    // financial helpers below stay on the user-scoped client, unchanged,
+    // since they're skipped entirely for Manager anyway.
+    const overviewClient = SupabaseFactory.createAdminClient();
 
     const yearNum = Number.parseInt(payload.year, 10);
     const monthNum = Number.parseInt(payload.month, 10);
@@ -743,27 +789,27 @@ export class QrTrackingService {
     const startOfMonth = new Date(yearNum, monthNum - 1, 1).toISOString();
     const endOfMonth = new Date(yearNum, monthNum, 0, 23, 59, 59, 999).toISOString();
 
-    const { count: activeCount } = await client
+    const { count: activeCount } = await overviewClient
       .schema('qr_tracking')
       .from('service_requests')
       .select('*', { count: 'exact', head: true })
       .in('status', ['checked_in', 'under_care']);
 
-    const { data: feedbackData } = await client.schema('qr_tracking').from('feedback').select('rating');
+    const { data: feedbackData } = await overviewClient.schema('qr_tracking').from('feedback').select('rating');
     let avgRating = 0;
     if (feedbackData && feedbackData.length > 0) {
       const sum = feedbackData.reduce((acc: number, curr: any) => acc + curr.rating, 0);
       avgRating = sum / feedbackData.length;
     }
 
-    const { count: previousClients } = await client
+    const { count: previousClients } = await overviewClient
       .schema('core')
       .from('users')
       .select('*', { count: 'exact', head: true })
       .eq('role_id', 4)
       .lt('created_at', startOfMonth);
 
-    const { count: newClients } = await client
+    const { count: newClients } = await overviewClient
       .schema('core')
       .from('users')
       .select('*', { count: 'exact', head: true })
@@ -785,7 +831,7 @@ export class QrTrackingService {
     // combined transaction count (paid invoices + non-cancelled orders),
     // not over total_bookings — a booking isn't itself a priced
     // transaction, its downstream invoice is.
-    const { data: invoices } = await client
+    const { data: invoices } = await overviewClient
       .schema('billing')
       .from('invoices')
       .select('total_amount, service_request_id')
@@ -793,7 +839,7 @@ export class QrTrackingService {
       .gte('created_at', startOfMonth)
       .lte('created_at', endOfMonth);
 
-    const { data: orders } = await client
+    const { data: orders } = await overviewClient
       .schema('inventory')
       .from('orders')
       .select('total')
@@ -802,7 +848,7 @@ export class QrTrackingService {
       .lte('created_at', endOfMonth);
 
     const lastDayOfMonth = new Date(yearNum, monthNum, 0).getDate();
-    const { count: totalBookings } = await client
+    const { count: totalBookings } = await overviewClient
       .schema('booking')
       .from('bookings')
       .select('*', { count: 'exact', head: true })
@@ -815,10 +861,19 @@ export class QrTrackingService {
     const transactionCount = (invoices?.length || 0) + (orders?.length || 0);
     const averageOrderValue = transactionCount > 0 ? totalRevenue / transactionCount : 0;
 
-    const revenueBreakdown = await this.computeRevenueBreakdown(client, invoices || [], orderRevenue, totalRevenue);
-    const monthlyRevenueTrend = await this.computeMonthlyRevenueTrend(client, yearNum, monthNum);
-    const topProducts = await this.computeTopProducts(client, startOfMonth, endOfMonth);
-    const monthlyTrend = await this.computeWeeklyTrend(client, startOfMonth, endOfMonth);
+    // GAP FIX: Manager (role_id 5) was added to this endpoint's @Roles,
+    // but only for the operational overview — confirmed business decision.
+    // monthly_revenue_trend/revenue_breakdown/top_products are deeper
+    // financial/strategic detail (revenue by category, revenue over time,
+    // which products sell) that stays Business-Owner-only, even for a
+    // Manager token calling this endpoint directly — not just hidden in
+    // the frontend. Skipped entirely for Manager, not just stripped after
+    // computing, so there's no wasted work either.
+    const isFinancialDetailAllowed = payload.roleId !== 5;
+    const revenueBreakdown = isFinancialDetailAllowed ? await this.computeRevenueBreakdown(client, invoices || [], orderRevenue, totalRevenue) : [];
+    const monthlyRevenueTrend = isFinancialDetailAllowed ? await this.computeMonthlyRevenueTrend(client, yearNum, monthNum) : [];
+    const topProducts = isFinancialDetailAllowed ? await this.computeTopProducts(client, startOfMonth, endOfMonth) : [];
+    const monthlyTrend = await this.computeWeeklyTrend(overviewClient, startOfMonth, endOfMonth);
 
     return {
       success: true,
@@ -1723,6 +1778,81 @@ export class QrTrackingService {
           service: QrTrackingService.SERVICE_TYPE_NAMES_FOR_STAFF[b.service_type_id] || String(b.service_type_id),
         };
       }),
+    };
+  }
+
+  // =====================================
+  // PUBLIC LANDING PAGE HIGHLIGHTS
+  // No new business logic — reuses the exact same queries
+  // getExecutiveDashboard (total_active_pets_today, avgRating) and
+  // getFeedback (owner_name/rating/comments) already compute correctly,
+  // just without a role gate. Admin client: this is a public,
+  // unauthenticated endpoint with no token to scope a user-client to.
+  // Names are reduced to "First L." here, server-side — never send the
+  // full name to this endpoint's caller in the first place, since it's
+  // public.
+  // =====================================
+  private firstNameLastInitial(fullName: string): string {
+    const parts = fullName.trim().split(/\s+/).filter(Boolean);
+    const first = parts[0];
+    if (!first) return 'Pawsitive Customer';
+    if (parts.length === 1) return first;
+    const last = parts.at(-1) ?? '';
+    return `${first} ${last.charAt(0)}.`;
+  }
+
+  async getLandingHighlights() {
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    // Same query as total_active_pets_today in getExecutiveDashboard.
+    const { count: totalPets } = await adminClient
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('*', { count: 'exact', head: true })
+      .in('status', ['checked_in', 'under_care']);
+
+    // Same average-rating computation as getExecutiveDashboard's avgRating.
+    const { data: allRatings } = await adminClient.schema('qr_tracking').from('feedback').select('rating');
+    let averageRating = 0;
+    if (allRatings && allRatings.length > 0) {
+      const sum = allRatings.reduce((acc: number, r: any) => acc + (Number(r.rating) || 0), 0);
+      averageRating = sum / allRatings.length;
+    }
+
+    // Same feedback shape as getFeedback, highest-rated first — fetch a
+    // wider pool than needed (30) so filtering out entries with no
+    // written comment still leaves a full set of real testimonials.
+    // rating >= 4 floor: this is a public-facing testimonial widget, so a
+    // negative review must never surface here no matter how few positive
+    // reviews exist to otherwise crowd it out.
+    const { data: feedbackRows } = await adminClient
+      .schema('qr_tracking')
+      .from('feedback')
+      .select('owner_id, rating, comments')
+      .gte('rating', 4)
+      .order('rating', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(30);
+
+    const rows = (feedbackRows || []).filter((f: any) => f.comments && String(f.comments).trim().length > 0).slice(0, 6);
+    const ownerIds = [...new Set(rows.map((f: any) => f.owner_id).filter(Boolean))];
+    let ownerMap = new Map<string, string>();
+    if (ownerIds.length > 0) {
+      const { data: owners } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', ownerIds);
+      ownerMap = new Map((owners || []).map((o: any) => [o.user_id, o.name]));
+    }
+
+    const testimonials = rows.map((f: any) => ({
+      name: this.firstNameLastInitial(ownerMap.get(f.owner_id) || 'Pawsitive Customer'),
+      stars: f.rating,
+      text: f.comments,
+    }));
+
+    return {
+      success: true,
+      total_pets: totalPets || 0,
+      average_rating: Number.parseFloat(averageRating.toFixed(1)),
+      testimonials,
     };
   }
 }

@@ -78,7 +78,7 @@ export class BookingGatewayController {
   }
 
   @Get('manage/list')
-  @Roles(1, 2)
+  @Roles(1, 2, 5) // Business Owner, Front Desk, Manager — RLS on booking.bookings needs the matching role 5 SELECT policy (db/07_manager_booking_read.sql)
   @ApiOperation({ summary: 'Fetch the front-desk calendar/list of all bookings (staff only, paginated, page 1/20 by default)' })
   @ApiQuery({ name: 'date', required: false, example: '2026-06-20' })
   @ApiQuery({ name: 'page', required: false, example: 1 })

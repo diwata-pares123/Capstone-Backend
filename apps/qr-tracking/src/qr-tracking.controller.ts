@@ -30,7 +30,7 @@ export class QrTrackingController {
   }
 
   @MessagePattern({ cmd: 'get_executive_dashboard' })
-  async getExecutiveDashboard(@Payload() data: { token: string; month: string; year: string }) {
+  async getExecutiveDashboard(@Payload() data: { token: string; roleId?: number; month: string; year: string }) {
     return this.qrTrackingService.getExecutiveDashboard(data);
   }
 
@@ -173,5 +173,59 @@ export class QrTrackingController {
   @MessagePattern({ cmd: 'delete_promotion' })
   async deletePromotion(@Payload() data: { token: string; promotionId: string }) {
     return this.qrTrackingService.deletePromotion(data);
+  }
+
+  // =====================================
+  // AUDIT LOG (moved from the gateway)
+  // =====================================
+  @MessagePattern({ cmd: 'list_audit_log' })
+  async listAuditLog(@Payload() data: { page?: string; pageSize?: string }) {
+    return this.qrTrackingService.listAuditLog(data);
+  }
+
+  // =====================================
+  // STAFF SHIFT SCHEDULE + ATTENDANCE (moved from the gateway)
+  // =====================================
+  @MessagePattern({ cmd: 'get_staff_schedule' })
+  async getStaffSchedule(@Payload() data: { token: string; staffId: string }) {
+    return this.qrTrackingService.getStaffSchedule(data);
+  }
+
+  @MessagePattern({ cmd: 'set_staff_schedule' })
+  async setStaffSchedule(@Payload() data: { token: string; staffId: string; schedule: any }) {
+    return this.qrTrackingService.setStaffSchedule(data);
+  }
+
+  @MessagePattern({ cmd: 'get_staff_attendance' })
+  async getStaffAttendance(@Payload() data: { token: string; staffId: string }) {
+    return this.qrTrackingService.getStaffAttendance(data);
+  }
+
+  @MessagePattern({ cmd: 'clock_in' })
+  async clockIn(@Payload() data: { token: string }) {
+    return this.qrTrackingService.clockIn(data);
+  }
+
+  @MessagePattern({ cmd: 'clock_out' })
+  async clockOut(@Payload() data: { token: string }) {
+    return this.qrTrackingService.clockOut(data);
+  }
+
+  @MessagePattern({ cmd: 'mark_attendance' })
+  async markAttendance(@Payload() data: { token: string; staffId: string; mark: any }) {
+    return this.qrTrackingService.markAttendance(data);
+  }
+
+  @MessagePattern({ cmd: 'get_staff_assignments' })
+  async getStaffAssignments(@Payload() data: { token: string; staffId: string }) {
+    return this.qrTrackingService.getStaffAssignments(data);
+  }
+
+  // =====================================
+  // PUBLIC LANDING PAGE HIGHLIGHTS
+  // =====================================
+  @MessagePattern({ cmd: 'get_landing_highlights' })
+  async getLandingHighlights() {
+    return this.qrTrackingService.getLandingHighlights();
   }
 }

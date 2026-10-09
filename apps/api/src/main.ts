@@ -1,5 +1,6 @@
 // apps/api/src/main.ts
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
@@ -10,7 +11,18 @@ import { ActionLogInterceptor } from './interceptors/action-log.interceptor';
 import { correlationIdMiddleware } from './interceptors/correlation-id.interceptor';
 
 async function bootstrap() {
-  const app = await NestFactory.create(ApiModule); // ✅ Using the correct module
+  const app = await NestFactory.create<NestExpressApplication>(ApiModule); // ✅ Using the correct module
+
+  // GAP FIX: no body-size override existed anywhere, so every request ran
+  // on Express's default JSON limit (100kb). Any endpoint accepting a
+  // base64-embedded image (Promotions' image field, pets' photo_url) can
+  // exceed that on an ordinary photo — base64 adds ~33% on top of an
+  // already-sizable file. Frontend now compresses images before sending,
+  // so this is a safety net, not the primary fix, but it covers every
+  // current and future base64-image field at once rather than one DTO at
+  // a time.
+  app.useBodyParser('json', { limit: '5mb' });
+  app.useBodyParser('urlencoded', { limit: '5mb', extended: true });
 
   // 0. GAP FIX: security headers — helmet was an installed dependency but
   // never actually applied. CSP disabled specifically: helmet's default

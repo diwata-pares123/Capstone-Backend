@@ -43,11 +43,11 @@ export class QrGatewayController {
   // SPRINT 6: FEEDBACK SYSTEM
   // =====================================
   @Post('feedback')
-  @Roles(1, 2, 4) // Pet Owner
-  @ApiOperation({ summary: 'Submit feedback for a completed service request' })
+  @Roles(1, 2, 4) // Pet Owner (self), Front Desk/Business Owner (on_behalf_of_owner_id only — see SubmitFeedbackDto)
+  @ApiOperation({ summary: "Submit feedback for a completed service request. The caller must own the booking, unless Front Desk/Business Owner supplies on_behalf_of_owner_id matching the real owner." })
   @ApiResponse({ status: 201, type: SubmitFeedbackResponseDto })
   async submitFeedback(@Request() req: any, @Body() body: SubmitFeedbackDto) {
-    return this.qrClient.send({ cmd: 'submit_feedback' }, { token: req.user.access_token, ...body });
+    return this.qrClient.send({ cmd: 'submit_feedback' }, { token: req.user.access_token, roleId: req.user.role_id, ...body });
   }
 
   @Get('feedback')
@@ -79,11 +79,11 @@ export class QrGatewayController {
   }
 
   @Post('dashboard/executive')
-  @Roles(1) // Business Owner ONLY
-  @ApiOperation({ summary: 'Fetch aggregated executive business health metrics' })
+  @Roles(1, 5) // Business Owner (full payload), Manager (operational fields only — see getExecutiveDashboard's own role check)
+  @ApiOperation({ summary: 'Fetch aggregated executive business health metrics. Manager gets the operational overview only; monthly_revenue_trend/revenue_breakdown/top_products are Business-Owner-only, even for a Manager token.' })
   @ApiResponse({ status: 201, type: GetExecutiveDashboardResponseDto })
   async getExecutiveDashboard(@Request() req: any, @Body() body: ExecutiveDashboardDto) {
-    return this.qrClient.send({ cmd: 'get_executive_dashboard' }, { token: req.user.access_token, month: body.month, year: body.year });
+    return this.qrClient.send({ cmd: 'get_executive_dashboard' }, { token: req.user.access_token, roleId: req.user.role_id, month: body.month, year: body.year });
   }
 
   // =====================================
