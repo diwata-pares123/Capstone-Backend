@@ -116,7 +116,7 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
     const { data: userData, error: dbError } = await this.adminClient
       .schema('core')
       .from('users')
-      .select('user_id, name, email, role_id, is_active')
+      .select('user_id, name, email, role_id, is_active, specialization')
       .eq('user_id', authData.user.id)
       .single();
 
@@ -138,7 +138,8 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
           user_id: userData.user_id,
           name: userData.name,
           email: userData.email,
-          role_id: userData.role_id
+          role_id: userData.role_id,
+          specialization: userData.specialization
         }
       }
     };

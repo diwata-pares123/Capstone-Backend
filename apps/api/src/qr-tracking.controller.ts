@@ -126,7 +126,7 @@ export class QrGatewayController {
   @ApiOperation({ summary: 'Create a new pet profile' })
   @ApiResponse({ status: 201, type: CreatePetResponseDto })
   async createPet(@Request() req: any, @Body() petData: CreatePetDto) {
-    return this.qrClient.send({ cmd: 'create_pet' }, { token: req.user.access_token, ownerId: req.user.user_id, ...petData });
+    return this.qrClient.send({ cmd: 'create_pet' }, { token: req.user.access_token, callerId: req.user.user_id, roleId: req.user.role_id, ...petData });
   }
 
   @Get('qr-tracking/core/pets') // GAP FIX: list the logged-in Pet Owner's own pets (real UUIDs)
@@ -159,8 +159,8 @@ export class QrGatewayController {
   }
 
   @Post('tracking/generate')
-  @Roles(1, 2)
-  @ApiOperation({ summary: 'Generate a QR code for a pet' })
+  @Roles(1, 2, 4) // Business Owner/Front Desk can generate for any pet; Pet Owner (4) is scoped to their own pet only via RLS (db/12) — this is the real flow MyPetPage.jsx already calls right after registerPet()
+  @ApiOperation({ summary: 'Generate a QR code for a pet. Staff can target any pet; Pet Owner is restricted to their own.' })
   @ApiResponse({ status: 201, type: GenerateQrResponseDto })
   async generateQr(@Request() req: any, @Body() body: GenerateQrDto) {
     return this.qrClient.send({ cmd: 'generate_qr' }, { token: req.user.access_token, petId: body.pet_id });

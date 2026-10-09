@@ -14,6 +14,7 @@ import { PromotionsGatewayController } from './promotions.controller';
 import { AuditLogController } from './audit-log.controller';
 import { StaffController } from './staff.controller';
 import { PublicGatewayController } from './public.controller';
+import { SuppliesGatewayController } from './supplies.controller';
 import { ApiService } from './api.service';
 import { AuthModule } from './auth/auth.module';
 
@@ -65,6 +66,7 @@ import { ShopGatewayController } from './shop.controller';
     AuditLogController,
     StaffController,
     PublicGatewayController,
+    SuppliesGatewayController,
     InventoryGatewayController, // FIX: Updated class name
     BillingGatewayController,   // FIX: Updated class name
     PosGatewayController,       // FIX: Updated class name

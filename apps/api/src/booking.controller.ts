@@ -78,8 +78,8 @@ export class BookingGatewayController {
   }
 
   @Get('manage/list')
-  @Roles(1, 2, 5) // Business Owner, Front Desk, Manager — RLS on booking.bookings needs the matching role 5 SELECT policy (db/07_manager_booking_read.sql)
-  @ApiOperation({ summary: 'Fetch the front-desk calendar/list of all bookings (staff only, paginated, page 1/20 by default)' })
+  @Roles(1, 2, 3, 5) // Business Owner, Front Desk, Manager see everything; Attendant/Groomer (3) sees only bookings assigned to them — enforced by RLS (db/09_attendant_own_bookings_read.sql), not filtered here, same pattern as Manager's own scoped policy (db/07_manager_booking_read.sql)
+  @ApiOperation({ summary: 'Fetch the front-desk calendar/list of bookings (staff only, paginated, page 1/20 by default). Business Owner/Front Desk/Manager see all bookings; Attendant/Groomer see only bookings assigned to them.' })
   @ApiQuery({ name: 'date', required: false, example: '2026-06-20' })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })

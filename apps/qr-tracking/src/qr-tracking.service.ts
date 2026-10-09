@@ -15,10 +15,35 @@ export class QrTrackingService {
 
     const authUser = await verifySupabaseUserRpc(client);
 
-    const finalOwnerId = authUser.id || payload.ownerId || payload.owner_id;
+    // GAP FIX: previously `authUser.id || payload.ownerId || payload.owner_id`
+    // — authUser.id is always truthy for an authenticated caller, so the
+    // other two were dead code and every pet silently became owned by
+    // whichever staff member created it. Same on_behalf_of pattern as
+    // submitFeedback: verified against a real Pet Owner account, not
+    // trusted blindly. Pet Owner (role 4) may not use it at all — would
+    // otherwise let any pet owner register a pet under someone else's
+    // account just by supplying their id.
+    let finalOwnerId = authUser.id;
+    if (payload.on_behalf_of_owner_id) {
+      if (payload.roleId === 4) {
+        throw new RpcException({ statusCode: 403, message: 'Pet Owner cannot register a pet on behalf of another customer.' });
+      }
+      const adminClient = SupabaseFactory.createAdminClient();
+      const { data: targetOwner, error: ownerLookupError } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('user_id, role_id')
+        .eq('user_id', payload.on_behalf_of_owner_id)
+        .maybeSingle();
+      if (ownerLookupError) throw new RpcException(ownerLookupError.message);
+      if (targetOwner?.role_id !== 4) {
+        throw new RpcException({ statusCode: 400, message: 'on_behalf_of_owner_id must be a real Pet Owner account.' });
+      }
+      finalOwnerId = targetOwner.user_id;
+    }
     const weightValue = payload.weight || payload.weight_kg;
 
-    const { token, ownerId, owner_id, weight, weight_kg, ...petData } = payload;
+    const { token, callerId, roleId, on_behalf_of_owner_id, weight, weight_kg, ...petData } = payload;
 
     if (!petData.species) {
       throw new RpcException({ statusCode: 400, message: 'species is required (e.g., "Dog" or "Cat") — it is used later to match the pet to an available kennel during check-in.' });
@@ -98,17 +123,32 @@ export class QrTrackingService {
   // =====================================
   async generatePetQrCode(accessToken: string, petId: string) {
     const client = SupabaseFactory.createUserClient(accessToken);
-    const uniqueQrString = crypto.randomUUID(); 
-    
+    const uniqueQrString = crypto.randomUUID();
+    // GAP FIX: qr_code_id (the real tracking identifier, used by
+    // lookup_qr/check-in) was always set, but qr_code_url — a real,
+    // renderable QR image — never was. The FE's Pet Profiles modal
+    // expects an actual image to display, not a raw UUID. Same
+    // QR-image-generation service MyPetPage.jsx's own local fallback
+    // already uses (api.qrserver.com), just fed the real tracking ID
+    // instead of a fake local one.
+    const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(uniqueQrString)}`;
+
+    // GAP FIX: .single() surfaced as a raw 500 ("Cannot coerce the result
+    // to a single JSON object") whenever RLS correctly blocked the write
+    // (e.g. a Pet Owner targeting someone else's pet) — the update
+    // silently matched 0 rows, which is RLS working as intended, not a
+    // server error. .maybeSingle() + an explicit check turns that into
+    // the honest 403 it always was.
     const { data, error } = await client
       .schema('core')
       .from('pets')
-      .update({ qr_code_id: uniqueQrString })
+      .update({ qr_code_id: uniqueQrString, qr_code_url: qrCodeUrl })
       .eq('pet_id', petId)
       .select()
-      .single();
+      .maybeSingle();
 
-    if (error) throw new RpcException(error.message); 
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 403, message: 'Pet not found, or you do not have permission to generate a QR code for it.' });
     return { success: true, qr_string: uniqueQrString, pet: data };
   }
 

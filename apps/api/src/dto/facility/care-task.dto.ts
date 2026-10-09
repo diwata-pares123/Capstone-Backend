@@ -7,8 +7,8 @@ import { IsArray, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Max, M
 // to replace that file's localStorage calls with real API calls, so the
 // shape has to match what the FE already sends, not a redesign.
 export class CareTaskDto {
-  @ApiProperty({ example: 'disinfection', enum: ['disinfection', 'sanitation', 'aircon'] })
-  @IsIn(['disinfection', 'sanitation', 'aircon'])
+  @ApiProperty({ example: 'disinfection', enum: ['disinfection', 'sanitation', 'aircon', 'feeding', 'potty_break', 'cctv_checkin'] })
+  @IsIn(['disinfection', 'sanitation', 'aircon', 'feeding', 'potty_break', 'cctv_checkin'])
   type!: string;
 
   @ApiProperty({ example: 'Disinfect grooming tables & tools' })

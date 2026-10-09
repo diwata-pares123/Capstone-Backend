@@ -146,4 +146,29 @@ export class InventoryServiceController {
   async getCustomerPurchasePatterns(@Payload() data: { token: string }) {
     return this.inventoryService.getCustomerPurchasePatterns(data);
   }
+
+  @MessagePattern({ cmd: 'get_water_supply' })
+  async getWaterSupply(@Payload() data: { token: string }) {
+    return this.inventoryService.getWaterSupply(data.token);
+  }
+
+  @MessagePattern({ cmd: 'log_water_change' })
+  async logWaterChange(@Payload() data: { token: string; change: number; note?: string }) {
+    return this.inventoryService.logWaterChange(data);
+  }
+
+  @MessagePattern({ cmd: 'get_guest_items' })
+  async getGuestItems(@Payload() data: { token: string }) {
+    return this.inventoryService.getGuestItems(data.token);
+  }
+
+  @MessagePattern({ cmd: 'create_guest_item' })
+  async createGuestItem(@Payload() data: { token: string; name: string; category?: string; available?: number }) {
+    return this.inventoryService.createGuestItem(data);
+  }
+
+  @MessagePattern({ cmd: 'move_guest_item_unit' })
+  async moveGuestItemUnit(@Payload() data: { token: string; itemId: string; from: string; to: string; quantity?: number }) {
+    return this.inventoryService.moveGuestItemUnit(data);
+  }
 }

@@ -1108,4 +1108,187 @@ export class InventoryServiceService {
 
     return { success: true, data };
   }
+
+  // =====================================
+  // ATTENDANT/GROOMER SUPPLIES: distilled water + lendable guest items
+  // Separate from inventory.inventory on purpose — neither of these fits
+  // that table's single stock_quantity-per-product model. See
+  // db/11_attendant_supplies.sql for schema/RLS.
+  // =====================================
+
+  async getWaterSupply(token: string) {
+    const client = SupabaseFactory.createUserClient(token);
+
+    const { data: supply, error: supplyError } = await client
+      .schema('inventory')
+      .from('water_supply')
+      .select('*')
+      .eq('id', 1)
+      .single();
+    if (supplyError) throw new RpcException(supplyError.message);
+
+    const { data: log, error: logError } = await client
+      .schema('inventory')
+      .from('water_log')
+      .select('log_id, change, note, logged_by, logged_at')
+      .order('logged_at', { ascending: false })
+      .limit(20);
+    if (logError) throw new RpcException(logError.message);
+
+    const loggedByIds = [...new Set((log || []).map((l: any) => l.logged_by).filter(Boolean))];
+    let staffMap = new Map<string, string>();
+    if (loggedByIds.length > 0) {
+      // Admin client: core.users RLS only lets a caller read their own row,
+      // so resolving another staff member's name from a user-scoped client
+      // would silently return zero rows (not an error) — same gap already
+      // fixed this session in booking.service.ts/qr-tracking.service.ts.
+      const adminClient = SupabaseFactory.createAdminClient();
+      const { data: staff } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', loggedByIds);
+      staffMap = new Map((staff || []).map((s: any) => [s.user_id, s.name]));
+    }
+
+    return {
+      success: true,
+      data: {
+        current_gallons: Number(supply.current_gallons),
+        capacity_gallons: Number(supply.capacity_gallons),
+        low_stock_threshold: Number(supply.low_stock_threshold),
+        log: (log || []).map((l: any) => ({
+          log_id: l.log_id,
+          change: Number(l.change),
+          note: l.note,
+          logged_by: staffMap.get(l.logged_by) || 'Staff Member',
+          logged_at: l.logged_at,
+        })),
+      },
+    };
+  }
+
+  async logWaterChange(payload: { token: string; change: number; note?: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+
+    const { data: current, error: readError } = await client
+      .schema('inventory')
+      .from('water_supply')
+      .select('current_gallons, capacity_gallons')
+      .eq('id', 1)
+      .single();
+    if (readError) throw new RpcException(readError.message);
+
+    // Clamp to [0, capacity] — a log entry always records the real change
+    // requested, but the running level can't go negative or overflow the
+    // tank, same as how physical stock can't either.
+    const newLevel = Math.min(Number(current.capacity_gallons), Math.max(0, Number(current.current_gallons) + payload.change));
+
+    const { error: updateError } = await client
+      .schema('inventory')
+      .from('water_supply')
+      .update({ current_gallons: newLevel, updated_at: new Date().toISOString() })
+      .eq('id', 1);
+    if (updateError) throw new RpcException(updateError.message);
+
+    const { data: logRow, error: logError } = await client
+      .schema('inventory')
+      .from('water_log')
+      .insert({ change: payload.change, note: payload.note ?? null, logged_by: authUser.id })
+      .select('log_id, change, note, logged_by, logged_at')
+      .single();
+    if (logError) throw new RpcException(logError.message);
+
+    return {
+      success: true,
+      data: {
+        current_gallons: newLevel,
+        log_entry: { log_id: logRow.log_id, change: Number(logRow.change), note: logRow.note, logged_at: logRow.logged_at },
+      },
+    };
+  }
+
+  async getGuestItems(token: string) {
+    const client = SupabaseFactory.createUserClient(token);
+    const { data, error } = await client
+      .schema('inventory')
+      .from('guest_items')
+      .select('*')
+      .order('name', { ascending: true });
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: (data || []).map((row: any) => this.formatGuestItem(row)) };
+  }
+
+  async createGuestItem(payload: { token: string; name: string; category?: string; available?: number }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+
+    const { data, error } = await client
+      .schema('inventory')
+      .from('guest_items')
+      .insert({ name: payload.name, category: payload.category ?? null, available: payload.available ?? 0, created_by: authUser.id })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: this.formatGuestItem(data) };
+  }
+
+  private static readonly GUEST_ITEM_STATES = ['available', 'in_use', 'to_clean', 'damaged'];
+
+  async moveGuestItemUnit(payload: { token: string; itemId: string; from: string; to: string; quantity?: number }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const quantity = payload.quantity ?? 1;
+
+    if (!InventoryServiceService.GUEST_ITEM_STATES.includes(payload.from) || !InventoryServiceService.GUEST_ITEM_STATES.includes(payload.to)) {
+      throw new RpcException({ statusCode: 400, message: `from/to must be one of: ${InventoryServiceService.GUEST_ITEM_STATES.join(', ')}` });
+    }
+    if (payload.from === payload.to) {
+      throw new RpcException({ statusCode: 400, message: 'from and to must be different states.' });
+    }
+    if (quantity < 1) {
+      throw new RpcException({ statusCode: 400, message: 'quantity must be at least 1.' });
+    }
+
+    const { data: item, error: readError } = await client
+      .schema('inventory')
+      .from('guest_items')
+      .select('*')
+      .eq('item_id', payload.itemId)
+      .maybeSingle();
+    if (readError) throw new RpcException(readError.message);
+    if (!item) throw new RpcException({ statusCode: 404, message: 'Guest item not found.' });
+
+    if (item[payload.from] < quantity) {
+      throw new RpcException({ statusCode: 400, message: `Only ${item[payload.from]} unit(s) in "${payload.from}", cannot move ${quantity}.` });
+    }
+
+    const update: any = {
+      [payload.from]: item[payload.from] - quantity,
+      [payload.to]: item[payload.to] + quantity,
+      updated_at: new Date().toISOString(),
+    };
+
+    const { data: updated, error: updateError } = await client
+      .schema('inventory')
+      .from('guest_items')
+      .update(update)
+      .eq('item_id', payload.itemId)
+      .select()
+      .single();
+    if (updateError) throw new RpcException(updateError.message);
+
+    return { success: true, data: this.formatGuestItem(updated) };
+  }
+
+  private formatGuestItem(row: any) {
+    return {
+      item_id: row.item_id,
+      name: row.name,
+      category: row.category,
+      available: row.available,
+      in_use: row.in_use,
+      to_clean: row.to_clean,
+      damaged: row.damaged,
+      total: row.available + row.in_use + row.to_clean + row.damaged,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
 }

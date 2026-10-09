@@ -35,7 +35,7 @@ export class FacilityGatewayController {
 
   @Get('care-tasks')
   @Roles(2, 3, 5) // Front Desk, Attendant/Groomer, Manager
-  @ApiOperation({ summary: 'List the recurring facility care task definitions (disinfection, sanitation, aircon)' })
+  @ApiOperation({ summary: 'List the recurring facility care task definitions (disinfection, sanitation, aircon, feeding, potty_break, cctv_checkin)' })
   @ApiResponse({ status: 200, type: ListCareTasksResponseDto })
   async listCareTasks(@Request() req: any) {
     return this.qrClient.send({ cmd: 'list_care_tasks' }, { token: req.user.access_token });

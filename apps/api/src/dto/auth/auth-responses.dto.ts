@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 // Documentation-only response shapes — see qr-tracking-responses.dto.ts for
 // why these exist and why they're safe. Field lists taken directly from
@@ -21,6 +21,8 @@ export class AuthUserProfileDto {
   @ApiProperty() name!: string;
   @ApiProperty() email!: string;
   @ApiProperty() role_id!: number;
+  @ApiPropertyOptional({ type: String, nullable: true, example: 'groomer', description: "Only meaningful when role_id is 3 — 'attendant' or 'groomer'. Null/absent for every other role." })
+  specialization?: string | null;
 }
 
 export class LoginDataDto {
