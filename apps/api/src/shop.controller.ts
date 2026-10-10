@@ -144,10 +144,10 @@ export class ShopGatewayController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Update the quantity of a cart item' })
   @ApiResponse({ status: 200, type: SimpleMessageResponseDto })
-  async updateCartItem(@Request() req: any, @Param('item_id') itemId: string, @Body() body: UpdateCartItemDto) {
+  async updateCartItem(@Request() req: any, @Param('item_id') cartItemId: string, @Body() body: UpdateCartItemDto) {
     return this.inventoryClient.send(
       { cmd: 'update_cart_item' },
-      { token: req.user.access_token, ownerId: req.user.user_id, itemId, quantity: body.quantity },
+      { token: req.user.access_token, ownerId: req.user.user_id, cartItemId, quantity: body.quantity },
     );
   }
 
@@ -157,10 +157,10 @@ export class ShopGatewayController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Remove an item from the cart' })
   @ApiResponse({ status: 200, type: SimpleMessageResponseDto })
-  async removeFromCart(@Request() req: any, @Param('item_id') itemId: string) {
+  async removeFromCart(@Request() req: any, @Param('item_id') cartItemId: string) {
     return this.inventoryClient.send(
       { cmd: 'remove_from_cart' },
-      { token: req.user.access_token, ownerId: req.user.user_id, itemId },
+      { token: req.user.access_token, ownerId: req.user.user_id, cartItemId },
     );
   }
 

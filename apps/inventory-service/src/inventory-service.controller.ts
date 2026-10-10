@@ -75,12 +75,12 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'update_cart_item' })
-  async updateCartItem(@Payload() data: { token: string; ownerId: string; itemId: string; quantity: number }) {
+  async updateCartItem(@Payload() data: { token: string; ownerId: string; cartItemId: string; quantity: number }) {
     return this.inventoryService.updateCartItem(data);
   }
 
   @MessagePattern({ cmd: 'remove_from_cart' })
-  async removeFromCart(@Payload() data: { token: string; ownerId: string; itemId: string }) {
+  async removeFromCart(@Payload() data: { token: string; ownerId: string; cartItemId: string }) {
     return this.inventoryService.removeFromCart(data);
   }
 

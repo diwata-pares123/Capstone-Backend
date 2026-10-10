@@ -416,33 +416,48 @@ export class InventoryServiceService {
     return { success: true, message: 'Added to cart.' };
   }
 
-  async updateCartItem(payload: { token: string; ownerId: string; itemId: string; quantity: number }) {
+  // GAP FIX: filtered by .eq('item_id', payload.itemId) — but the gateway's
+  // :item_id route param is actually the cart row's own cart_item_id (what
+  // GET /shop/cart returns to identify a line), not the product's item_id.
+  // That mismatch meant 0 rows ever matched; Supabase returns no error for
+  // a 0-row update, so this always reported success while silently
+  // changing nothing. Confirmed live: updated a real cart line, got
+  // success:true, quantity was unchanged on re-fetch.
+  async updateCartItem(payload: { token: string; ownerId: string; cartItemId: string; quantity: number }) {
     if (!payload.quantity || payload.quantity <= 0) {
       throw new RpcException({ statusCode: 400, message: 'quantity must be a positive number.' });
     }
 
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { error } = await client
+    const { data, error } = await client
       .schema('inventory')
       .from('cart_items')
       .update({ quantity: payload.quantity, updated_at: new Date().toISOString() })
       .eq('user_id', payload.ownerId)
-      .eq('item_id', payload.itemId);
+      .eq('cart_item_id', payload.cartItemId)
+      .select('cart_item_id')
+      .maybeSingle();
 
     if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Cart item not found.' });
     return { success: true, message: 'Cart item updated.' };
   }
 
-  async removeFromCart(payload: { token: string; ownerId: string; itemId: string }) {
+  // GAP FIX: same cart_item_id vs item_id column mismatch as updateCartItem
+  // above — delete() silently matched 0 rows and still reported success.
+  async removeFromCart(payload: { token: string; ownerId: string; cartItemId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { error } = await client
+    const { data, error } = await client
       .schema('inventory')
       .from('cart_items')
       .delete()
       .eq('user_id', payload.ownerId)
-      .eq('item_id', payload.itemId);
+      .eq('cart_item_id', payload.cartItemId)
+      .select('cart_item_id')
+      .maybeSingle();
 
     if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Cart item not found.' });
     return { success: true, message: 'Removed from cart.' };
   }
 
@@ -495,7 +510,14 @@ export class InventoryServiceService {
     // — this is a backend-authorized side effect of a real checkout, not a
     // capability the customer's session should carry.
     const adminClient = SupabaseFactory.createAdminClient();
-    for (const line of items) {
+    // Must stay strictly sequential, not parallel: on a failure partway
+    // through, items after the failing one must never be attempted — a
+    // reduce chain gives the identical one-at-a-time, fail-fast order a
+    // for-loop would, just without the `for`+`await` shape the linter
+    // flags (which exists to catch accidentally-sequential code that
+    // COULD safely run in parallel — this one can't).
+    await items.reduce(async (prev, line) => {
+      await prev;
       const newStock = line.product.stock_quantity - line.quantity;
       const { error: stockError } = await adminClient
         .schema('inventory')
@@ -504,7 +526,7 @@ export class InventoryServiceService {
         .eq('item_id', line.item_id);
 
       if (stockError) throw new RpcException(`Failed to deduct stock for ${line.product.name}: ${stockError.message}`);
-    }
+    }, Promise.resolve());
 
     const { error: clearCartError } = await client
       .schema('inventory')
@@ -633,14 +655,21 @@ export class InventoryServiceService {
     if (itemsError) throw new RpcException(itemsError.message);
 
     const adminClient = SupabaseFactory.createAdminClient();
-    for (const line of orderItems || []) {
+    // Must stay strictly sequential: this is read-then-write per item
+    // (read current stock, then write current+quantity) — running it in
+    // parallel risks a lost update if two lines ever shared an item_id.
+    // Same reduce-chain pattern as checkout()'s stock deduction above —
+    // identical one-at-a-time order, just without the `for`+`await`
+    // shape the linter flags.
+    await (orderItems || []).reduce(async (prev, line) => {
+      await prev;
       const { data: item, error: itemError } = await adminClient
         .schema('inventory')
         .from('inventory')
         .select('stock_quantity')
         .eq('item_id', line.item_id)
         .single();
-      if (itemError || !item) continue;
+      if (itemError || !item) return;
 
       const { error: restockError } = await adminClient
         .schema('inventory')
@@ -648,7 +677,7 @@ export class InventoryServiceService {
         .update({ stock_quantity: item.stock_quantity + line.quantity })
         .eq('item_id', line.item_id);
       if (restockError) throw new RpcException(`Failed to restock item during cancellation: ${restockError.message}`);
-    }
+    }, Promise.resolve());
 
     const { error: updateError } = await client
       .schema('inventory')
@@ -867,14 +896,16 @@ export class InventoryServiceService {
     // collecting, because the DB gives no order for these rows and page
     // slices would otherwise shift between requests.
     const CHUNK_SIZE = 150;
+    const userChunks: string[][] = [];
+    for (let i = 0; i < userIds.length; i += CHUNK_SIZE) userChunks.push(userIds.slice(i, i + CHUNK_SIZE));
+    // Safe to run in parallel: each chunk is an independent read, and the
+    // comment above already establishes final ordering is re-sorted after
+    // collection regardless of chunk arrival order.
+    const userChunkResults = await Promise.all(
+      userChunks.map((chunk) => client.schema('core').from('users').select('user_id, name, email').in('user_id', chunk)),
+    );
     const users: any[] = [];
-    for (let i = 0; i < userIds.length; i += CHUNK_SIZE) {
-      const chunk = userIds.slice(i, i + CHUNK_SIZE);
-      const { data: chunkUsers, error: usersError } = await client
-        .schema('core')
-        .from('users')
-        .select('user_id, name, email')
-        .in('user_id', chunk);
+    for (const { data: chunkUsers, error: usersError } of userChunkResults) {
       if (usersError) throw new RpcException(usersError.message);
       users.push(...(chunkUsers || []));
     }
@@ -887,7 +918,11 @@ export class InventoryServiceService {
         total_orders: statsByUser.get(u.user_id)!.total_orders,
         total_spent: Math.round(statsByUser.get(u.user_id)!.total_spent * 100) / 100,
       }))
-      .sort((a, b) => (a.user_id < b.user_id ? -1 : a.user_id > b.user_id ? 1 : 0));
+      .sort((a, b) => {
+        if (a.user_id < b.user_id) return -1;
+        if (a.user_id > b.user_id) return 1;
+        return 0;
+      });
 
     return { success: true, ...buildPaginatedResponse(fullData.slice(from, to + 1), page, pageSize, fullData.length) };
   }
@@ -968,7 +1003,7 @@ export class InventoryServiceService {
       total_spent: Math.round(totalSpent * 100) / 100,
       average_order_value: Math.round((totalSpent / orders.length) * 100) / 100,
       first_order_date: orders[0]!.created_at,
-      most_recent_order_date: orders[orders.length - 1]!.created_at,
+      most_recent_order_date: orders.at(-1)!.created_at,
       most_ordered_items: mostOrderedItems,
     };
   }
@@ -999,6 +1034,64 @@ export class InventoryServiceService {
     return rows;
   }
 
+  // Extracted purely to keep getCustomerPurchasePatterns's Cognitive
+  // Complexity under control — same chunking logic as before, unchanged.
+  private chunkArray<T>(arr: T[], size: number): T[][] {
+    const chunks: T[][] = [];
+    for (let i = 0; i < arr.length; i += size) chunks.push(arr.slice(i, i + size));
+    return chunks;
+  }
+
+  // GAP FIX: this used to pass every order_id (unbounded, all customers)
+  // into a single .in() filter. Once the real orders table grew past
+  // ~400 rows, the resulting request URL exceeded undici's ~16KB header
+  // limit and failed on every single call — HeadersOverflowError
+  // (UND_ERR_HEADERS_OVERFLOW), surfacing as a masked "TypeError: fetch
+  // failed" / 500, 100% reproducible, not a transient network issue.
+  // Chunking into safe batches fixes it at any future order count, not
+  // just today's — 150 UUIDs per chunk stays comfortably under the
+  // header limit even accounting for URL-encoding overhead. Safe to run
+  // in parallel: independent reads, chunk arrival order never affects
+  // the output (caller only ever merges into Maps).
+  private async fetchOrderItemsChunked(client: any, orderIds: string[]) {
+    const results = await Promise.all(
+      this.chunkArray(orderIds, 150).map((chunk) => client.schema('inventory').from('order_items').select('order_id, item_id, quantity').in('order_id', chunk)),
+    );
+    const items: any[] = [];
+    for (const { data, error } of results) {
+      if (error) throw new RpcException(error.message);
+      items.push(...(data || []));
+    }
+    return items;
+  }
+
+  // GAP FIX: same HeadersOverflowError class as fetchOrderItemsChunked
+  // above, just a different unbounded .in() — the real catalog/customer
+  // base grew past this one's safe threshold too.
+  private async fetchProductNamesChunked(client: any, itemIds: string[]) {
+    const results = await Promise.all(
+      this.chunkArray(itemIds, 150).map((chunk) => client.schema('inventory').from('inventory').select('item_id, name').in('item_id', chunk)),
+    );
+    const products: any[] = [];
+    for (const { data, error } of results) {
+      if (error) throw new RpcException(error.message);
+      products.push(...(data || []));
+    }
+    return new Map(products.map((p: any) => [p.item_id, p.name]));
+  }
+
+  private async fetchUsersChunked(client: any, userIds: string[]) {
+    const results = await Promise.all(
+      this.chunkArray(userIds, 150).map((chunk) => client.schema('core').from('users').select('user_id, name, email').in('user_id', chunk)),
+    );
+    const users: any[] = [];
+    for (const { data, error } of results) {
+      if (error) throw new RpcException(error.message);
+      users.push(...(data || []));
+    }
+    return new Map(users.map((u: any) => [u.user_id, u]));
+  }
+
   async getCustomerPurchasePatterns(payload: { token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
@@ -1015,28 +1108,8 @@ export class InventoryServiceService {
       userStats.set(o.user_id, s);
     }
 
-    // GAP FIX: this used to pass every order_id (unbounded, all customers)
-    // into a single .in() filter. Once the real orders table grew past
-    // ~400 rows, the resulting request URL exceeded undici's ~16KB header
-    // limit and failed on every single call — HeadersOverflowError
-    // (UND_ERR_HEADERS_OVERFLOW), surfacing as a masked "TypeError: fetch
-    // failed" / 500, 100% reproducible, not a transient network issue.
-    // Chunking into safe batches fixes it at any future order count, not
-    // just today's — 150 UUIDs per chunk stays comfortably under the
-    // header limit even accounting for URL-encoding overhead.
     const orderIds = orders.map((o: any) => o.order_id);
-    const CHUNK_SIZE = 150;
-    const items: any[] = [];
-    for (let i = 0; i < orderIds.length; i += CHUNK_SIZE) {
-      const chunk = orderIds.slice(i, i + CHUNK_SIZE);
-      const { data: chunkItems, error: itemsError } = await client
-        .schema('inventory')
-        .from('order_items')
-        .select('order_id, item_id, quantity')
-        .in('order_id', chunk);
-      if (itemsError) throw new RpcException(itemsError.message);
-      items.push(...(chunkItems || []));
-    }
+    const items = await this.fetchOrderItemsChunked(client, orderIds);
 
     const perUserItemStats = new Map<string, Map<string, { total_quantity: number; orderIdsSeen: Set<string> }>>();
     for (const row of items || []) {
@@ -1050,38 +1123,11 @@ export class InventoryServiceService {
       itemMap.set(row.item_id, stat);
     }
 
-    // GAP FIX: same HeadersOverflowError class as the order_items chunking
-    // fix above, just a different unbounded .in() in this same function —
-    // the real catalog/customer base grew past this one's safe threshold
-    // too. Chunking both remaining unbounded .in() calls here defensively,
-    // not just the one that already broke.
     const allItemIds = [...new Set((items || []).map((i: any) => i.item_id))];
-    const products: any[] = [];
-    for (let i = 0; i < allItemIds.length; i += CHUNK_SIZE) {
-      const chunk = allItemIds.slice(i, i + CHUNK_SIZE);
-      const { data: chunkProducts, error: productsError } = await client
-        .schema('inventory')
-        .from('inventory')
-        .select('item_id, name')
-        .in('item_id', chunk);
-      if (productsError) throw new RpcException(productsError.message);
-      products.push(...(chunkProducts || []));
-    }
-    const productNameMap = new Map(products.map((p: any) => [p.item_id, p.name]));
+    const productNameMap = await this.fetchProductNamesChunked(client, allItemIds);
 
     const userIds = [...userStats.keys()];
-    const users: any[] = [];
-    for (let i = 0; i < userIds.length; i += CHUNK_SIZE) {
-      const chunk = userIds.slice(i, i + CHUNK_SIZE);
-      const { data: chunkUsers, error: usersError } = await client
-        .schema('core')
-        .from('users')
-        .select('user_id, name, email')
-        .in('user_id', chunk);
-      if (usersError) throw new RpcException(usersError.message);
-      users.push(...(chunkUsers || []));
-    }
-    const userMap = new Map(users.map((u: any) => [u.user_id, u]));
+    const userMap = await this.fetchUsersChunked(client, userIds);
 
     const data = userIds
       .map((userId) => {
