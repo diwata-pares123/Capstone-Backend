@@ -20,13 +20,21 @@ export class GetWaterSupplyResponseDto {
   @ApiProperty({ type: WaterSupplyDataDto }) data!: WaterSupplyDataDto;
 }
 
+export class WaterChangeLogEntryDto {
+  @ApiProperty() log_id!: string;
+  @ApiProperty() change!: number;
+  @ApiPropertyOptional({ type: String, nullable: true }) note?: string | null;
+  @ApiProperty() logged_at!: string;
+}
+
+export class LogWaterChangeDataDto {
+  @ApiProperty() current_gallons!: number;
+  @ApiProperty({ type: WaterChangeLogEntryDto }) log_entry!: WaterChangeLogEntryDto;
+}
+
 export class LogWaterChangeResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiProperty({
-    type: 'object',
-    properties: { current_gallons: { type: 'number' }, log_entry: { type: 'object' } },
-  })
-  data!: { current_gallons: number; log_entry: { log_id: string; change: number; note: string | null; logged_at: string } };
+  @ApiProperty({ type: LogWaterChangeDataDto }) data!: LogWaterChangeDataDto;
 }
 
 export class GuestItemRecordDto {

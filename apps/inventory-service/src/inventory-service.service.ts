@@ -334,15 +334,29 @@ export class InventoryServiceService {
     return { success: true, message: 'Removed from wishlist.' };
   }
 
-  private async getCartWithProducts(client: ReturnType<typeof SupabaseFactory.createUserClient>, ownerId: string) {
-    const { data: rows, error } = await client
+  private async getCartWithProducts(client: ReturnType<typeof SupabaseFactory.createUserClient>, ownerId: string, cartItemIds?: string[]) {
+    let query = client
       .schema('inventory')
       .from('cart_items')
       .select('cart_item_id, item_id, quantity, created_at')
       .eq('user_id', ownerId)
       .order('created_at', { ascending: true });
+    if (cartItemIds && cartItemIds.length > 0) query = query.in('cart_item_id', cartItemIds);
+
+    const { data: rows, error } = await query;
 
     if (error) throw new RpcException(error.message);
+    // Ownership + existence check: a caller-supplied id that doesn't match
+    // one of THIS user's real cart rows (wrong owner, already removed,
+    // typo) is rejected outright rather than silently checking out fewer
+    // items than requested.
+    if (cartItemIds && cartItemIds.length > 0) {
+      const foundIds = new Set((rows || []).map((r) => r.cart_item_id));
+      const missing = cartItemIds.filter((id) => !foundIds.has(id));
+      if (missing.length > 0) {
+        throw new RpcException({ statusCode: 400, message: `These cart items were not found in your cart: ${missing.join(', ')}` });
+      }
+    }
     if (!rows || rows.length === 0) return { items: [], subtotal: 0 };
 
     const itemIds = rows.map((r) => r.item_id);
@@ -461,12 +475,12 @@ export class InventoryServiceService {
     return { success: true, message: 'Removed from cart.' };
   }
 
-  async checkout(payload: { token: string; ownerId: string; deliveryMethod: string }) {
+  async checkout(payload: { token: string; ownerId: string; deliveryMethod: string; cartItemIds?: string[] }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const deliveryMethod = payload.deliveryMethod === 'delivery' ? 'delivery' : 'pickup';
     const deliveryFee = deliveryMethod === 'delivery' ? 50 : 0;
 
-    const { items, subtotal } = await this.getCartWithProducts(client, payload.ownerId);
+    const { items, subtotal } = await this.getCartWithProducts(client, payload.ownerId, payload.cartItemIds);
     if (items.length === 0) throw new RpcException({ statusCode: 400, message: 'Cart is empty.' });
 
     for (const line of items) {
@@ -528,11 +542,15 @@ export class InventoryServiceService {
       if (stockError) throw new RpcException(`Failed to deduct stock for ${line.product.name}: ${stockError.message}`);
     }, Promise.resolve());
 
-    const { error: clearCartError } = await client
-      .schema('inventory')
-      .from('cart_items')
-      .delete()
-      .eq('user_id', payload.ownerId);
+    // GAP FIX: previously always cleared the caller's ENTIRE cart — with a
+    // partial checkout (cartItemIds provided), only the lines that were
+    // actually just ordered may be removed; anything left unselected must
+    // stay in the cart for later, not get silently deleted alongside it.
+    let clearQuery = client.schema('inventory').from('cart_items').delete().eq('user_id', payload.ownerId);
+    if (payload.cartItemIds && payload.cartItemIds.length > 0) {
+      clearQuery = clearQuery.in('cart_item_id', payload.cartItemIds);
+    }
+    const { error: clearCartError } = await clearQuery;
 
     if (clearCartError) console.warn('Failed to clear cart after checkout:', clearCartError.message);
 

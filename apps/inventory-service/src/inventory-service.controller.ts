@@ -85,7 +85,7 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'checkout' })
-  async checkout(@Payload() data: { token: string; ownerId: string; deliveryMethod: string }) {
+  async checkout(@Payload() data: { token: string; ownerId: string; deliveryMethod: string; cartItemIds?: string[] }) {
     return this.inventoryService.checkout(data);
   }
 

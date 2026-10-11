@@ -177,7 +177,7 @@ export class ShopGatewayController {
   async checkout(@Request() req: any, @Body() body: CheckoutDto) {
     return this.inventoryClient.send(
       { cmd: 'checkout' },
-      { token: req.user.access_token, ownerId: req.user.user_id, deliveryMethod: body.delivery_method },
+      { token: req.user.access_token, ownerId: req.user.user_id, deliveryMethod: body.delivery_method, cartItemIds: body.cart_item_ids },
     );
   }
 
