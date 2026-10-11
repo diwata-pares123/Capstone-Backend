@@ -269,7 +269,12 @@ export class QrTrackingService {
     const kennel = await this.selectBestKennel(client, pet.species, pet.triggers);
 
     if (!kennel) {
-      throw new RpcException(`No available kennels for a ${pet.species}`);
+      // GAP FIX: this was a bare-string RpcException, which defaults to a
+      // generic 500 "retryable: true" — misleading for a real, accurate
+      // business state (capacity full), not a server error. Confirmed via
+      // the FE's reproduction: the message itself was correct, just
+      // surfaced as a crash instead of a clean, non-retryable 409.
+      throw new RpcException({ statusCode: 409, message: `No available kennels for a ${pet.species}.` });
     }
 
     const { error: assignError } = await client
@@ -349,10 +354,21 @@ export class QrTrackingService {
       .maybeSingle();
 
     if (request) {
+      // GAP FIX: status never moved past 'checked_in' here — nothing else
+      // in the app ever closes it out (checked the whole frontend: no
+      // caller of PATCH /tracking/status exists anywhere, despite
+      // Attendant/Groomer technically having role access to it), so every
+      // checkout left the booking permanently showing "In Progress" after
+      // a refetch. 'completed' (lowercase) specifically — it's the only
+      // value every FE status map recognizes without exception; some
+      // existing rows/maps use 'Closed' (capitalized) inconsistently,
+      // which doesn't match everywhere (e.g. GrommerAttendantView.jsx's
+      // own SERVICE_REQUEST_STATUS_LABEL only has lowercase `completed`
+      // mapped correctly alongside a differently-cased 'Closed' key).
       await client
         .schema('qr_tracking')
         .from('service_requests')
-        .update({ check_out_timestamp: new Date().toISOString() })
+        .update({ check_out_timestamp: new Date().toISOString(), status: 'completed' })
         .eq('request_id', request.request_id);
     }
 
