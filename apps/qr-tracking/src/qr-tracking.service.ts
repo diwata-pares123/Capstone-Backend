@@ -398,7 +398,12 @@ export class QrTrackingService {
     const { data, error, count } = await query;
     if (error) throw new RpcException(error.message);
 
-    return buildPaginatedResponse(data || [], page, pageSize, count || 0);
+    // GAP FIX: returned buildPaginatedResponse's bare {data, pagination}
+    // directly — every other list endpoint in this codebase wraps it in
+    // {success: true, ...}, this was the one outlier. Confirmed live by
+    // the FE: no top-level `success` field existed on this response at
+    // all, unlike its siblings.
+    return { success: true, ...buildPaginatedResponse(data || [], page, pageSize, count || 0) };
   }
 
   // =====================================
@@ -1371,6 +1376,54 @@ export class QrTrackingService {
     };
   }
 
+  // GAP FIX: N+1 pattern — Front Desk's Dashboard was calling
+  // GET /facility/belongings/:booking_id once per in-progress booking
+  // (140+ real calls in one real session, enough to exhaust the shared
+  // rate limit on its own). One bulk call instead, same ownership/RLS as
+  // getBelongings above — just .in() instead of .eq(), chunked at 150 per
+  // request (same HeadersOverflowError-avoidance pattern already used for
+  // order_items/products/users chunking elsewhere this session). Keyed by
+  // booking_id in the response so the FE can do a direct map lookup
+  // instead of re-filtering an array.
+  async getBelongingsBulk(payload: { token: string; bookingIds: string[] }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const CHUNK_SIZE = 150;
+    const chunks: string[][] = [];
+    for (let i = 0; i < payload.bookingIds.length; i += CHUNK_SIZE) chunks.push(payload.bookingIds.slice(i, i + CHUNK_SIZE));
+
+    const results = await Promise.all(
+      chunks.map((chunk) => client.schema('qr_tracking').from('pet_belongings').select('*').in('booking_id', chunk)),
+    );
+    const rows: any[] = [];
+    for (const { data, error } of results) {
+      if (error) throw new RpcException(error.message);
+      rows.push(...(data || []));
+    }
+    if (rows.length === 0) return { success: true, data: {} };
+
+    const adminClient = SupabaseFactory.createAdminClient();
+    const staffIds = [...new Set(rows.map((r: any) => r.recorded_by).filter(Boolean))];
+    let staffMap = new Map<string, string>();
+    if (staffIds.length > 0) {
+      const { data: staff, error: staffError } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', staffIds);
+      if (staffError) throw new RpcException(staffError.message);
+      staffMap = new Map((staff || []).map((s: any) => [s.user_id, s.name]));
+    }
+
+    const data: Record<string, any> = {};
+    for (const r of rows) {
+      data[r.booking_id] = {
+        booking_id: r.booking_id,
+        basket: r.basket,
+        items: r.items || [],
+        note: r.note,
+        recorded_by: staffMap.get(r.recorded_by) || 'Front Desk',
+        recorded_at: r.recorded_at,
+      };
+    }
+    return { success: true, data };
+  }
+
   async saveBelongings(payload: { token: string; bookingId: string; belongings: { basket?: string | null; items: string[]; note?: string } }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
@@ -1634,6 +1687,38 @@ export class QrTrackingService {
     return { success: true, data: data || [] };
   }
 
+  // GAP FIX: N+1 pattern — Manager's Staff tab + Dashboard staff-status
+  // widget were each calling GET /staff/schedule/:staff_id once per
+  // roster entry (40+ staff = 40+ requests just to render one screen).
+  // One bulk call instead, same table/RLS as getStaffSchedule above, just
+  // .in() instead of .eq(), chunked at 150 per request. Keyed by staff_id
+  // so the FE can do a direct map lookup per roster row.
+  async getStaffScheduleBulk(payload: { token: string; staffIds: string[] }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const CHUNK_SIZE = 150;
+    const chunks: string[][] = [];
+    for (let i = 0; i < payload.staffIds.length; i += CHUNK_SIZE) chunks.push(payload.staffIds.slice(i, i + CHUNK_SIZE));
+
+    const results = await Promise.all(
+      chunks.map((chunk) =>
+        client.schema('staff').from('shift_schedule').select('*').in('staff_id', chunk).order('day_of_week', { ascending: true }),
+      ),
+    );
+    const rows: any[] = [];
+    for (const { data, error } of results) {
+      if (error) throw new RpcException(error.message);
+      rows.push(...(data || []));
+    }
+
+    const data: Record<string, any[]> = {};
+    for (const staffId of payload.staffIds) data[staffId] = [];
+    for (const r of rows) {
+      const bucket = data[r.staff_id] ?? (data[r.staff_id] = []);
+      bucket.push(r);
+    }
+    return { success: true, data };
+  }
+
   async setStaffSchedule(payload: { token: string; staffId: string; schedule: { day_of_week: number; shift_start?: string; shift_end?: string; is_day_off?: boolean } }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
@@ -1690,6 +1775,33 @@ export class QrTrackingService {
       success: true,
       data: rows.map((r: any) => ({ ...r, marked_by: r.marked_by ? markerMap.get(r.marked_by) || 'Unknown' : null })),
     };
+  }
+
+  // GAP FIX: same N+1 pattern as getStaffScheduleBulk above, same fix —
+  // one call instead of one per roster entry. Keyed by staff_id.
+  async getStaffAttendanceBulk(payload: { token: string; staffIds: string[] }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const CHUNK_SIZE = 150;
+    const chunks: string[][] = [];
+    for (let i = 0; i < payload.staffIds.length; i += CHUNK_SIZE) chunks.push(payload.staffIds.slice(i, i + CHUNK_SIZE));
+
+    const results = await Promise.all(
+      chunks.map((chunk) => client.schema('staff').from('attendance').select('*').in('staff_id', chunk).order('date', { ascending: false })),
+    );
+    const rows: any[] = [];
+    for (const { data, error } of results) {
+      if (error) throw new RpcException(error.message);
+      rows.push(...(data || []));
+    }
+
+    const markerMap = await this.resolveMarkedByNames(rows);
+    const data: Record<string, any[]> = {};
+    for (const staffId of payload.staffIds) data[staffId] = [];
+    for (const r of rows) {
+      const bucket = data[r.staff_id] ?? (data[r.staff_id] = []);
+      bucket.push({ ...r, marked_by: r.marked_by ? markerMap.get(r.marked_by) || 'Unknown' : null });
+    }
+    return { success: true, data };
   }
 
   async clockIn(payload: { token: string }) {

@@ -139,6 +139,11 @@ export class QrTrackingController {
     return this.qrTrackingService.getBelongings(data);
   }
 
+  @MessagePattern({ cmd: 'get_belongings_bulk' })
+  async getBelongingsBulk(@Payload() data: { token: string; bookingIds: string[] }) {
+    return this.qrTrackingService.getBelongingsBulk(data);
+  }
+
   @MessagePattern({ cmd: 'save_belongings' })
   async saveBelongings(@Payload() data: { token: string; bookingId: string; belongings: any }) {
     return this.qrTrackingService.saveBelongings(data);
@@ -191,6 +196,11 @@ export class QrTrackingController {
     return this.qrTrackingService.getStaffSchedule(data);
   }
 
+  @MessagePattern({ cmd: 'get_staff_schedule_bulk' })
+  async getStaffScheduleBulk(@Payload() data: { token: string; staffIds: string[] }) {
+    return this.qrTrackingService.getStaffScheduleBulk(data);
+  }
+
   @MessagePattern({ cmd: 'set_staff_schedule' })
   async setStaffSchedule(@Payload() data: { token: string; staffId: string; schedule: any }) {
     return this.qrTrackingService.setStaffSchedule(data);
@@ -199,6 +209,11 @@ export class QrTrackingController {
   @MessagePattern({ cmd: 'get_staff_attendance' })
   async getStaffAttendance(@Payload() data: { token: string; staffId: string }) {
     return this.qrTrackingService.getStaffAttendance(data);
+  }
+
+  @MessagePattern({ cmd: 'get_staff_attendance_bulk' })
+  async getStaffAttendanceBulk(@Payload() data: { token: string; staffIds: string[] }) {
+    return this.qrTrackingService.getStaffAttendanceBulk(data);
   }
 
   @MessagePattern({ cmd: 'clock_in' })

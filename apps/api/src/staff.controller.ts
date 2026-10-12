@@ -1,13 +1,15 @@
-import { Controller, Get, Post, Patch, Param, Body, UseGuards, Request, Inject } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Param, Body, Query, UseGuards, Request, Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { RolesGuard, Roles } from '@app/common';
 import { SetScheduleDto } from './dto/staff/set-schedule.dto';
 import { MarkAttendanceDto } from './dto/staff/mark-attendance.dto';
 import {
   ListScheduleResponseDto,
+  ListScheduleBulkResponseDto,
   SetScheduleResponseDto,
   ListAttendanceResponseDto,
+  ListAttendanceBulkResponseDto,
   AttendanceActionResponseDto,
   ListAssignmentsResponseDto,
 } from './dto/staff/staff-responses.dto';
@@ -33,12 +35,40 @@ export class StaffController {
     return this.qrClient.send({ cmd: 'get_staff_schedule' }, { token: req.user.access_token, staffId });
   }
 
+  // GAP FIX: N+1 pattern — Manager's Staff tab/Dashboard were calling the
+  // single-staff endpoint above once per roster entry (40+ requests for
+  // one screen). Bulk variant: one call, comma-separated ids, same RLS,
+  // same owning microservice/table — just .in() instead of .eq() under
+  // the hood. No path-segment collision with schedule/:staff_id above
+  // since this route has no path segment at all.
+  @Get('schedule')
+  @Roles(1, 5) // Business Owner, Manager
+  @ApiOperation({ summary: "Bulk-fetch weekly shift schedules for multiple staff members in one call" })
+  @ApiQuery({ name: 'staff_ids', required: true, description: 'Comma-separated staff user_ids', example: 'uuid-1,uuid-2,uuid-3' })
+  @ApiResponse({ status: 200, type: ListScheduleBulkResponseDto })
+  getScheduleBulk(@Request() req: any, @Query('staff_ids') staffIdsParam: string) {
+    const staffIds = (staffIdsParam || '').split(',').map((s) => s.trim()).filter(Boolean);
+    return this.qrClient.send({ cmd: 'get_staff_schedule_bulk' }, { token: req.user.access_token, staffIds });
+  }
+
   @Post('schedule/:staff_id')
   @Roles(1, 5) // Business Owner, Manager
   @ApiOperation({ summary: "Set one weekday's shift for a staff member (upsert)" })
   @ApiResponse({ status: 201, type: SetScheduleResponseDto })
   async setSchedule(@Request() req: any, @Param('staff_id') staffId: string, @Body() body: SetScheduleDto) {
     return this.qrClient.send({ cmd: 'set_staff_schedule' }, { token: req.user.access_token, staffId, schedule: body });
+  }
+
+  // GAP FIX: N+1 pattern — same as schedule bulk above, one call for the
+  // whole roster instead of one per staff member.
+  @Get('attendance')
+  @Roles(1, 5) // Business Owner, Manager
+  @ApiOperation({ summary: "Bulk-fetch attendance history for multiple staff members in one call" })
+  @ApiQuery({ name: 'staff_ids', required: true, description: 'Comma-separated staff user_ids', example: 'uuid-1,uuid-2,uuid-3' })
+  @ApiResponse({ status: 200, type: ListAttendanceBulkResponseDto })
+  getAttendanceBulk(@Request() req: any, @Query('staff_ids') staffIdsParam: string) {
+    const staffIds = (staffIdsParam || '').split(',').map((s) => s.trim()).filter(Boolean);
+    return this.qrClient.send({ cmd: 'get_staff_attendance_bulk' }, { token: req.user.access_token, staffIds });
   }
 
   @Get('attendance/:staff_id')

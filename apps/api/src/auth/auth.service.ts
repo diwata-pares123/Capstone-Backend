@@ -28,22 +28,32 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       throw new HttpException(authError?.message || 'Registration failed', HttpStatus.BAD_REQUEST);
     }
 
-    const { error: dbError } = await this.adminClient.schema('core').from('users').insert({
-      user_id: authData.user.id,
-      email: body.email,
-      name: body.name,
-      role_id: body.role_id,
-      contact_number: body.contact_number,
-      address: body.address,
-      specialization: body.specialization,
-    });
+    // GAP FIX (write-through): previously returned only {user_id, role_id}
+    // after a bare .insert() — the frontend had no way to add the new
+    // account to its own local list without a full GET /auth/accounts
+    // refetch. Same field selection as listAccounts below, so the FE can
+    // push this response straight into its existing accounts array.
+    const { data: created, error: dbError } = await this.adminClient
+      .schema('core')
+      .from('users')
+      .insert({
+        user_id: authData.user.id,
+        email: body.email,
+        name: body.name,
+        role_id: body.role_id,
+        contact_number: body.contact_number,
+        address: body.address,
+        specialization: body.specialization,
+      })
+      .select('user_id, name, email, role_id, is_active, created_at')
+      .single();
 
     if (dbError) throw new HttpException(dbError.message, HttpStatus.INTERNAL_SERVER_ERROR);
 
     return {
       success: true,
       message: 'Account created successfully.',
-      data: { user_id: authData.user.id, role_id: body.role_id },
+      data: created,
     };
   }
 
@@ -57,13 +67,15 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
     return this.createAccount(body);
   }
 
-  // Staff-only — Business Owner and Manager. Manager does not see
-  // Business Owner accounts, matching ManagerAccountsPage.jsx's own
-  // existing filter (acc.role !== 'bussowner'), enforced server-side here
-  // rather than only hidden in the frontend.
+  // Staff-only — Business Owner, Manager, Front Desk (Front Desk read-only
+  // via the gateway's @Roles). Manager/Front Desk don't see Business Owner
+  // accounts, matching ManagerAccountsPage.jsx's own existing filter
+  // (acc.role !== 'bussowner'), enforced server-side here rather than only
+  // hidden in the frontend — extended to Front Desk since it's a lower
+  // privilege level than Manager and shouldn't see more than Manager does.
   async listAccounts(callerRoleId: number, search?: string) {
     let query = this.adminClient.schema('core').from('users').select('user_id, name, email, role_id, is_active, created_at');
-    if (callerRoleId === 5) query = query.neq('role_id', 1);
+    if (callerRoleId === 5 || callerRoleId === 2) query = query.neq('role_id', 1);
     if (search) query = query.or(`name.ilike.%${search}%,email.ilike.%${search}%`);
 
     const { data, error } = await query.order('created_at', { ascending: false });
@@ -86,9 +98,19 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       throw new HttpException('Managers cannot deactivate Business Owner accounts.', HttpStatus.FORBIDDEN);
     }
 
-    const { error } = await this.adminClient.schema('core').from('users').update({ is_active: active, updated_at: new Date().toISOString() }).eq('user_id', targetUserId);
+    // GAP FIX (write-through): previously returned no record at all after
+    // the update — the frontend had no way to reflect the status change in
+    // its own local list without a full GET /auth/accounts refetch. Same
+    // field selection as listAccounts/createAccount above.
+    const { data: updated, error } = await this.adminClient
+      .schema('core')
+      .from('users')
+      .update({ is_active: active, updated_at: new Date().toISOString() })
+      .eq('user_id', targetUserId)
+      .select('user_id, name, email, role_id, is_active, created_at')
+      .single();
     if (error) throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
-    return { success: true, message: active ? 'Account reactivated.' : 'Account deactivated.' };
+    return { success: true, message: active ? 'Account reactivated.' : 'Account deactivated.', data: updated };
   }
 
   // GAP FIX: signInWithPassword() was previously called on this.adminClient

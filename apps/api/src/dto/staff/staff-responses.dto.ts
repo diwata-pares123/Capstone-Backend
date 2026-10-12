@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, ApiExtraModels, getSchemaPath } from '@nestjs/swagger';
 
 export class ScheduleRowDto {
   @ApiProperty() schedule_id!: string;
@@ -13,6 +13,19 @@ export class ScheduleRowDto {
 export class ListScheduleResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: [ScheduleRowDto] }) data!: ScheduleRowDto[];
+}
+
+// N+1 fix: bulk variant, keyed by staff_id instead of a flat array — lets
+// the FE do a direct per-roster-row lookup instead of re-filtering.
+@ApiExtraModels(ScheduleRowDto)
+export class ListScheduleBulkResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: { type: 'array', items: { $ref: getSchemaPath(ScheduleRowDto) } },
+    description: 'Keyed by staff_id — every requested id is present, as an empty array if that staff member has no schedule rows.',
+  })
+  data!: Record<string, ScheduleRowDto[]>;
 }
 
 export class SetScheduleResponseDto {
@@ -33,6 +46,19 @@ export class AttendanceRowDto {
 export class ListAttendanceResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: [AttendanceRowDto] }) data!: AttendanceRowDto[];
+}
+
+// N+1 fix: bulk variant, keyed by staff_id — same reasoning as
+// ListScheduleBulkResponseDto above.
+@ApiExtraModels(AttendanceRowDto)
+export class ListAttendanceBulkResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: { type: 'array', items: { $ref: getSchemaPath(AttendanceRowDto) } },
+    description: 'Keyed by staff_id — every requested id is present, as an empty array if that staff member has no attendance rows.',
+  })
+  data!: Record<string, AttendanceRowDto[]>;
 }
 
 export class AttendanceActionResponseDto {

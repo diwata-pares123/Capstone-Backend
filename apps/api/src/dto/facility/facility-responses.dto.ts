@@ -1,4 +1,4 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, ApiExtraModels, getSchemaPath } from '@nestjs/swagger';
 
 // Documentation-only response shapes for Swagger — see
 // qr-tracking-responses.dto.ts for why these exist and why they're safe.
@@ -70,4 +70,17 @@ export class GetBelongingsResponseDto {
 export class SaveBelongingsResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: BelongingsRecordDto }) data!: BelongingsRecordDto;
+}
+
+// N+1 fix: bulk variant, keyed by booking_id — same reasoning as the
+// staff schedule/attendance bulk DTOs.
+@ApiExtraModels(BelongingsRecordDto)
+export class GetBelongingsBulkResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: { $ref: getSchemaPath(BelongingsRecordDto) },
+    description: 'Keyed by booking_id — only bookings that actually have recorded belongings are present as keys; a booking with none is simply absent, not null.',
+  })
+  data!: Record<string, BelongingsRecordDto>;
 }

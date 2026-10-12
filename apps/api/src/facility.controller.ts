@@ -12,6 +12,7 @@ import {
   ListCareCompletionsResponseDto,
   SetCareCompletionResponseDto,
   GetBelongingsResponseDto,
+  GetBelongingsBulkResponseDto,
   SaveBelongingsResponseDto,
 } from './dto/facility/facility-responses.dto';
 
@@ -90,6 +91,20 @@ export class FacilityGatewayController {
   // =====================================
   // PET BELONGINGS (check-in)
   // =====================================
+
+  // GAP FIX: N+1 pattern — Front Desk's Dashboard was calling the
+  // single-booking endpoint below once per in-progress booking (140+
+  // real requests in one real session). Bulk variant: one call,
+  // comma-separated ids, same RLS/table, just .in() instead of .eq().
+  @Get('belongings')
+  @Roles(2, 3) // Front Desk, Attendant/Groomer
+  @ApiOperation({ summary: 'Bulk-fetch recorded belongings for multiple bookings in one call' })
+  @ApiQuery({ name: 'booking_ids', required: true, description: 'Comma-separated booking_ids', example: 'uuid-1,uuid-2,uuid-3' })
+  @ApiResponse({ status: 200, type: GetBelongingsBulkResponseDto })
+  getBelongingsBulk(@Request() req: any, @Query('booking_ids') bookingIdsParam: string) {
+    const bookingIds = (bookingIdsParam || '').split(',').map((s) => s.trim()).filter(Boolean);
+    return this.qrClient.send({ cmd: 'get_belongings_bulk' }, { token: req.user.access_token, bookingIds });
+  }
 
   @Get('belongings/:booking_id')
   @Roles(2, 3) // Front Desk, Attendant/Groomer

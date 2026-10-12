@@ -82,11 +82,15 @@ export class AuthController {
     return this.authService.createAccountByStaff(req.user.role_id, body);
   }
 
+  // GAP FIX: Front Desk's own Staff tab (FrontdeskView.jsx) calls this
+  // exact endpoint and has been getting a 403 the whole time — read-only
+  // access only, the write endpoints below (create/deactivate/reactivate)
+  // stay Business Owner/Manager only, unchanged.
   @Get('accounts')
   @ApiBearerAuth()
   @UseGuards(RolesGuard)
-  @Roles(1, 5)
-  @ApiOperation({ summary: 'Staff-only: list all accounts (Manager does not see Business Owner accounts)' })
+  @Roles(1, 2, 5)
+  @ApiOperation({ summary: 'Staff-only: list all accounts (Manager/Front Desk do not see Business Owner accounts)' })
   @ApiQuery({ name: 'search', required: false })
   @ApiResponse({ status: 200, type: ListAccountsResponseDto })
   async listAccounts(@Request() req: any, @Query('search') search?: string) {

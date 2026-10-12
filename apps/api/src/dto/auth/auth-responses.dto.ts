@@ -5,15 +5,25 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 // apps/api/src/auth/auth.service.ts and libs/common/src/rbac/rbac.guard.ts
 // (for getProfile, which echoes request.user set by the guard).
 
-export class SignUpDataDto {
+export class AccountRecordDto {
   @ApiProperty() user_id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty() email!: string;
   @ApiProperty() role_id!: number;
+  @ApiProperty() is_active!: boolean;
+  @ApiProperty() created_at!: string;
 }
 
+// GAP FIX (write-through): createAccount now returns the full created
+// record (AccountRecordDto, declared above so this can reference it
+// directly — class declarations aren't hoisted, so the order matters)
+// instead of just {user_id, role_id} — the frontend can push this
+// straight into its local accounts list instead of refetching
+// GET /auth/accounts after every create.
 export class SignUpResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() message!: string;
-  @ApiProperty({ type: SignUpDataDto }) data!: SignUpDataDto;
+  @ApiProperty({ type: AccountRecordDto }) data!: AccountRecordDto;
 }
 
 export class AuthUserProfileDto {
@@ -51,21 +61,15 @@ export class GetProfileResponseDto {
   @ApiProperty({ type: AuthMeDataDto }) data!: AuthMeDataDto;
 }
 
-export class AccountRecordDto {
-  @ApiProperty() user_id!: string;
-  @ApiProperty() name!: string;
-  @ApiProperty() email!: string;
-  @ApiProperty() role_id!: number;
-  @ApiProperty() is_active!: boolean;
-  @ApiProperty() created_at!: string;
-}
-
 export class ListAccountsResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: [AccountRecordDto] }) data!: AccountRecordDto[];
 }
 
+// GAP FIX (write-through): setAccountActive now returns the updated
+// record too, same reasoning as SignUpResponseDto above.
 export class SetAccountActiveResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() message!: string;
+  @ApiProperty({ type: AccountRecordDto }) data!: AccountRecordDto;
 }
