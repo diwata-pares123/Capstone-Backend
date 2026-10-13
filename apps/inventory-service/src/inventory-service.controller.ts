@@ -21,6 +21,36 @@ export class InventoryServiceController {
     return this.inventoryService.restockItem(data);
   }
 
+  @MessagePattern({ cmd: 'get_purchase_request' })
+  async getPurchaseRequest(@Payload() data: { token: string; itemId: string }) {
+    return this.inventoryService.getPurchaseRequest(data);
+  }
+
+  @MessagePattern({ cmd: 'save_purchase_request' })
+  async savePurchaseRequest(@Payload() data: any) {
+    return this.inventoryService.savePurchaseRequest(data);
+  }
+
+  @MessagePattern({ cmd: 'clear_purchase_request' })
+  async clearPurchaseRequest(@Payload() data: { token: string; itemId: string }) {
+    return this.inventoryService.clearPurchaseRequest(data);
+  }
+
+  @MessagePattern({ cmd: 'get_delivery_slip' })
+  async getDeliverySlip(@Payload() data: { token: string; itemId: string }) {
+    return this.inventoryService.getDeliverySlip(data);
+  }
+
+  @MessagePattern({ cmd: 'save_delivery_slip' })
+  async saveDeliverySlip(@Payload() data: any) {
+    return this.inventoryService.saveDeliverySlip(data);
+  }
+
+  @MessagePattern({ cmd: 'clear_delivery_slip' })
+  async clearDeliverySlip(@Payload() data: { token: string; itemId: string }) {
+    return this.inventoryService.clearDeliverySlip(data);
+  }
+
   @MessagePattern({ cmd: 'update_product' })
   async updateProduct(@Payload() data: any) {
     return this.inventoryService.updateProduct(data);

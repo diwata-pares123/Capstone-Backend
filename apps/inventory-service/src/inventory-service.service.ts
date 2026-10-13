@@ -18,7 +18,160 @@ export class InventoryServiceService {
       .range(from, to);
 
     if (error) throw new RpcException(error.message);
-    return { success: true, ...buildPaginatedResponse(data || [], p, ps, count || 0) };
+    const items = data || [];
+
+    // GAP FIX: Front Desk's Inventory table shows a Purchase Request +
+    // Delivery Slip per row. Resolving those inline here (2 bulk queries
+    // for the whole page) instead of per-item calls — the exact N+1
+    // pattern already fixed elsewhere this session for staff/belongings.
+    const itemIds = items.map((i: any) => i.item_id);
+    let requestMap = new Map<string, any>();
+    let deliveryMap = new Map<string, any>();
+    if (itemIds.length > 0) {
+      const { data: requests, error: reqError } = await client.schema('inventory').from('purchase_requests').select('*').in('item_id', itemIds);
+      if (reqError) throw new RpcException(reqError.message);
+      requestMap = new Map((requests || []).map((r: any) => [r.item_id, r]));
+
+      const { data: deliveries, error: delError } = await client.schema('inventory').from('delivery_slips').select('*').in('item_id', itemIds);
+      if (delError) throw new RpcException(delError.message);
+      deliveryMap = new Map((deliveries || []).map((d: any) => [d.item_id, d]));
+    }
+
+    const enriched = items.map((i: any) => ({
+      ...i,
+      purchase_request: requestMap.get(i.item_id) || null,
+      delivery_slip: deliveryMap.get(i.item_id) || null,
+    }));
+
+    return { success: true, ...buildPaginatedResponse(enriched, p, ps, count || 0) };
+  }
+
+  async getPurchaseRequest(payload: { token: string; itemId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { data, error } = await client.schema('inventory').from('purchase_requests').select('*').eq('item_id', payload.itemId).maybeSingle();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: data || null };
+  }
+
+  // GAP FIX: replaces FrontdeskInventoryPage.jsx's local-only
+  // purchaseRequest state. Upsert on item_id — one current request per
+  // item, matching the FE's own single-object-per-item model exactly
+  // (not a history log). requested_by is plain display-name text, same
+  // as the FE form sends — not a user_id, no server-side resolution
+  // needed.
+  async savePurchaseRequest(payload: { token: string; itemId: string; quantity_requested: number; requested_by: string; date_requested: string; notes?: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { data, error } = await client
+      .schema('inventory')
+      .from('purchase_requests')
+      .upsert(
+        {
+          item_id: payload.itemId,
+          quantity_requested: payload.quantity_requested,
+          requested_by: payload.requested_by,
+          date_requested: payload.date_requested,
+          status: 'Pending',
+          notes: payload.notes ?? null,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'item_id' },
+      )
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  async clearPurchaseRequest(payload: { token: string; itemId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { error } = await client.schema('inventory').from('purchase_requests').delete().eq('item_id', payload.itemId);
+    if (error) throw new RpcException(error.message);
+    return { success: true };
+  }
+
+  async getDeliverySlip(payload: { token: string; itemId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { data, error } = await client.schema('inventory').from('delivery_slips').select('*').eq('item_id', payload.itemId).maybeSingle();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: data || null };
+  }
+
+  // GAP FIX: replaces FrontdeskInventoryPage.jsx's local-only
+  // deliverySlip state. Same upsert-by-item_id model as purchase
+  // requests. Mirrors the FE's exact existing logic (handleSubmitDelivery):
+  // stock_quantity moves by the delta between this save's quantity and
+  // whatever was previously recorded (not the raw quantity itself — a
+  // delivery slip can be edited/revised, e.g. Partial -> Received with a
+  // higher count), and saving with status 'Received' auto-fulfills a
+  // matching open purchase request on the same item. Enforced here too
+  // (not just client-side) so it's correct regardless of caller.
+  async saveDeliverySlip(payload: { token: string; itemId: string; quantity_received: number; supplier: string; received_by: string; date_delivered: string; status: string; notes?: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: previous, error: prevError } = await client
+      .schema('inventory')
+      .from('delivery_slips')
+      .select('quantity_received')
+      .eq('item_id', payload.itemId)
+      .maybeSingle();
+    if (prevError) throw new RpcException(prevError.message);
+    const delta = payload.quantity_received - (previous?.quantity_received || 0);
+
+    const { data: delivery, error: delError } = await client
+      .schema('inventory')
+      .from('delivery_slips')
+      .upsert(
+        {
+          item_id: payload.itemId,
+          quantity_received: payload.quantity_received,
+          supplier: payload.supplier,
+          received_by: payload.received_by,
+          date_delivered: payload.date_delivered,
+          status: payload.status,
+          notes: payload.notes ?? null,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'item_id' },
+      )
+      .select()
+      .single();
+    if (delError) throw new RpcException(delError.message);
+
+    if (delta !== 0) {
+      const { data: item, error: itemError } = await client.schema('inventory').from('inventory').select('stock_quantity').eq('item_id', payload.itemId).single();
+      if (itemError) throw new RpcException(itemError.message);
+      const { error: stockError } = await client
+        .schema('inventory')
+        .from('inventory')
+        .update({ stock_quantity: Math.max(0, item.stock_quantity + delta) })
+        .eq('item_id', payload.itemId);
+      if (stockError) throw new RpcException(stockError.message);
+    }
+
+    let fulfilledRequest: any = null;
+    if (payload.status === 'Received') {
+      const { data: request } = await client.schema('inventory').from('purchase_requests').select('*').eq('item_id', payload.itemId).neq('status', 'Fulfilled').maybeSingle();
+      if (request) {
+        const { data: updatedRequest, error: fulfillError } = await client
+          .schema('inventory')
+          .from('purchase_requests')
+          .update({ status: 'Fulfilled', updated_at: new Date().toISOString() })
+          .eq('item_id', payload.itemId)
+          .select()
+          .single();
+        if (fulfillError) throw new RpcException(fulfillError.message);
+        fulfilledRequest = updatedRequest;
+      }
+    }
+
+    return { success: true, data: delivery, fulfilled_request: fulfilledRequest };
+  }
+
+  async clearDeliverySlip(payload: { token: string; itemId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { error } = await client.schema('inventory').from('delivery_slips').delete().eq('item_id', payload.itemId);
+    if (error) throw new RpcException(error.message);
+    return { success: true };
   }
 
   // GAP FIX: this replaces the old frontend-only PIN entirely — there's no

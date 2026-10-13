@@ -1,6 +1,41 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ProductRecordDto } from '../shop/shop-responses.dto';
 
+// Replaces FrontdeskInventoryPage.jsx's local-only purchaseRequest/
+// deliverySlip state — see db/13_front_desk_purchase_delivery.sql.
+export class PurchaseRequestRecordDto {
+  @ApiProperty() request_id!: string;
+  @ApiProperty() item_id!: string;
+  @ApiProperty() quantity_requested!: number;
+  @ApiProperty() requested_by!: string;
+  @ApiProperty() date_requested!: string;
+  @ApiProperty({ enum: ['Pending', 'Fulfilled'] }) status!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) notes?: string | null;
+  @ApiProperty() created_at!: string;
+  @ApiProperty() updated_at!: string;
+}
+
+export class DeliverySlipRecordDto {
+  @ApiProperty() delivery_id!: string;
+  @ApiProperty() item_id!: string;
+  @ApiProperty() quantity_received!: number;
+  @ApiProperty() supplier!: string;
+  @ApiProperty() received_by!: string;
+  @ApiProperty() date_delivered!: string;
+  @ApiProperty({ enum: ['Pending', 'Partial', 'Received'] }) status!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) notes?: string | null;
+  @ApiProperty() created_at!: string;
+  @ApiProperty() updated_at!: string;
+}
+
+// Staff-only catalog record — extends the public ProductRecordDto with
+// the two fields GET /inventory (staff) includes inline that
+// GET /shop/products (public) deliberately never does.
+export class InventoryRecordDto extends ProductRecordDto {
+  @ApiPropertyOptional({ type: PurchaseRequestRecordDto, nullable: true }) purchase_request?: PurchaseRequestRecordDto | null;
+  @ApiPropertyOptional({ type: DeliverySlipRecordDto, nullable: true }) delivery_slip?: DeliverySlipRecordDto | null;
+}
+
 // Documentation-only response shapes — see qr-tracking-responses.dto.ts for
 // why these exist and why they're safe. Field lists taken from
 // apps/inventory-service/src/inventory-service.service.ts. ProductRecordDto
@@ -15,7 +50,7 @@ export class InventoryPaginationMetaDto {
 
 export class GetCatalogResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiProperty({ type: [ProductRecordDto] }) data!: ProductRecordDto[];
+  @ApiProperty({ type: [InventoryRecordDto] }) data!: InventoryRecordDto[];
   @ApiProperty({ type: InventoryPaginationMetaDto }) pagination!: InventoryPaginationMetaDto;
 }
 
@@ -106,4 +141,26 @@ export class GetProjectedShortagesResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() lookahead_days!: number;
   @ApiProperty({ type: [ProjectedShortageEntryDto] }) data!: ProjectedShortageEntryDto[];
+}
+
+export class GetPurchaseRequestResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiPropertyOptional({ type: PurchaseRequestRecordDto, nullable: true }) data?: PurchaseRequestRecordDto | null;
+}
+
+export class SavePurchaseRequestResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: PurchaseRequestRecordDto }) data!: PurchaseRequestRecordDto;
+}
+
+export class GetDeliverySlipResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiPropertyOptional({ type: DeliverySlipRecordDto, nullable: true }) data?: DeliverySlipRecordDto | null;
+}
+
+export class SaveDeliverySlipResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: DeliverySlipRecordDto }) data!: DeliverySlipRecordDto;
+  @ApiPropertyOptional({ type: PurchaseRequestRecordDto, nullable: true, description: "Present only if this save moved status to 'Received' and auto-fulfilled a matching open purchase request on the same item." })
+  fulfilled_request?: PurchaseRequestRecordDto | null;
 }

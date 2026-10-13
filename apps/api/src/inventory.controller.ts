@@ -8,6 +8,8 @@ import { UpdateProductDto } from './dto/inventory/update-product.dto';
 import { RestockItemDto } from './dto/inventory/restock-item.dto';
 import { CreateServiceSupplyDto } from './dto/inventory/create-service-supply.dto';
 import { UpdateServiceSupplyDto } from './dto/inventory/update-service-supply.dto';
+import { SavePurchaseRequestDto } from './dto/inventory/save-purchase-request.dto';
+import { SaveDeliverySlipDto } from './dto/inventory/save-delivery-slip.dto';
 import {
   GetCatalogResponseDto,
   RegisterProductResponseDto,
@@ -19,6 +21,10 @@ import {
   CreateServiceSupplyResponseDto,
   InventorySimpleMessageResponseDto,
   GetProjectedShortagesResponseDto,
+  GetPurchaseRequestResponseDto,
+  SavePurchaseRequestResponseDto,
+  GetDeliverySlipResponseDto,
+  SaveDeliverySlipResponseDto,
 } from './dto/inventory/inventory-responses.dto';
 
 @ApiTags('Inventory')
@@ -95,6 +101,62 @@ export class InventoryGatewayController {
       { cmd: 'restock_item' },
       { token: req.user.access_token, ...body }
     );
+  }
+
+  // =====================================
+  // PURCHASE REQUEST + DELIVERY SLIP (Front Desk Inventory tab)
+  // Replaces FrontdeskInventoryPage.jsx's local-only purchaseRequest/
+  // deliverySlip state — no approval gate, Front Desk manages both ends
+  // itself, per explicit decision. Business Owner/Manager included too
+  // since they already have broader inventory access elsewhere.
+  // =====================================
+
+  @Get(':item_id/purchase-request')
+  @Roles(1, 2, 5)
+  @ApiOperation({ summary: "Fetch an item's current purchase request, if any" })
+  @ApiResponse({ status: 200, type: GetPurchaseRequestResponseDto })
+  getPurchaseRequest(@Request() req: any, @Param('item_id') itemId: string) {
+    return this.inventoryClient.send({ cmd: 'get_purchase_request' }, { token: req.user.access_token, itemId });
+  }
+
+  @Post(':item_id/purchase-request')
+  @Roles(1, 2, 5)
+  @ApiOperation({ summary: 'Create or replace an item\'s purchase request (one active request per item)' })
+  @ApiResponse({ status: 201, type: SavePurchaseRequestResponseDto })
+  savePurchaseRequest(@Request() req: any, @Param('item_id') itemId: string, @Body() body: SavePurchaseRequestDto) {
+    return this.inventoryClient.send({ cmd: 'save_purchase_request' }, { token: req.user.access_token, itemId, ...body });
+  }
+
+  @Delete(':item_id/purchase-request')
+  @Roles(1, 2, 5)
+  @ApiOperation({ summary: "Clear an item's purchase request" })
+  @ApiResponse({ status: 200, type: InventorySimpleMessageResponseDto })
+  clearPurchaseRequest(@Request() req: any, @Param('item_id') itemId: string) {
+    return this.inventoryClient.send({ cmd: 'clear_purchase_request' }, { token: req.user.access_token, itemId });
+  }
+
+  @Get(':item_id/delivery')
+  @Roles(1, 2, 5)
+  @ApiOperation({ summary: "Fetch an item's current delivery slip, if any" })
+  @ApiResponse({ status: 200, type: GetDeliverySlipResponseDto })
+  getDeliverySlip(@Request() req: any, @Param('item_id') itemId: string) {
+    return this.inventoryClient.send({ cmd: 'get_delivery_slip' }, { token: req.user.access_token, itemId });
+  }
+
+  @Post(':item_id/delivery')
+  @Roles(1, 2, 5)
+  @ApiOperation({ summary: "Create or revise an item's delivery slip (one active delivery per item). Stock moves by the delta against the previously recorded quantity, not the raw value. Saving as 'Received' auto-fulfills a matching open purchase request on the same item." })
+  @ApiResponse({ status: 201, type: SaveDeliverySlipResponseDto })
+  saveDeliverySlip(@Request() req: any, @Param('item_id') itemId: string, @Body() body: SaveDeliverySlipDto) {
+    return this.inventoryClient.send({ cmd: 'save_delivery_slip' }, { token: req.user.access_token, itemId, ...body });
+  }
+
+  @Delete(':item_id/delivery')
+  @Roles(1, 2, 5)
+  @ApiOperation({ summary: "Clear an item's delivery slip (does not reverse stock — matches the existing FE behavior)" })
+  @ApiResponse({ status: 200, type: InventorySimpleMessageResponseDto })
+  clearDeliverySlip(@Request() req: any, @Param('item_id') itemId: string) {
+    return this.inventoryClient.send({ cmd: 'clear_delivery_slip' }, { token: req.user.access_token, itemId });
   }
 
   @Get('low-stock')
