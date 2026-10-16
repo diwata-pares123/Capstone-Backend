@@ -129,6 +129,11 @@ export class InventoryServiceController {
     return this.inventoryService.updateOrderStatus(data);
   }
 
+  @MessagePattern({ cmd: 'set_order_payment_status' })
+  async setOrderPaymentStatus(@Payload() data: { orderId: string; paymentStatus: string }) {
+    return this.inventoryService.setOrderPaymentStatus(data);
+  }
+
   @MessagePattern({ cmd: 'cancel_my_order' })
   async cancelMyOrder(@Payload() data: { token: string; ownerId: string; orderId: string }) {
     return this.inventoryService.cancelMyOrder(data);

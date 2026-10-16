@@ -56,4 +56,9 @@ export class BookingController {
   async handleRescheduleBooking(@Payload() data: any) {
     return this.bookingService.rescheduleBooking(data);
   }
+
+  @MessagePattern({ cmd: 'set_booking_payment_status' })
+  async handleSetBookingPaymentStatus(@Payload() data: { bookingId: string; paymentStatus: string }) {
+    return this.bookingService.setBookingPaymentStatus(data);
+  }
 }

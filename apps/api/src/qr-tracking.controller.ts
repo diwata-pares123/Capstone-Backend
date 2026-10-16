@@ -30,6 +30,7 @@ import {
   CheckOutKennelResponseDto,
   GetKennelListResponseDto,
   GetAllPetsResponseDto,
+  DeactivatePetResponseDto,
 } from './dto/qr-tracking/qr-tracking-responses.dto';
 
 @ApiTags('QR Tracking')
@@ -137,6 +138,20 @@ export class QrGatewayController {
   @ApiResponse({ status: 200, type: GetMyPetsResponseDto })
   async getMyPets(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
     return this.qrClient.send({ cmd: 'get_my_pets' }, { token: req.user.access_token, ownerId: req.user.user_id, page, pageSize });
+  }
+
+  // GAP FIX: "Delete Pet" was local-only on the FE — no backend call
+  // existed. Soft-delete (is_active = false, same approach as staff
+  // accounts) rather than a hard delete, since a pet likely has real
+  // booking/tracking history that shouldn't be orphaned. Same route
+  // shape as PATCH /auth/accounts/:user_id/deactivate. Pet Owner only —
+  // ownership is verified server-side, not just trusted from the token.
+  @Patch('qr-tracking/core/pets/:pet_id/deactivate')
+  @Roles(4)
+  @ApiOperation({ summary: 'Soft-delete (deactivate) your own pet profile' })
+  @ApiResponse({ status: 200, type: DeactivatePetResponseDto })
+  deactivatePet(@Request() req: any, @Param('pet_id') petId: string) {
+    return this.qrClient.send({ cmd: 'deactivate_pet' }, { token: req.user.access_token, petId });
   }
 
   // GAP FIX: get_my_pets is hardcoded to the caller's own owner_id, so it's

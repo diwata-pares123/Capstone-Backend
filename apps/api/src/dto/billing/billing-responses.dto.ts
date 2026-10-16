@@ -15,6 +15,10 @@ export class CompileBillResponseDto {
   @ApiProperty() pet_name!: string;
   @ApiProperty({ type: [BillLineItemDto] }) line_items!: BillLineItemDto[];
   @ApiProperty() total_amount!: number;
+  @ApiProperty({ description: "Already covered by an approved manual payment proof for this booking, if any — 0 otherwise." })
+  amount_prepaid!: number;
+  @ApiProperty({ description: 'What Front Desk should actually collect at pickup: total_amount minus amount_prepaid.' })
+  balance_due!: number;
   @ApiProperty() status!: string;
 }
 

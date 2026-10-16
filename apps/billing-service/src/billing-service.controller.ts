@@ -23,4 +23,24 @@ export class BillingServiceController {
   async payBill(@Payload() data: any) {
     return this.billingService.payBill(data);
   }
+
+  @MessagePattern({ cmd: 'upload_payment_proof' })
+  async uploadPaymentProof(@Payload() data: any) {
+    return this.billingService.uploadPaymentProof(data);
+  }
+
+  @MessagePattern({ cmd: 'get_my_payment_proofs' })
+  async getMyPaymentProofs(@Payload() data: { token: string; callerId: string }) {
+    return this.billingService.getMyPaymentProofs(data);
+  }
+
+  @MessagePattern({ cmd: 'get_payment_proofs' })
+  async getPaymentProofs(@Payload() data: { token: string; status?: string; page?: string; pageSize?: string }) {
+    return this.billingService.getPaymentProofs(data);
+  }
+
+  @MessagePattern({ cmd: 'review_payment_proof' })
+  async reviewPaymentProof(@Payload() data: { callerId: string; proofId: string; decision: 'approved' | 'rejected'; reason?: string }) {
+    return this.billingService.reviewPaymentProof(data);
+  }
 }

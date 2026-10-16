@@ -47,6 +47,11 @@ export class QrTrackingController {
     return this.qrTrackingService.getMyPets(data);
   }
 
+  @MessagePattern({ cmd: 'deactivate_pet' })
+  async deactivatePet(@Payload() data: { token: string; petId: string }) {
+    return this.qrTrackingService.deactivatePet(data);
+  }
+
   // =====================================
   // SPRINT 2: EXISTING WORKFLOWS
   // =====================================

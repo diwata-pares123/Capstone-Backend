@@ -23,6 +23,7 @@ import { InventoryGatewayController } from './inventory.controller';
 import { BillingGatewayController } from './billing.controller';
 import { PosGatewayController } from './pos.controller';
 import { ShopGatewayController } from './shop.controller';
+import { PaymentsGatewayController } from './payments.controller';
 
 @Module({
   imports: [
@@ -70,7 +71,8 @@ import { ShopGatewayController } from './shop.controller';
     InventoryGatewayController, // FIX: Updated class name
     BillingGatewayController,   // FIX: Updated class name
     PosGatewayController,       // FIX: Updated class name
-    ShopGatewayController
+    ShopGatewayController,
+    PaymentsGatewayController,
   ],
   providers: [
     ApiService,

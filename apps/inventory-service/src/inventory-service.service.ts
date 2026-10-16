@@ -24,17 +24,39 @@ export class InventoryServiceService {
     // Delivery Slip per row. Resolving those inline here (2 bulk queries
     // for the whole page) instead of per-item calls — the exact N+1
     // pattern already fixed elsewhere this session for staff/belongings.
+    // GAP FIX: unchunked .in(itemIds) broke once page_size got large enough
+    // (confirmed live: 200 OK at page_size=200, 500 at page_size=500+) —
+    // same undici header-size limit already hit and fixed elsewhere this
+    // session (order_items/products/users chunking, CHUNK_SIZE=150). The
+    // FE depends on page_size=2000 to fetch the whole real catalog
+    // (~1,700+ items) in one request, so this isn't an edge case.
     const itemIds = items.map((i: any) => i.item_id);
+    const CHUNK_SIZE = 150;
+    const idChunks: string[][] = [];
+    for (let i = 0; i < itemIds.length; i += CHUNK_SIZE) idChunks.push(itemIds.slice(i, i + CHUNK_SIZE));
+
     let requestMap = new Map<string, any>();
     let deliveryMap = new Map<string, any>();
-    if (itemIds.length > 0) {
-      const { data: requests, error: reqError } = await client.schema('inventory').from('purchase_requests').select('*').in('item_id', itemIds);
-      if (reqError) throw new RpcException(reqError.message);
-      requestMap = new Map((requests || []).map((r: any) => [r.item_id, r]));
+    if (idChunks.length > 0) {
+      const requestResults = await Promise.all(
+        idChunks.map((chunk) => client.schema('inventory').from('purchase_requests').select('*').in('item_id', chunk)),
+      );
+      const requests: any[] = [];
+      for (const { data, error } of requestResults) {
+        if (error) throw new RpcException(error.message);
+        requests.push(...(data || []));
+      }
+      requestMap = new Map(requests.map((r: any) => [r.item_id, r]));
 
-      const { data: deliveries, error: delError } = await client.schema('inventory').from('delivery_slips').select('*').in('item_id', itemIds);
-      if (delError) throw new RpcException(delError.message);
-      deliveryMap = new Map((deliveries || []).map((d: any) => [d.item_id, d]));
+      const deliveryResults = await Promise.all(
+        idChunks.map((chunk) => client.schema('inventory').from('delivery_slips').select('*').in('item_id', chunk)),
+      );
+      const deliveries: any[] = [];
+      for (const { data, error } of deliveryResults) {
+        if (error) throw new RpcException(error.message);
+        deliveries.push(...(data || []));
+      }
+      deliveryMap = new Map(deliveries.map((d: any) => [d.item_id, d]));
     }
 
     const enriched = items.map((i: any) => ({
@@ -138,14 +160,27 @@ export class InventoryServiceService {
     if (delError) throw new RpcException(delError.message);
 
     if (delta !== 0) {
-      const { data: item, error: itemError } = await client.schema('inventory').from('inventory').select('stock_quantity').eq('item_id', payload.itemId).single();
+      // GAP FIX: used the caller's own client here originally — Front
+      // Desk has no direct UPDATE right on inventory.inventory (same
+      // reason POST /inventory/restock is Business Owner/Manager only),
+      // so this silently matched 0 rows and did nothing, no error
+      // thrown. Confirmed live: a real delivery save returned 201 with a
+      // correct-looking record, but stock never moved. Same fix as
+      // checkout()'s stock deduction above — admin client for this one
+      // backend-authorized write, plus an explicit row-matched check so
+      // any future RLS gap surfaces as a real error, not silent success.
+      const adminClient = SupabaseFactory.createAdminClient();
+      const { data: item, error: itemError } = await adminClient.schema('inventory').from('inventory').select('stock_quantity').eq('item_id', payload.itemId).single();
       if (itemError) throw new RpcException(itemError.message);
-      const { error: stockError } = await client
+      const { data: updatedItem, error: stockError } = await adminClient
         .schema('inventory')
         .from('inventory')
         .update({ stock_quantity: Math.max(0, item.stock_quantity + delta) })
-        .eq('item_id', payload.itemId);
+        .eq('item_id', payload.itemId)
+        .select('item_id')
+        .maybeSingle();
       if (stockError) throw new RpcException(stockError.message);
+      if (!updatedItem) throw new RpcException({ statusCode: 404, message: 'Item not found — stock was not updated.' });
     }
 
     let fulfilledRequest: any = null;
@@ -789,6 +824,28 @@ export class InventoryServiceService {
     if (error || !data) throw new RpcException({ statusCode: 404, message: 'Order not found.' });
 
     return { success: true, order_id: data.order_id, status: data.status, message: 'Order status updated.' };
+  }
+
+  // GAP FIX: internal-only — reached exclusively via a TCP call from the
+  // gateway's payments flow after billing-service records a payment
+  // proof's approval/rejection. Deliberately separate from `status`
+  // above (that's the order's own fulfillment lifecycle — reusing it
+  // for payment state would collide with VALID_ORDER_STATUSES/
+  // CANCELLABLE_ORDER_STATUSES). Admin client: system-internal write
+  // triggered by a staff review action, not the Pet Owner's own session.
+  async setOrderPaymentStatus(payload: { orderId: string; paymentStatus: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('inventory')
+      .from('orders')
+      .update({ payment_status: payload.paymentStatus, updated_at: new Date().toISOString() })
+      .eq('order_id', payload.orderId)
+      .select('order_id, payment_status')
+      .maybeSingle();
+
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Order not found.' });
+    return { success: true, order_id: data.order_id, payment_status: data.payment_status };
   }
 
   // GAP FIX: Pet Owner self-cancellation. Blocked once the order is already

@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory } from '@app/common';
+import { SupabaseFactory, verifySupabaseUserRpc, parsePagination, buildPaginatedResponse } from '@app/common';
 
 @Injectable()
 export class BillingServiceService {
+  private static readonly PAYMENT_PROOFS_BUCKET = 'payment-proofs';
 
   async appendToBill(payload: { 
     token: string; 
@@ -36,11 +37,11 @@ export class BillingServiceService {
 
  async compileBill(payload: { service_request_id: string; token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    
+
     const { data: requestData, error: reqError } = await client
-      .schema('qr_tracking') 
+      .schema('qr_tracking')
       .from('service_requests')
-      .select('pet_id, status')
+      .select('pet_id, status, booking_id')
       .eq('request_id', payload.service_request_id)
       .single();
 
@@ -74,12 +75,36 @@ export class BillingServiceService {
 
     const total_amount = line_items.reduce((sum, item) => sum + item.amount, 0);
 
+    // GAP FIX: a booking's manual payment proof (GCash/bank transfer,
+    // uploaded and approved before the visit) covers the base service
+    // price — Front Desk may still scan that same base price (and any
+    // add-ons used during the stay) onto this same bill as line items,
+    // same as before. Without this offset, collecting payment here
+    // would double-charge the customer for what they already paid
+    // upfront. amount_prepaid is 0 whenever there's no approved proof
+    // for this booking, so an unrelated/never-prepaid visit compiles
+    // exactly as it always has.
+    let amountPrepaid = 0;
+    if (requestData.booking_id) {
+      const { data: approvedProof } = await client
+        .schema('billing')
+        .from('payment_proofs')
+        .select('amount')
+        .eq('reference_type', 'booking')
+        .eq('reference_id', requestData.booking_id)
+        .eq('status', 'approved')
+        .maybeSingle();
+      amountPrepaid = approvedProof ? Number(approvedProof.amount) : 0;
+    }
+
     return {
       success: true,
       service_request_id: payload.service_request_id,
       pet_name: petName,
       line_items: line_items,
       total_amount: total_amount,
+      amount_prepaid: amountPrepaid,
+      balance_due: Math.max(total_amount - amountPrepaid, 0),
       status: requestData.status || "pending"
     };
   }
@@ -121,5 +146,199 @@ export class BillingServiceService {
       itil_status: "Closed",
       message: "Payment successful. ITIL Service Request closed. Ready for feedback loop."
     };
+  }
+
+  // =====================================
+  // GAP FIX: Manual payment proof upload & approval. No payment gateway
+  // exists — a Pet Owner pays by bank transfer/GCash outside the app,
+  // uploads a screenshot, and a human (Front Desk/Manager/BO) approves
+  // or rejects it. Applies to both bookings and shop orders.
+  // =====================================
+
+  // Server-resolved for an order (never trust the client for its own
+  // total). Self-reported for a booking — no price list exists on a
+  // booking itself, so Front Desk visually verifies the screenshot
+  // matches before approving.
+  private async resolveProofAmount(client: any, payload: { referenceType: string; referenceId: string; callerId: string; amount?: number }): Promise<number> {
+    if (payload.referenceType === 'order') {
+      const { data: order, error } = await client
+        .schema('inventory')
+        .from('orders')
+        .select('order_id, user_id, total')
+        .eq('order_id', payload.referenceId)
+        .eq('user_id', payload.callerId)
+        .maybeSingle();
+      if (error) throw new RpcException(error.message);
+      if (!order) throw new RpcException({ statusCode: 404, message: 'Order not found.' });
+      return Number(order.total);
+    }
+
+    const { data: booking, error } = await client
+      .schema('booking')
+      .from('bookings')
+      .select('booking_id, owner_id')
+      .eq('booking_id', payload.referenceId)
+      .eq('owner_id', payload.callerId)
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!booking) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+    if (!payload.amount || Number(payload.amount) <= 0) {
+      throw new RpcException({ statusCode: 400, message: 'amount is required for a booking payment proof.' });
+    }
+    return Number(payload.amount);
+  }
+
+  async uploadPaymentProof(payload: {
+    token: string;
+    callerId: string;
+    referenceType: string;
+    referenceId: string;
+    amount?: number;
+    imageBase64: string;
+    mimeType?: string;
+  }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    await verifySupabaseUserRpc(client, payload.token);
+
+    if (payload.referenceType !== 'booking' && payload.referenceType !== 'order') {
+      throw new RpcException({ statusCode: 400, message: 'reference_type must be "booking" or "order".' });
+    }
+    if (!payload.imageBase64) {
+      throw new RpcException({ statusCode: 400, message: 'A screenshot is required.' });
+    }
+
+    const resolvedAmount = await this.resolveProofAmount(client, payload);
+
+    const buffer = Buffer.from(payload.imageBase64.replace(/^data:.*;base64,/, ''), 'base64');
+    const contentType = payload.mimeType || 'image/jpeg';
+    const ext = contentType.split('/')[1] || 'jpg';
+    const path = `${payload.referenceType}/${payload.referenceId}.${ext}`;
+
+    // Backend-mediated upload via the admin client — private bucket,
+    // Pet Owner never talks to Storage directly. Overwrites any
+    // previous screenshot for this exact reference on re-upload.
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { error: uploadError } = await adminClient.storage
+      .from(BillingServiceService.PAYMENT_PROOFS_BUCKET)
+      .upload(path, buffer, { contentType, upsert: true });
+    if (uploadError) throw new RpcException(`Screenshot upload failed: ${uploadError.message}`);
+
+    // Admin client for the row write itself (same reasoning as every
+    // other write-after-ownership-check this project has landed on:
+    // check ownership explicitly in code, then write with an elevated
+    // client, rather than leaning on RLS to also catch a 0-row match).
+    // Upsert on (reference_type, reference_id) resets status to
+    // pending_review and clears any prior review on re-upload — a
+    // rejected proof can simply be replaced with a new screenshot.
+    const { data: proof, error: upsertError } = await adminClient
+      .schema('billing')
+      .from('payment_proofs')
+      .upsert(
+        {
+          reference_type: payload.referenceType,
+          reference_id: payload.referenceId,
+          owner_id: payload.callerId,
+          amount: resolvedAmount,
+          screenshot_path: path,
+          status: 'pending_review',
+          reviewed_by: null,
+          reject_reason: null,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'reference_type,reference_id' },
+      )
+      .select('proof_id, reference_type, reference_id, amount, status, created_at')
+      .single();
+    if (upsertError) throw new RpcException(upsertError.message);
+
+    return { success: true, ...proof, message: 'Payment proof submitted for review.' };
+  }
+
+  async getMyPaymentProofs(payload: { token: string; callerId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    await verifySupabaseUserRpc(client, payload.token);
+
+    const { data, error } = await client
+      .schema('billing')
+      .from('payment_proofs')
+      .select('proof_id, reference_type, reference_id, amount, status, reject_reason, created_at, updated_at')
+      .eq('owner_id', payload.callerId)
+      .order('updated_at', { ascending: false });
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data: data || [] };
+  }
+
+  async getPaymentProofs(payload: { token: string; status?: string; page?: string | number; pageSize?: string | number }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+
+    let query = adminClient
+      .schema('billing')
+      .from('payment_proofs')
+      .select('*', { count: 'exact' })
+      .order('created_at', { ascending: false });
+    if (payload.status) query = query.eq('status', payload.status);
+
+    const { data, error, count } = await query.range(from, to);
+    if (error) throw new RpcException(error.message);
+
+    const proofs = data || [];
+    const ownerIds = [...new Set(proofs.map((p: any) => p.owner_id))];
+    const { data: owners } = ownerIds.length
+      ? await adminClient.schema('core').from('users').select('user_id, name').in('user_id', ownerIds)
+      : { data: [] as any[] };
+    const ownerNameById = new Map((owners || []).map((o: any) => [o.user_id, o.name]));
+
+    const enriched = await Promise.all(
+      proofs.map(async (p: any) => {
+        const { data: signed } = await adminClient.storage
+          .from(BillingServiceService.PAYMENT_PROOFS_BUCKET)
+          .createSignedUrl(p.screenshot_path, 600);
+        return {
+          ...p,
+          customer_name: ownerNameById.get(p.owner_id) || 'Unknown',
+          screenshot_url: signed?.signedUrl || null,
+        };
+      }),
+    );
+
+    return buildPaginatedResponse(enriched, page, pageSize, count || 0);
+  }
+
+  // Updates only billing's own payment_proofs row. The caller (gateway)
+  // is responsible for then telling booking-service/inventory-service
+  // to flip that record's own payment_status — this method never
+  // writes outside its own schema.
+  async reviewPaymentProof(payload: { callerId: string; proofId: string; decision: 'approved' | 'rejected'; reason?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    const { data: proof, error: fetchError } = await adminClient
+      .schema('billing')
+      .from('payment_proofs')
+      .select('proof_id, reference_type, reference_id, status, amount')
+      .eq('proof_id', payload.proofId)
+      .maybeSingle();
+    if (fetchError) throw new RpcException(fetchError.message);
+    if (!proof) throw new RpcException({ statusCode: 404, message: 'Payment proof not found.' });
+    if (proof.status !== 'pending_review') {
+      throw new RpcException({ statusCode: 409, message: `This proof was already "${proof.status}" — it can't be reviewed again.` });
+    }
+
+    const { data: updated, error: updateError } = await adminClient
+      .schema('billing')
+      .from('payment_proofs')
+      .update({
+        status: payload.decision,
+        reviewed_by: payload.callerId,
+        reject_reason: payload.decision === 'rejected' ? (payload.reason || null) : null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('proof_id', payload.proofId)
+      .select('proof_id, reference_type, reference_id, amount, status, reject_reason')
+      .single();
+    if (updateError) throw new RpcException(updateError.message);
+
+    return { success: true, ...updated, message: `Payment proof ${payload.decision}.` };
   }
 }

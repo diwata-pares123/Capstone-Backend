@@ -53,6 +53,11 @@ export class GetMyPetsResponseDto {
   @ApiProperty({ type: PaginationMetaDto }) pagination!: PaginationMetaDto;
 }
 
+export class DeactivatePetResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ example: 'Pet profile deleted.' }) message!: string;
+}
+
 // Matches ManagerPetProfilesPage.jsx's table columns exactly (Pet ID, Pet,
 // Breed, Type, Owner, Contact) — PetRecordDto plus the owner fields that
 // page needs and the per-owner pet endpoint has no reason to resolve.

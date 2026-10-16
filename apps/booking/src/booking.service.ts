@@ -514,11 +514,23 @@ export class BookingService {
 
     // 3. Automated Email Dispatch via Resend
     try {
-      const { Resend } = require('resend'); 
-      
+      const { Resend } = require('resend');
+
       // Pull key securely from your .env file
       const apiKey = process.env.RESEND_API_KEY;
-      const recipientEmail = process.env.TEST_RECEIVER_EMAIL;
+
+      // GAP FIX: previously always sent to TEST_RECEIVER_EMAIL, regardless
+      // of whose booking this was — every real/test confirmation landed in
+      // one inbox. Resolve the real pet owner's email here instead; admin
+      // client because a Front Desk caller reading another user's
+      // core.users row is a cross-user read, which RLS silently filters to
+      // zero rows for a user-scoped client (same gap already fixed this
+      // session for staff/owner name resolution elsewhere). Falls back to
+      // TEST_RECEIVER_EMAIL only if that lookup genuinely finds nothing —
+      // never blocks the real confirm action over a missing email.
+      const adminClient = SupabaseFactory.createAdminClient();
+      const { data: owner } = await adminClient.schema('core').from('users').select('email').eq('user_id', bookingUpdate.owner_id).maybeSingle();
+      const recipientEmail = owner?.email || process.env.TEST_RECEIVER_EMAIL;
 
       if (!apiKey || apiKey.startsWith('re_your_actual')) {
         console.warn('⚠️ Resend API Key is missing or unconfigured in .env file.');
@@ -577,7 +589,31 @@ export class BookingService {
       .single();
 
     if (error) throw new RpcException(error.message);
-    return { success: true, booking_id: data.booking_id, status }; 
+    return { success: true, booking_id: data.booking_id, status };
+  }
+
+  // GAP FIX: internal-only — reached exclusively via a TCP call from the
+  // gateway's payments flow after billing-service records a payment
+  // proof's approval/rejection. Deliberately separate from `status`
+  // above (that's the booking's own operational lifecycle — pending/
+  // confirmed/checked_in/... — reusing it for payment state would
+  // collide with the slot-conflict and cancellable-status checks that
+  // already key off those exact values). Admin client: this is a
+  // system-internal write triggered by a Front Desk/Manager/BO review
+  // action, not something the submitting Pet Owner's own session does.
+  async setBookingPaymentStatus(payload: { bookingId: string; paymentStatus: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('booking')
+      .from('bookings')
+      .update({ payment_status: payload.paymentStatus, updated_at: new Date().toISOString() })
+      .eq('booking_id', payload.bookingId)
+      .select('booking_id, payment_status')
+      .maybeSingle();
+
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+    return { success: true, booking_id: data.booking_id, payment_status: data.payment_status };
   }
 
   async rescheduleBooking(payload: any) {
