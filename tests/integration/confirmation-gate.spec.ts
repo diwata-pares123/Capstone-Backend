@@ -1,4 +1,4 @@
-import { api, authHeader, clearCart, createTestPet, loadSharedAccount, registerTestItem, TestAccount, uniqueBookingSlot } from './helpers/test-client';
+import { api, authHeader, clearCart, createTestPet, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount, uniqueBookingSlot } from './helpers/test-client';
 
 // Covers libs/common/src/confirmation/ (ConfirmationGuard + @RequiresConfirmation)
 // across all three gated endpoints: shop checkout, booking cancel, and
@@ -6,16 +6,34 @@ import { api, authHeader, clearCart, createTestPet, loadSharedAccount, registerT
 describe('Confirmation-required gate', () => {
   let bo: TestAccount;
   let po: TestAccount;
+  // Test-suite hygiene: deactivates every item this file registers instead
+  // of leaving it in the catalog forever (same reasoning as
+  // inventory-catalog.spec.ts).
+  const createdItemIds: string[] = [];
 
   beforeAll(async () => {
     bo = loadSharedAccount('bo');
     po = loadSharedAccount('po');
   });
 
+  afterEach(async () => {
+    // Clear the shared po account's cart before deactivating — "is rejected
+    // without confirmed: true" adds an item to cart and its checkout is
+    // deliberately rejected, which would otherwise leave a cart row pointing
+    // at an item this cleanup is about to deactivate, corrupting later tests
+    // that share this same po account's cart.
+    await clearCart(po.accessToken).catch(() => {});
+    while (createdItemIds.length > 0) {
+      const itemId = createdItemIds.pop()!;
+      await deactivateTestItem(bo, itemId).catch(() => {});
+    }
+  });
+
   describe('shop checkout', () => {
     it('is rejected without confirmed: true', async () => {
       await clearCart(po.accessToken);
-      const itemId = await registerTestItem(bo.accessToken, 5);
+      const itemId = await registerTestItem(bo, 5);
+      createdItemIds.push(itemId);
       await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
 
       const res = await api.post('/shop/checkout', { delivery_method: 'pickup' }, { headers: authHeader(po.accessToken) });
@@ -25,7 +43,8 @@ describe('Confirmation-required gate', () => {
 
     it('proceeds with confirmed: true', async () => {
       await clearCart(po.accessToken);
-      const itemId = await registerTestItem(bo.accessToken, 5);
+      const itemId = await registerTestItem(bo, 5);
+      createdItemIds.push(itemId);
       await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
 
       const res = await api.post(

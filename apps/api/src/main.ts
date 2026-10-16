@@ -67,11 +67,23 @@ async function bootstrap() {
   // value (e.g. "not-a-number") gets rejected.
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, transformOptions: { enableImplicitConversion: true } }));
 
-  // 2. Enable CORS so Maxene's frontend can actually talk to this Gateway
+  // 2. Enable CORS so Maxene's frontend can actually talk to this Gateway.
+  // GAP FIX: origin: '*' combined with credentials: true is both invalid
+  // (browsers refuse to honor a credentialed wildcard-origin response —
+  // the combination silently does nothing useful) and, read on its own
+  // merit, means literally any website can call this API from a user's
+  // browser. Auth here is Bearer-token-only (RolesGuard reads
+  // Authorization headers, not cookies — confirmed nothing in this
+  // codebase sets/reads a session cookie), so credentials: true was
+  // never actually needed; dropped rather than kept to "fix" a
+  // combination that didn't need to exist. origin is now the real known
+  // frontend origin(s), configurable via FRONTEND_URL so a future
+  // deployed domain is a .env change, not a code change — defaults to
+  // the Capstone-Frontend Vite dev server (no server.port override in
+  // its vite.config.js, so 5173 is Vite's real default, not a guess).
   app.enableCors({
-    origin: '*',
+    origin: (process.env.FRONTEND_URL || 'http://localhost:5173').split(','),
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
-    credentials: true,
   });
 
   // 3. Swagger/OpenAPI docs — DTOs are now enforced by the global

@@ -1,4 +1,4 @@
-import { api, authHeader, createTestPet, loadSharedAccount, TestAccount, uniqueBookingSlot } from './helpers/test-client';
+import { api, authHeader, createTestPet, loadSharedAccount, deactivateTestItem, TestAccount, uniqueBookingSlot } from './helpers/test-client';
 
 describe('POS — barcode scan deducts inventory and appends to the bill', () => {
   let bo: TestAccount;
@@ -13,7 +13,7 @@ describe('POS — barcode scan deducts inventory and appends to the bill', () =>
     const barcode = `it-pos-${Date.now()}`;
     const register = await api.post(
       '/inventory',
-      { barcode, item_name: 'POS Test Item', category: 'consumables', stock_quantity: 10, unit_price: 25 },
+      { barcode, item_name: 'POS Test Item', category: 'consumables', stock_quantity: 10, unit_price: 25, confirm_password: bo.password },
       { headers: authHeader(bo.accessToken) },
     );
     expect(register.status).toBe(201);
@@ -41,6 +41,11 @@ describe('POS — barcode scan deducts inventory and appends to the bill', () =>
     const bill = await api.get(`/billing/${serviceRequestId}`, { headers: authHeader(bo.accessToken) });
     expect(bill.status).toBe(200);
     expect(bill.data.total_amount).toBeGreaterThanOrEqual(50);
+
+    // Test-suite hygiene: deactivates the registered item instead of
+    // leaving it in the catalog forever (same reasoning as
+    // inventory-catalog.spec.ts).
+    await deactivateTestItem(bo, register.data.item_id);
   }, 60000); // chains item registration + booking + confirm(+email) + scan + bill; can exceed 30s under full-suite load
 
   it('rejects a Pet Owner from using the POS (staff/attendant only)', async () => {

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min, MaxLength } from 'class-validator';
 
 export class UploadPaymentProofDto {
   @ApiProperty({ example: 'booking', description: '"booking" or "order" — which record this proof is for.' })
@@ -11,6 +11,19 @@ export class UploadPaymentProofDto {
   @IsString()
   @IsNotEmpty()
   reference_id!: string;
+
+  // GAP FIX: lets Front Desk cross-check the typed number against the
+  // uploaded screenshot before approving — a second verification
+  // signal, not a replacement for the screenshot or the claimed
+  // amount. Deliberately no format/length-pattern validation beyond a
+  // sane max: this covers both GCash and bank transfers, and bank
+  // reference formats vary too much across providers to validate
+  // safely against a single pattern.
+  @ApiProperty({ example: '1234567890123', description: "The GCash/bank transaction reference number from the receipt." })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  reference_number!: string;
 
   // Required only for a booking (no price list exists on a booking
   // itself) — ignored for an order, whose amount is always resolved

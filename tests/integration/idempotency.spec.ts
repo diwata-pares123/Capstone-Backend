@@ -1,16 +1,26 @@
-import { api, authHeader, clearCart, loadSharedAccount, registerTestItem, TestAccount } from './helpers/test-client';
+import { api, authHeader, clearCart, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount } from './helpers/test-client';
 
 // Covers apps/api/src/interceptors/idempotency.interceptor.ts — replaying the
 // same Idempotency-Key on a mutating request must return the original cached
 // result instead of re-running the handler.
 describe('Idempotency keys', () => {
+  let bo: TestAccount;
   let po: TestAccount;
   let itemId: string;
 
   beforeAll(async () => {
-    const bo = loadSharedAccount('bo');
+    bo = loadSharedAccount('bo');
     po = loadSharedAccount('po');
-    itemId = await registerTestItem(bo.accessToken, 5);
+    itemId = await registerTestItem(bo, 5);
+  });
+
+  afterAll(async () => {
+    // Clear the shared po account's cart before deactivating — defensive,
+    // same reasoning as the other spec files sharing this account.
+    await clearCart(po.accessToken).catch(() => {});
+    // Test-suite hygiene: deactivates the shared item instead of leaving it
+    // in the catalog forever (same reasoning as inventory-catalog.spec.ts).
+    await deactivateTestItem(bo, itemId).catch(() => {});
   });
 
   it('replaying the same Idempotency-Key on checkout returns the original order, not a re-run', async () => {

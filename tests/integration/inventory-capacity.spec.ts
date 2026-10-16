@@ -1,16 +1,33 @@
-import { api, authHeader, clearCart, createTestPet, loadSharedAccount, registerTestItem, TestAccount, uniqueBookingSlot } from './helpers/test-client';
+import { api, authHeader, clearCart, createTestPet, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount, uniqueBookingSlot } from './helpers/test-client';
 
 describe('Service-supply mapping, projected shortages, and booking capacity warning', () => {
   let bo: TestAccount;
   let po: TestAccount;
+  // Test-suite hygiene: deactivates every item this file registers instead
+  // of leaving it in the catalog forever (same reasoning as
+  // inventory-catalog.spec.ts).
+  const createdItemIds: string[] = [];
 
   beforeAll(async () => {
     bo = loadSharedAccount('bo');
     po = loadSharedAccount('po');
   });
 
+  afterEach(async () => {
+    // Clear the shared po account's cart before deactivating — defensive:
+    // if any assertion above throws mid-test, a cart row could be left
+    // pointing at an item this cleanup is about to deactivate, corrupting
+    // later tests that share this same po account's cart.
+    await clearCart(po.accessToken).catch(() => {});
+    while (createdItemIds.length > 0) {
+      const itemId = createdItemIds.pop()!;
+      await deactivateTestItem(bo, itemId).catch(() => {});
+    }
+  });
+
   it('supports the full service-supply mapping CRUD lifecycle (Business Owner only)', async () => {
-    const itemId = await registerTestItem(bo.accessToken, 10);
+    const itemId = await registerTestItem(bo, 10);
+    createdItemIds.push(itemId);
 
     const create = await api.post(
       '/inventory/service-supplies',
@@ -35,7 +52,8 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
   });
 
   it('rejects a non-Business-Owner from managing service-supply mappings', async () => {
-    const itemId = await registerTestItem(bo.accessToken, 10);
+    const itemId = await registerTestItem(bo, 10);
+    createdItemIds.push(itemId);
     const res = await api.post(
       '/inventory/service-supplies',
       { service_type: 'boarding', item_id: itemId, uses_per_item: 5 },
@@ -45,7 +63,8 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
   });
 
   it('booking submission carries a soft inventory_warning once demand exceeds mapped capacity, and never blocks the booking', async () => {
-    const itemId = await registerTestItem(bo.accessToken, 1); // stock 1, capacity = 1 booking
+    const itemId = await registerTestItem(bo, 1); // stock 1, capacity = 1 booking
+    createdItemIds.push(itemId);
     await api.post(
       '/inventory/service-supplies',
       { service_type: 'vet_consultations', item_id: itemId, uses_per_item: 1 },
@@ -99,7 +118,8 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
   describe('shop order self-cancellation', () => {
     async function placeTestOrder(): Promise<{ orderId: string; itemId: string }> {
       await clearCart(po.accessToken);
-      const itemId = await registerTestItem(bo.accessToken, 5);
+      const itemId = await registerTestItem(bo, 5);
+      createdItemIds.push(itemId);
       await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
       const checkout = await api.post(
         '/shop/checkout',

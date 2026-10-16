@@ -6,6 +6,7 @@ import { UsageReportDto } from './dto/inventory/usage-report.dto';
 import { RegisterProductDto } from './dto/inventory/register-product.dto';
 import { UpdateProductDto } from './dto/inventory/update-product.dto';
 import { RestockItemDto } from './dto/inventory/restock-item.dto';
+import { DeactivateItemDto } from './dto/inventory/deactivate-item.dto';
 import { CreateServiceSupplyDto } from './dto/inventory/create-service-supply.dto';
 import { UpdateServiceSupplyDto } from './dto/inventory/update-service-supply.dto';
 import { SavePurchaseRequestDto } from './dto/inventory/save-purchase-request.dto';
@@ -25,6 +26,7 @@ import {
   SavePurchaseRequestResponseDto,
   GetDeliverySlipResponseDto,
   SaveDeliverySlipResponseDto,
+  SetItemActiveResponseDto,
 } from './dto/inventory/inventory-responses.dto';
 
 @ApiTags('Inventory')
@@ -100,6 +102,36 @@ export class InventoryGatewayController {
     return this.inventoryClient.send(
       { cmd: 'restock_item' },
       { token: req.user.access_token, ...body }
+    );
+  }
+
+  // GAP FIX: there was no way to retire a discontinued product at all —
+  // see inventory-service.service.ts's deactivateItem for the full
+  // reasoning (is_active existed but was unreachable through
+  // UpdateProductDto's whitelist). Dedicated route, not a general
+  // field on PATCH /inventory/:item_id, matching the same
+  // deactivate/reactivate shape already used for pets and staff
+  // accounts. Password-confirmed like register/restock — same
+  // consequence class of write on this resource.
+  @Patch(':item_id/deactivate')
+  @Roles(1, 5)
+  @ApiOperation({ summary: "Retire a product — hides it from the public shop catalog immediately, keeps it visible in staff's own inventory view. Requires confirm_password." })
+  @ApiResponse({ status: 200, type: SetItemActiveResponseDto })
+  deactivateItem(@Request() req: any, @Param('item_id') itemId: string, @Body() body: DeactivateItemDto) {
+    return this.inventoryClient.send(
+      { cmd: 'deactivate_item' },
+      { token: req.user.access_token, item_id: itemId, confirm_password: body.confirm_password },
+    );
+  }
+
+  @Patch(':item_id/reactivate')
+  @Roles(1, 5)
+  @ApiOperation({ summary: 'Bring a previously retired product back into the public shop catalog. Requires confirm_password.' })
+  @ApiResponse({ status: 200, type: SetItemActiveResponseDto })
+  reactivateItem(@Request() req: any, @Param('item_id') itemId: string, @Body() body: DeactivateItemDto) {
+    return this.inventoryClient.send(
+      { cmd: 'reactivate_item' },
+      { token: req.user.access_token, item_id: itemId, confirm_password: body.confirm_password },
     );
   }
 

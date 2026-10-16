@@ -2,7 +2,6 @@
 import { Injectable, CanActivate, ExecutionContext, UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { SupabaseFactory, verifySupabaseUser } from '../supabase.factory';
-// FIX 3: Added the extra '/roles' to match your folder structure
 import { ROLES_KEY } from '../roles/roles.decorator';
 
 @Injectable()

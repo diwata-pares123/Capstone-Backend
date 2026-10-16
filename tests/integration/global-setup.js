@@ -13,10 +13,22 @@ const axios = require('axios');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+require('dotenv').config({ path: path.join(__dirname, '..', '..', '.env') });
+const { createClient } = require('@supabase/supabase-js');
 
 const BASE_URL = 'http://localhost:3000/api';
 const SHARED_ACCOUNTS_FILE = path.join(os.tmpdir(), 'capstone-integration-accounts.json');
 
+// GAP FIX (found running this exact suite live): /auth/signup always forces
+// role_id = 4 regardless of what's requested — a deliberate security fix
+// (self-signup can never grant Business Owner), already documented and
+// verified elsewhere in this project's own test coverage. This helper asked
+// for role_id 1 and never got it, which means every "bo" account this
+// global-setup ever created was secretly a Pet Owner — the whole suite only
+// ever looked healthy because a manually-promoted account from outside this
+// script happened to still be sitting in the shared-accounts file. Promoting
+// via the admin client after signup, same as how every other role
+// assignment in this codebase bypasses that same self-signup guard.
 async function createAccount(rolePrefix, roleId) {
   const email = `it-shared-${rolePrefix}-${Date.now()}@mailinator.com`;
   const password = 'TestPass123!';
@@ -36,6 +48,12 @@ async function createAccount(rolePrefix, roleId) {
   const userId = loginRes.data?.data?.user?.user_id;
   if (!accessToken || !userId) {
     throw new Error(`Global setup: failed to log in shared account (${rolePrefix}): ${JSON.stringify(loginRes.data)}`);
+  }
+
+  if (roleId !== 4) {
+    const admin = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+    const { error } = await admin.schema('core').from('users').update({ role_id: roleId }).eq('user_id', userId);
+    if (error) throw new Error(`Global setup: failed to promote shared account (${rolePrefix}) to role_id ${roleId}: ${error.message}`);
   }
 
   return { email, password, userId, accessToken };

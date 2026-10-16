@@ -327,10 +327,59 @@ export class InventoryServiceService {
 
     return {
       success: true,
-      transaction_id: `tx-restock-${item_id.substring(0, 8)}`, 
+      transaction_id: `tx-restock-${item_id.substring(0, 8)}`,
       new_stock_quantity: newStock,
       message: 'Inventory restocked and transaction logged.'
     };
+  }
+
+  // GAP FIX: there was no way to retire a discontinued product at all —
+  // UpdateProductDto doesn't whitelist is_active (the field exists on
+  // updateProduct's payload type but was never reachable through the
+  // gateway's DTO, so it was dead code in practice), and a hard DELETE
+  // risks orphaning the 673+ real orders/cart items/billing lines that
+  // already reference item_id with no FK enforcing it. Same soft-delete
+  // shape as deactivatePet/setAccountActive. is_active=false
+  // immediately hides it from the public GET /shop/products (already
+  // filters is_active=true) while staff's own GET /inventory keeps
+  // showing it (deliberately unfiltered, same as staff pet/account
+  // lists) so it can be reactivated later.
+  async deactivateItem(payload: { token: string; item_id: string; confirm_password: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    await verifyUserPassword(authUser.email as string, payload.confirm_password);
+
+    const { data, error } = await client
+      .schema('inventory')
+      .from('inventory')
+      .update({ is_active: false, updated_at: new Date().toISOString() })
+      .eq('item_id', payload.item_id)
+      .select('item_id, is_active')
+      .maybeSingle();
+
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Item not found.' });
+
+    return { success: true, item_id: data.item_id, is_active: data.is_active, message: 'Product deactivated.' };
+  }
+
+  async reactivateItem(payload: { token: string; item_id: string; confirm_password: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    await verifyUserPassword(authUser.email as string, payload.confirm_password);
+
+    const { data, error } = await client
+      .schema('inventory')
+      .from('inventory')
+      .update({ is_active: true, updated_at: new Date().toISOString() })
+      .eq('item_id', payload.item_id)
+      .select('item_id, is_active')
+      .maybeSingle();
+
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Item not found.' });
+
+    return { success: true, item_id: data.item_id, is_active: data.is_active, message: 'Product reactivated.' };
   }
 
   // =====================================

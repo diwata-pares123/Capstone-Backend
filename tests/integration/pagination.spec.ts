@@ -1,4 +1,4 @@
-import { api, authHeader, createTestPet, loadSharedAccount, registerTestItem, TestAccount, uniqueBookingSlot } from './helpers/test-client';
+import { api, authHeader, clearCart, createTestPet, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount, uniqueBookingSlot } from './helpers/test-client';
 
 // Covers the new pagination default (page 1, page_size 20) across the 7
 // endpoints scoped for it: catalog (staff + public), staff booking list,
@@ -7,10 +7,27 @@ import { api, authHeader, createTestPet, loadSharedAccount, registerTestItem, Te
 describe('Pagination', () => {
   let bo: TestAccount;
   let po: TestAccount;
+  // Test-suite hygiene: deactivates every item this file registers instead
+  // of leaving it in the catalog forever (same reasoning as
+  // inventory-catalog.spec.ts).
+  const createdItemIds: string[] = [];
 
   beforeAll(() => {
     bo = loadSharedAccount('bo');
     po = loadSharedAccount('po');
+  });
+
+  afterEach(async () => {
+    // Clear the shared po account's cart before deactivating — the
+    // unbounded-cart test below adds an item without ever checking out,
+    // which would otherwise leave a cart row pointing at an item this
+    // cleanup is about to deactivate, corrupting later tests that share
+    // this same po account's cart.
+    await clearCart(po.accessToken).catch(() => {});
+    while (createdItemIds.length > 0) {
+      const itemId = createdItemIds.pop()!;
+      await deactivateTestItem(bo, itemId).catch(() => {});
+    }
   });
 
   describe('GET /inventory (staff catalog)', () => {
@@ -75,7 +92,8 @@ describe('Pagination', () => {
 
   describe('GET /shop/orders', () => {
     it('is paginated for the calling Pet Owner', async () => {
-      const itemId = await registerTestItem(bo.accessToken, 5);
+      const itemId = await registerTestItem(bo, 5);
+      createdItemIds.push(itemId);
       await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
       await api.post('/shop/checkout', { delivery_method: 'pickup', confirmed: true }, { headers: authHeader(po.accessToken) });
 
@@ -107,7 +125,8 @@ describe('Pagination', () => {
 
   describe('Endpoints deliberately excluded from pagination', () => {
     it('cart still returns everything unbounded (inherently small, per-user)', async () => {
-      const itemId = await registerTestItem(bo.accessToken, 5);
+      const itemId = await registerTestItem(bo, 5);
+      createdItemIds.push(itemId);
       await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
       const res = await api.get('/shop/cart', { headers: authHeader(po.accessToken) });
       expect(res.status).toBe(200);

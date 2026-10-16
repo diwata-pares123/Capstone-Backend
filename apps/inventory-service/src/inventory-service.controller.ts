@@ -21,6 +21,16 @@ export class InventoryServiceController {
     return this.inventoryService.restockItem(data);
   }
 
+  @MessagePattern({ cmd: 'deactivate_item' })
+  async deactivateItem(@Payload() data: { token: string; item_id: string; confirm_password: string }) {
+    return this.inventoryService.deactivateItem(data);
+  }
+
+  @MessagePattern({ cmd: 'reactivate_item' })
+  async reactivateItem(@Payload() data: { token: string; item_id: string; confirm_password: string }) {
+    return this.inventoryService.reactivateItem(data);
+  }
+
   @MessagePattern({ cmd: 'get_purchase_request' })
   async getPurchaseRequest(@Payload() data: { token: string; itemId: string }) {
     return this.inventoryService.getPurchaseRequest(data);

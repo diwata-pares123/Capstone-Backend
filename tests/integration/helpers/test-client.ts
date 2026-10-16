@@ -2,6 +2,10 @@ import axios from 'axios';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { createClient } from '@supabase/supabase-js';
+import * as dotenv from 'dotenv';
+
+dotenv.config({ path: path.join(__dirname, '..', '..', '.env') });
 
 const SHARED_ACCOUNTS_FILE = path.join(os.tmpdir(), 'capstone-integration-accounts.json');
 
@@ -50,6 +54,12 @@ export interface TestAccount {
 // endpoint (never manufactured by writing DB rows directly), then logs in to
 // get a real access token. Matches the manual account-creation pattern used
 // throughout this session's curl testing.
+// GAP FIX: /auth/signup always forces role_id = 4 regardless of what's
+// requested (deliberate security fix — self-signup can never grant anything
+// but Pet Owner), so any caller asking for a different role here silently
+// got a Pet Owner back instead — same bug found and fixed in
+// global-setup.js's own account creation. Promoting via the admin client
+// afterward, same as that fix.
 export async function createTestAccount(rolePrefix: string, roleId: number): Promise<TestAccount> {
   const email = `it-${rolePrefix}-${uniqueSuffix()}@mailinator.com`;
   const password = 'TestPass123!';
@@ -71,6 +81,12 @@ export async function createTestAccount(rolePrefix: string, roleId: number): Pro
     throw new Error(`Failed to log in test account (${rolePrefix}): ${JSON.stringify(loginRes.data)}`);
   }
 
+  if (roleId !== 4) {
+    const admin = createClient(process.env.SUPABASE_URL as string, process.env.SUPABASE_SERVICE_ROLE_KEY as string);
+    const { error } = await admin.schema('core').from('users').update({ role_id: roleId }).eq('user_id', userId);
+    if (error) throw new Error(`Failed to promote test account (${rolePrefix}) to role_id ${roleId}: ${error.message}`);
+  }
+
   return { email, password, userId, accessToken };
 }
 
@@ -79,7 +95,7 @@ export async function createTestAccount(rolePrefix: string, roleId: number): Pro
 // this suite's total /auth/login volume low enough to not collide with the
 // login endpoint's own 10-req/60s rate limit (see rate-limiting.spec.ts,
 // which deliberately exhausts that same bucket).
-export function loadSharedAccount(role: 'bo' | 'po'): TestAccount {
+export function loadSharedAccount(role: 'bo' | 'po' | 'fd' | 'groomer' | 'mgr'): TestAccount {
   const raw = fs.readFileSync(SHARED_ACCOUNTS_FILE, 'utf-8');
   const accounts = JSON.parse(raw);
   return accounts[role];
@@ -87,7 +103,12 @@ export function loadSharedAccount(role: 'bo' | 'po'): TestAccount {
 
 // Registers a real inventory item (Business Owner only) with a given stock
 // level, via the real endpoint — never by inserting a DB row directly.
-export async function registerTestItem(boToken: string, stockQuantity: number): Promise<string> {
+// GAP FIX: confirm_password is required on this endpoint (verifyUserPassword
+// re-checks the caller's own account password server-side) — this helper
+// never sent it, so every call was actually failing 400 against the real
+// backend until now. Takes the full account (not just its token) since the
+// password has to come from the account the token belongs to.
+export async function registerTestItem(bo: TestAccount, stockQuantity: number): Promise<string> {
   const res = await api.post(
     '/inventory',
     {
@@ -97,11 +118,18 @@ export async function registerTestItem(boToken: string, stockQuantity: number): 
       stock_quantity: stockQuantity,
       reorder_level: 1,
       unit_price: 10,
+      confirm_password: bo.password,
     },
-    { headers: authHeader(boToken) },
+    { headers: authHeader(bo.accessToken) },
   );
   if (!res.data?.success) throw new Error(`Failed to register test item: ${JSON.stringify(res.data)}`);
   return res.data.item_id;
+}
+
+// Cleanup counterpart — deactivates (soft-deletes) a test item instead of
+// leaving it in the catalog forever. Same password-confirm requirement.
+export async function deactivateTestItem(bo: TestAccount, itemId: string): Promise<void> {
+  await api.patch(`/inventory/${itemId}/deactivate`, { confirm_password: bo.password }, { headers: authHeader(bo.accessToken) });
 }
 
 // booking.bookings has a real "unique_booking_slot" constraint (one booking
@@ -139,7 +167,14 @@ export async function clearCart(poToken: string): Promise<void> {
   const res = await api.get('/shop/cart', { headers: authHeader(poToken) });
   const items: any[] = res.data?.data || [];
   for (const item of items) {
-    await api.delete(`/shop/cart/${item.item_id}`, { headers: authHeader(poToken) });
+    // GAP FIX (found live, root cause of the cross-test cart pollution
+    // today): DELETE /shop/cart/:item_id's path param is, underneath,
+    // wired straight through to cart_items.cart_item_id (confirmed in
+    // inventory-service.service.ts's removeFromCart) — not the product's
+    // own item_id, despite the route's param name. Using item.item_id
+    // here always 404'd silently (api never throws on non-2xx), so this
+    // helper has never actually deleted anything since it was written.
+    await api.delete(`/shop/cart/${item.cart_item_id}`, { headers: authHeader(poToken) });
   }
 }
 

@@ -11,6 +11,7 @@ export class UploadPaymentProofResponseDto {
   @ApiProperty({ example: 'booking' }) reference_type!: string;
   @ApiProperty() reference_id!: string;
   @ApiProperty() amount!: number;
+  @ApiProperty({ example: '1234567890123' }) reference_number!: string;
   @ApiProperty({ example: 'pending_review' }) status!: string;
   @ApiProperty() created_at!: string;
   @ApiProperty() message!: string;
@@ -21,6 +22,7 @@ export class MyPaymentProofDto {
   @ApiProperty({ example: 'booking' }) reference_type!: string;
   @ApiProperty() reference_id!: string;
   @ApiProperty() amount!: number;
+  @ApiProperty({ example: '1234567890123' }) reference_number!: string;
   @ApiProperty({ example: 'pending_review' }) status!: string;
   @ApiPropertyOptional() reject_reason?: string;
   @ApiProperty() created_at!: string;
@@ -57,6 +59,7 @@ export class ReviewPaymentProofResponseDto {
   @ApiProperty({ example: 'booking' }) reference_type!: string;
   @ApiProperty() reference_id!: string;
   @ApiProperty() amount!: number;
+  @ApiProperty({ example: '1234567890123' }) reference_number!: string;
   @ApiProperty({ example: 'approved' }) status!: string;
   @ApiPropertyOptional() reject_reason?: string;
   @ApiProperty() message!: string;

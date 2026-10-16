@@ -170,7 +170,17 @@ export class BillingServiceService {
         .maybeSingle();
       if (error) throw new RpcException(error.message);
       if (!order) throw new RpcException({ statusCode: 404, message: 'Order not found.' });
-      return Number(order.total);
+      // GAP FIX (confirmed live): several real catalog items are priced
+      // at 0, so a real order can genuinely total 0. Without this check
+      // that flows straight into the amount > 0 CHECK constraint on
+      // payment_proofs, surfacing as an opaque 500 instead of a clear
+      // error — there's nothing to submit payment proof for on an order
+      // with nothing due.
+      const orderTotal = Number(order.total);
+      if (orderTotal <= 0) {
+        throw new RpcException({ statusCode: 400, message: 'This order has no amount due — there is nothing to submit payment proof for.' });
+      }
+      return orderTotal;
     }
 
     const { data: booking, error } = await client
@@ -194,6 +204,7 @@ export class BillingServiceService {
     referenceType: string;
     referenceId: string;
     amount?: number;
+    referenceNumber: string;
     imageBase64: string;
     mimeType?: string;
   }) {
@@ -205,6 +216,9 @@ export class BillingServiceService {
     }
     if (!payload.imageBase64) {
       throw new RpcException({ statusCode: 400, message: 'A screenshot is required.' });
+    }
+    if (!payload.referenceNumber?.trim()) {
+      throw new RpcException({ statusCode: 400, message: 'reference_number is required.' });
     }
 
     const resolvedAmount = await this.resolveProofAmount(client, payload);
@@ -239,6 +253,7 @@ export class BillingServiceService {
           reference_id: payload.referenceId,
           owner_id: payload.callerId,
           amount: resolvedAmount,
+          reference_number: payload.referenceNumber.trim(),
           screenshot_path: path,
           status: 'pending_review',
           reviewed_by: null,
@@ -247,7 +262,7 @@ export class BillingServiceService {
         },
         { onConflict: 'reference_type,reference_id' },
       )
-      .select('proof_id, reference_type, reference_id, amount, status, created_at')
+      .select('proof_id, reference_type, reference_id, amount, reference_number, status, created_at')
       .single();
     if (upsertError) throw new RpcException(upsertError.message);
 
@@ -261,7 +276,7 @@ export class BillingServiceService {
     const { data, error } = await client
       .schema('billing')
       .from('payment_proofs')
-      .select('proof_id, reference_type, reference_id, amount, status, reject_reason, created_at, updated_at')
+      .select('proof_id, reference_type, reference_id, amount, reference_number, status, reject_reason, created_at, updated_at')
       .eq('owner_id', payload.callerId)
       .order('updated_at', { ascending: false });
     if (error) throw new RpcException(error.message);
@@ -335,7 +350,7 @@ export class BillingServiceService {
         updated_at: new Date().toISOString(),
       })
       .eq('proof_id', payload.proofId)
-      .select('proof_id, reference_type, reference_id, amount, status, reject_reason')
+      .select('proof_id, reference_type, reference_id, amount, reference_number, status, reject_reason')
       .single();
     if (updateError) throw new RpcException(updateError.message);
 

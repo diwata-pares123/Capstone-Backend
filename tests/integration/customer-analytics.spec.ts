@@ -1,14 +1,30 @@
-import { api, authHeader, clearCart, loadSharedAccount, registerTestItem, TestAccount } from './helpers/test-client';
+import { api, authHeader, clearCart, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount } from './helpers/test-client';
 
 // Covers the 3 new customer buying-pattern analytics endpoints (staff only,
 // computed live from inventory.orders + inventory.order_items, no new table).
 describe('Customer buying-pattern analytics', () => {
   let bo: TestAccount;
   let po: TestAccount;
+  // Test-suite hygiene: deactivates every item this file registers instead
+  // of leaving it in the catalog forever (same reasoning as
+  // inventory-catalog.spec.ts).
+  const createdItemIds: string[] = [];
 
   beforeAll(() => {
     bo = loadSharedAccount('bo');
     po = loadSharedAccount('po');
+  });
+
+  afterEach(async () => {
+    // Clear the shared po account's cart before deactivating — defensive:
+    // if any assertion above throws mid-test, a cart row could be left
+    // pointing at an item this cleanup is about to deactivate, corrupting
+    // later tests that share this same po account's cart.
+    await clearCart(po.accessToken).catch(() => {});
+    while (createdItemIds.length > 0) {
+      const itemId = createdItemIds.pop()!;
+      await deactivateTestItem(bo, itemId).catch(() => {});
+    }
   });
 
   async function placeOrder(itemId: string, quantity: number) {
@@ -24,7 +40,8 @@ describe('Customer buying-pattern analytics', () => {
 
   describe('GET /shop/customers', () => {
     it('includes an owner after they place a real order', async () => {
-      const itemId = await registerTestItem(bo.accessToken, 20);
+      const itemId = await registerTestItem(bo, 20);
+      createdItemIds.push(itemId);
       await placeOrder(itemId, 1);
 
       // page_size set generously high — the list now defaults to page 1/20
@@ -43,8 +60,9 @@ describe('Customer buying-pattern analytics', () => {
 
   describe('GET /shop/customers/:user_id/purchase-summary', () => {
     it('computes real totals and ranks most-ordered items by total quantity', async () => {
-      const itemA = await registerTestItem(bo.accessToken, 20);
-      const itemB = await registerTestItem(bo.accessToken, 20);
+      const itemA = await registerTestItem(bo, 20);
+      const itemB = await registerTestItem(bo, 20);
+      createdItemIds.push(itemA, itemB);
 
       // 5 + 3 = 8 total of itemA across 2 orders; 1 of itemB in the second order.
       await placeOrder(itemA, 5);
@@ -85,7 +103,8 @@ describe('Customer buying-pattern analytics', () => {
 
   describe('GET /shop/customers/purchase-patterns', () => {
     it('includes the real owner with correct aggregated totals, capped at top 3 items', async () => {
-      const itemId = await registerTestItem(bo.accessToken, 20);
+      const itemId = await registerTestItem(bo, 20);
+      createdItemIds.push(itemId);
       await placeOrder(itemId, 2);
 
       const res = await api.get('/shop/customers/purchase-patterns', { headers: authHeader(bo.accessToken) });

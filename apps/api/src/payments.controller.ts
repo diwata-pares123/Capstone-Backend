@@ -46,6 +46,7 @@ export class PaymentsGatewayController {
         referenceType: body.reference_type,
         referenceId: body.reference_id,
         amount: body.amount,
+        referenceNumber: body.reference_number,
         imageBase64: body.image_base64,
         mimeType: body.mime_type,
       },

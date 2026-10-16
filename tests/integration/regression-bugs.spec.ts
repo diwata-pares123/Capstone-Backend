@@ -1,4 +1,4 @@
-import { api, authHeader, createTestPet, loadSharedAccount, TestAccount, uniqueBookingSlot } from './helpers/test-client';
+import { api, authHeader, createTestPet, loadSharedAccount, deactivateTestItem, TestAccount, uniqueBookingSlot } from './helpers/test-client';
 
 // Regression coverage for the 7 pre-existing bugs found and fixed before this
 // test suite existed (git commit 66de3ac + two RLS-only fixes applied directly
@@ -114,11 +114,12 @@ describe('Regression: 7 pre-existing bugs', () => {
   it('Bug 6 — registering a product without reorder_level succeeds (defaults threshold to 5)', async () => {
     const res = await api.post(
       '/inventory',
-      { barcode: `it-bug6-${Date.now()}`, item_name: 'Bug 6 Regression Item', category: 'consumables', stock_quantity: 5, unit_price: 10 },
+      { barcode: `it-bug6-${Date.now()}`, item_name: 'Bug 6 Regression Item', category: 'consumables', stock_quantity: 5, unit_price: 10, confirm_password: bo.password },
       { headers: authHeader(bo.accessToken) },
     );
     expect(res.status).toBe(201);
     expect(res.data.message || '').not.toMatch(/null value|not-null/i);
+    await deactivateTestItem(bo, res.data.item_id);
   });
 
   // Bug 7: deduction_report/low_stock_alerts are database VIEWS, not tables —

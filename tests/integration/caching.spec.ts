@@ -1,4 +1,4 @@
-import { api, authHeader, loadSharedAccount, TestAccount } from './helpers/test-client';
+import { api, authHeader, loadSharedAccount, deactivateTestItem, TestAccount } from './helpers/test-client';
 
 // Covers the new in-memory, TTL-only caching on GET /shop/products (see
 // apps/api/src/api.module.ts and shop.controller.ts) — the only cached
@@ -30,7 +30,7 @@ describe('Public catalog caching', () => {
     const barcode = `cache-test-${Date.now()}`;
     const register = await api.post(
       '/inventory',
-      { barcode, item_name: `${searchTerm} Item`, category: 'consumables', stock_quantity: 5, unit_price: 10 },
+      { barcode, item_name: `${searchTerm} Item`, category: 'consumables', stock_quantity: 5, unit_price: 10, confirm_password: bo.password },
       { headers: authHeader(bo.accessToken) },
     );
     expect(register.status).toBe(201);
@@ -41,6 +41,11 @@ describe('Public catalog caching', () => {
     const after = await api.get('/shop/products', { params: { search: searchTerm } });
     expect(after.status).toBe(200);
     expect(after.data.pagination.total).toBe(0);
+
+    // Test-suite hygiene: deactivates the registered item instead of
+    // leaving it in the catalog forever (same reasoning as
+    // inventory-catalog.spec.ts).
+    await deactivateTestItem(bo, register.data.item_id);
   });
 
   it('gives each distinct query string its own cache entry, not one shared global cache', async () => {

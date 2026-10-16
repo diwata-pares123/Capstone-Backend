@@ -1,12 +1,28 @@
-import { api, authHeader, loadSharedAccount, registerTestItem, TestAccount } from './helpers/test-client';
+import { api, authHeader, clearCart, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount } from './helpers/test-client';
 
 describe('Shop — public catalog, wishlist, cart, my orders', () => {
   let bo: TestAccount;
   let po: TestAccount;
+  // Test-suite hygiene: deactivates every item this file registers instead
+  // of leaving it in the catalog forever (same reasoning as
+  // inventory-catalog.spec.ts).
+  const createdItemIds: string[] = [];
 
   beforeAll(() => {
     bo = loadSharedAccount('bo');
     po = loadSharedAccount('po');
+  });
+
+  afterEach(async () => {
+    // Clear the shared po account's cart before deactivating — defensive:
+    // if any assertion above throws mid-test, a cart row could be left
+    // pointing at an item this cleanup is about to deactivate, corrupting
+    // later tests that share this same po account's cart.
+    await clearCart(po.accessToken).catch(() => {});
+    while (createdItemIds.length > 0) {
+      const itemId = createdItemIds.pop()!;
+      await deactivateTestItem(bo, itemId).catch(() => {});
+    }
   });
 
   it('GET /shop/products is browsable with no auth required', async () => {
@@ -22,7 +38,8 @@ describe('Shop — public catalog, wishlist, cart, my orders', () => {
 
   describe('wishlist', () => {
     it('supports the full add / get / remove lifecycle', async () => {
-      const itemId = await registerTestItem(bo.accessToken, 5);
+      const itemId = await registerTestItem(bo, 5);
+      createdItemIds.push(itemId);
 
       const add = await api.post('/shop/wishlist', { item_id: itemId }, { headers: authHeader(po.accessToken) });
       expect(add.status).toBe(201);
@@ -45,22 +62,29 @@ describe('Shop — public catalog, wishlist, cart, my orders', () => {
 
   describe('cart', () => {
     it('supports get / add / update-quantity / remove', async () => {
-      const itemId = await registerTestItem(bo.accessToken, 10);
+      const itemId = await registerTestItem(bo, 10);
+      createdItemIds.push(itemId);
 
       const add = await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
       expect(add.status).toBe(201);
 
       const list = await api.get('/shop/cart', { headers: authHeader(po.accessToken) });
-      expect(list.data.data.some((c: any) => c.item_id === itemId)).toBe(true);
+      const cartLine = list.data.data.find((c: any) => c.item_id === itemId);
+      expect(cartLine).toBeDefined();
 
-      const update = await api.patch(`/shop/cart/${itemId}`, { quantity: 3 }, { headers: authHeader(po.accessToken) });
+      // GAP FIX (found live): PATCH/DELETE /shop/cart/:item_id's path param
+      // is, underneath, wired straight through to cart_items.cart_item_id
+      // (confirmed in inventory-service.service.ts's updateCartItem/
+      // removeFromCart) — not the product's own item_id, despite the
+      // route's param name. Using itemId here always 404'd silently.
+      const update = await api.patch(`/shop/cart/${cartLine.cart_item_id}`, { quantity: 3 }, { headers: authHeader(po.accessToken) });
       expect(update.status).toBe(200);
 
       const listAfterUpdate = await api.get('/shop/cart', { headers: authHeader(po.accessToken) });
       const line = listAfterUpdate.data.data.find((c: any) => c.item_id === itemId);
       expect(line.quantity).toBe(3);
 
-      const remove = await api.delete(`/shop/cart/${itemId}`, { headers: authHeader(po.accessToken) });
+      const remove = await api.delete(`/shop/cart/${cartLine.cart_item_id}`, { headers: authHeader(po.accessToken) });
       expect(remove.status).toBe(200);
 
       const listAfterRemove = await api.get('/shop/cart', { headers: authHeader(po.accessToken) });

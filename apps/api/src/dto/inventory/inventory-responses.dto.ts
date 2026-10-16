@@ -73,6 +73,13 @@ export class RestockItemResponseDto {
   @ApiProperty() message!: string;
 }
 
+export class SetItemActiveResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() item_id!: string;
+  @ApiProperty() is_active!: boolean;
+  @ApiProperty() message!: string;
+}
+
 export class LowStockAlertDto {
   @ApiProperty() item_id!: string;
   @ApiPropertyOptional() name?: string;
