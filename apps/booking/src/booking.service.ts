@@ -27,6 +27,15 @@ export class BookingService {
     4: 'attendant', 5: 'attendant', 6: 'attendant',
   };
 
+  // GAP FIX: fixed reservation fee, same amount for every booking
+  // regardless of service type — a deliberate business decision, not
+  // computed. Every booking's full price (total_price, client-provided
+  // — the backend has no pricing-table mirror yet) is only recognized
+  // as revenue once, in full, when the booking's service request
+  // actually completes; this fee is just a secured deposit, never
+  // separately counted as revenue itself.
+  private static readonly RESERVATION_FEE = 100;
+
   // GAP FIX: same HeadersOverflowError class already fixed 3x in
   // inventory-service's getCustomerPurchasePatterns — an .in() filter with
   // enough UUIDs exceeds undici's ~16KB header limit and the request fails
@@ -311,6 +320,13 @@ export class BookingService {
 
     // 3. Insert using Candice's exact column names and strictly lowercase status
     const resolvedServiceTypeId = serviceTypeMap[service_type] || 1; // Maps string to INT
+
+    // GAP FIX: every booking now collects a fixed reservation fee
+    // upfront, same amount every time — set here, server-side, never
+    // trusted from the client (bookingData's total_price is still
+    // client-provided since the backend has no pricing-table mirror
+    // yet, but this specific amount is a fixed business rule, not
+    // something that varies per booking).
     const { data, error } = await client
       .schema('booking')
       .from('bookings')
@@ -319,7 +335,10 @@ export class BookingService {
         status: 'pending', // DB constraint requires lowercase
         service_type_id: resolvedServiceTypeId,
         appointment_time: time_slot, // Maps 'time_slot' to 'appointment_time'
-        ...bookingData
+        ...bookingData,
+        // Spread after bookingData so this fixed value always wins,
+        // even if a stray client-sent field somehow collided with it.
+        amount_due_now: BookingService.RESERVATION_FEE,
       })
       .select()
       .single();

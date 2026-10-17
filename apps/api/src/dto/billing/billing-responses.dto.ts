@@ -14,11 +14,8 @@ export class CompileBillResponseDto {
   @ApiProperty() service_request_id!: string;
   @ApiProperty() pet_name!: string;
   @ApiProperty({ type: [BillLineItemDto] }) line_items!: BillLineItemDto[];
-  @ApiProperty() total_amount!: number;
-  @ApiProperty({ description: "Already covered by an approved manual payment proof for this booking, if any — 0 otherwise." })
-  amount_prepaid!: number;
-  @ApiProperty({ description: 'What Front Desk should actually collect at pickup: total_amount minus amount_prepaid.' })
-  balance_due!: number;
+  @ApiProperty({ description: "Genuine add-ons/extras scanned during the visit only — a booking's base price is recognized separately, automatically, via total_price at completion. Fully additive, nothing to offset here." })
+  total_amount!: number;
   @ApiProperty() status!: string;
 }
 

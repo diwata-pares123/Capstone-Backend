@@ -87,6 +87,12 @@ export class BookingRecordDto {
   @ApiPropertyOptional({ type: String, nullable: true }) notes?: string | null;
   @ApiPropertyOptional() ai_generated?: boolean;
   @ApiPropertyOptional({ type: String, nullable: true }) ai_verification_status?: string | null;
+  @ApiPropertyOptional({ example: 'unpaid', description: "unpaid | pending_review | paid | rejected — payment-proof status, independent of the booking's own operational status." })
+  payment_status?: string;
+  @ApiPropertyOptional({ type: Number, nullable: true, example: 850.0, description: 'The real computed total for this booking. Null for bookings made before this field existed.' })
+  total_price?: number | null;
+  @ApiPropertyOptional({ type: Number, nullable: true, example: 100.0, description: 'Fixed reservation fee due now — the same amount for every booking, set server-side. Null for bookings made before this field existed.' })
+  amount_due_now?: number | null;
   @ApiPropertyOptional() created_at?: string;
   @ApiPropertyOptional() updated_at?: string;
 }

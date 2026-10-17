@@ -75,8 +75,15 @@ export class PaymentsGatewayController {
   }
 
   @Get()
-  @Roles(1, 5) // Manager/BO only — full history across every status.
-  @ApiOperation({ summary: 'Full paginated payment-proof list across every status, optionally filtered' })
+  @Roles(1, 2, 5) // Business Owner, Front Desk, Manager — read-only full history across every status.
+  // GAP FIX: Front Desk had no way to see anything they'd already
+  // reviewed — the queue above only ever shows pending_review, and this
+  // was Manager/BO-only. Read access only: approve/reject below still
+  // require a proof to be pending_review (the existing 409 guard on
+  // re-reviewing stays in force), so this doesn't grant any new ability
+  // to edit a past decision — Front Desk still can't un-approve/
+  // un-reject their own prior review.
+  @ApiOperation({ summary: 'Full paginated payment-proof list across every status, optionally filtered (read-only for Front Desk)' })
   @ApiQuery({ name: 'status', required: false, description: 'pending_review | approved | rejected' })
   @ApiQuery({ name: 'page', required: false })
   @ApiQuery({ name: 'pageSize', required: false })

@@ -25,12 +25,14 @@ export class UploadPaymentProofDto {
   @MaxLength(100)
   reference_number!: string;
 
-  // Required only for a booking (no price list exists on a booking
-  // itself) — ignored for an order, whose amount is always resolved
-  // server-side from inventory.orders.total. Validated as a business
-  // rule in the service, not here, since "required" depends on
-  // reference_type.
-  @ApiPropertyOptional({ example: 850.0, description: 'Required for reference_type "booking" — the amount the Pet Owner is claiming to have paid. Ignored for "order" (resolved server-side from the real order total).' })
+  // GAP FIX: bookings now persist a real amount_due_now (a fixed
+  // reservation fee, set server-side at submission time) — this field
+  // is fully ignored for BOTH reference types now (orders were always
+  // server-resolved from inventory.orders.total; bookings used to be
+  // self-reported here, no longer). Left optional/accepted rather than
+  // removed so an older client still sending it doesn't break — the
+  // global ValidationPipe just drops it silently either way.
+  @ApiPropertyOptional({ deprecated: true, example: 850.0, description: 'Ignored — the real amount is always resolved server-side for both bookings and orders now.' })
   @IsOptional()
   @IsNumber()
   @Min(0.01)

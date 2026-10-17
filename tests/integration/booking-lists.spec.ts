@@ -14,7 +14,7 @@ describe('Booking — staff list and my-bookings', () => {
     const slot = uniqueBookingSlot();
     const submit = await api.post(
       '/booking/submit',
-      { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time },
+      { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
       { headers: authHeader(po.accessToken) },
     );
 
@@ -36,7 +36,7 @@ describe('Booking — staff list and my-bookings', () => {
     const slot = uniqueBookingSlot();
     const submit = await api.post(
       '/booking/submit',
-      { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time },
+      { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
       { headers: authHeader(po.accessToken) },
     );
 

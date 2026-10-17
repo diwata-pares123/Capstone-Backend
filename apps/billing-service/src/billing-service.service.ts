@@ -75,36 +75,23 @@ export class BillingServiceService {
 
     const total_amount = line_items.reduce((sum, item) => sum + item.amount, 0);
 
-    // GAP FIX: a booking's manual payment proof (GCash/bank transfer,
-    // uploaded and approved before the visit) covers the base service
-    // price — Front Desk may still scan that same base price (and any
-    // add-ons used during the stay) onto this same bill as line items,
-    // same as before. Without this offset, collecting payment here
-    // would double-charge the customer for what they already paid
-    // upfront. amount_prepaid is 0 whenever there's no approved proof
-    // for this booking, so an unrelated/never-prepaid visit compiles
-    // exactly as it always has.
-    let amountPrepaid = 0;
-    if (requestData.booking_id) {
-      const { data: approvedProof } = await client
-        .schema('billing')
-        .from('payment_proofs')
-        .select('amount')
-        .eq('reference_type', 'booking')
-        .eq('reference_id', requestData.booking_id)
-        .eq('status', 'approved')
-        .maybeSingle();
-      amountPrepaid = approvedProof ? Number(approvedProof.amount) : 0;
-    }
-
+    // GAP FIX (superseded same-day design): bookings now recognize their
+    // full total_price as revenue automatically, once, at service-request
+    // completion — the reservation-fee proof is just a small fixed
+    // deposit, never the base price itself. So this bill is no longer
+    // the base price potentially re-billed; it's exclusively genuine
+    // add-ons/extras scanned during the visit (anything beyond what
+    // total_price already covers), fully additive, with nothing to
+    // offset — an earlier version of this method subtracted an approved
+    // proof's amount here, which would now either double-count the base
+    // price (if staff still scanned it) or silently zero out real
+    // extras (if they didn't) against a model that no longer applies.
     return {
       success: true,
       service_request_id: payload.service_request_id,
       pet_name: petName,
       line_items: line_items,
       total_amount: total_amount,
-      amount_prepaid: amountPrepaid,
-      balance_due: Math.max(total_amount - amountPrepaid, 0),
       status: requestData.status || "pending"
     };
   }
@@ -155,10 +142,13 @@ export class BillingServiceService {
   // or rejects it. Applies to both bookings and shop orders.
   // =====================================
 
-  // Server-resolved for an order (never trust the client for its own
-  // total). Self-reported for a booking — no price list exists on a
-  // booking itself, so Front Desk visually verifies the screenshot
-  // matches before approving.
+  // Server-resolved for both reference types now — never trust the
+  // client for either an order's own total or a booking's amount.
+  // GAP FIX: bookings now persist a real amount_due_now (a fixed
+  // reservation fee set at submission time, apps/booking/src/
+  // booking.service.ts) — the proof amount is resolved from that
+  // instead of a free-text self-report, closing the exact gap that was
+  // flagged when this method was first written.
   private async resolveProofAmount(client: any, payload: { referenceType: string; referenceId: string; callerId: string; amount?: number }): Promise<number> {
     if (payload.referenceType === 'order') {
       const { data: order, error } = await client
@@ -186,16 +176,20 @@ export class BillingServiceService {
     const { data: booking, error } = await client
       .schema('booking')
       .from('bookings')
-      .select('booking_id, owner_id')
+      .select('booking_id, owner_id, amount_due_now')
       .eq('booking_id', payload.referenceId)
       .eq('owner_id', payload.callerId)
       .maybeSingle();
     if (error) throw new RpcException(error.message);
     if (!booking) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
-    if (!payload.amount || Number(payload.amount) <= 0) {
-      throw new RpcException({ statusCode: 400, message: 'amount is required for a booking payment proof.' });
+    const amountDueNow = booking.amount_due_now === null ? null : Number(booking.amount_due_now);
+    if (!amountDueNow || amountDueNow <= 0) {
+      // Historical booking from before total_price/amount_due_now existed
+      // — no real amount to validate against. Not expected for any new
+      // booking going forward.
+      throw new RpcException({ statusCode: 400, message: 'This booking has no reservation fee on record — contact support.' });
     }
-    return Number(payload.amount);
+    return amountDueNow;
   }
 
   async uploadPaymentProof(payload: {

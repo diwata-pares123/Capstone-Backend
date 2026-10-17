@@ -79,7 +79,7 @@ describe('Pagination', () => {
       const slot = uniqueBookingSlot();
       await api.post(
         '/booking/submit',
-        { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time },
+        { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
         { headers: authHeader(po.accessToken) },
       );
 

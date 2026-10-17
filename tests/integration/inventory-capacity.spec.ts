@@ -82,7 +82,7 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
       const slot = uniqueBookingSlot();
       const res = await api.post(
         '/booking/submit',
-        { pet_id: petId, service_type: 'vet_consultations', booking_date: slot.date, time_slot: slot.time },
+        { pet_id: petId, service_type: 'vet_consultations', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
         { headers: authHeader(po.accessToken) },
       );
       expect(res.status).toBe(201); // never blocked, regardless of warning
@@ -102,7 +102,7 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
     const slot = uniqueBookingSlot();
     const res = await api.post(
       '/booking/submit',
-      { pet_id: petId, service_type: 'essentials', booking_date: slot.date, time_slot: slot.time },
+      { pet_id: petId, service_type: 'essentials', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
       { headers: authHeader(po.accessToken) },
     );
     expect(res.status).toBe(201);

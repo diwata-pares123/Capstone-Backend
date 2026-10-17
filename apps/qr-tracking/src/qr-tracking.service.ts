@@ -945,21 +945,28 @@ export class QrTrackingService {
       .gte('created_at', startOfMonth)
       .lte('created_at', endOfMonth);
 
-    // NEW: a booking's approved manual payment proof is its own revenue
-    // event (the base service price, paid upfront) — separate from, and
-    // never double-counted against, billing.invoices above. An approved
-    // proof means the visit's base price is already settled, so Front
-    // Desk only ever bills/collects the remaining add-ons at pickup
-    // (see compileBill's amount_prepaid offset) — invoices here already
-    // reflect only that remainder.
-    const { data: approvedBookingProofs } = await overviewClient
-      .schema('billing')
-      .from('payment_proofs')
-      .select('amount, reference_id')
-      .eq('reference_type', 'booking')
-      .eq('status', 'approved')
-      .gte('updated_at', startOfMonth)
-      .lte('updated_at', endOfMonth);
+    // GAP FIX (superseded same-day design): a booking's full price is
+    // now recognized as revenue exactly once, in full (total_price), at
+    // the moment its service request actually completes — not via its
+    // reservation-fee payment proof. The fee itself (fixed, collected
+    // upfront) is a secured deposit, never separately counted — it's
+    // already folded into total_price. 'closed' included alongside
+    // 'completed' since other revenue-adjacent code in this file
+    // already treats both as terminal (see the getAllPets-era pattern
+    // at the getLandingHighlights/avgRating section below).
+    const { data: completedRequests } = await overviewClient
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('booking_id')
+      .in('status', ['completed', 'closed'])
+      .not('booking_id', 'is', null)
+      .gte('check_out_timestamp', startOfMonth)
+      .lte('check_out_timestamp', endOfMonth);
+
+    const completedBookingIds = [...new Set((completedRequests || []).map((r: any) => r.booking_id))];
+    const { data: completedBookings } = completedBookingIds.length
+      ? await overviewClient.schema('booking').from('bookings').select('booking_id, total_price').in('booking_id', completedBookingIds).not('total_price', 'is', null)
+      : { data: [] as any[] };
 
     const lastDayOfMonth = new Date(yearNum, monthNum, 0).getDate();
     const { count: totalBookings } = await overviewClient
@@ -971,9 +978,9 @@ export class QrTrackingService {
 
     const invoiceRevenue = (invoices || []).reduce((sum: number, i: any) => sum + (Number(i.total_amount) || 0), 0);
     const orderRevenue = (orders || []).reduce((sum: number, o: any) => sum + (Number(o.total) || 0), 0);
-    const proofRevenue = (approvedBookingProofs || []).reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
-    const totalRevenue = invoiceRevenue + orderRevenue + proofRevenue;
-    const transactionCount = (invoices?.length || 0) + (orders?.length || 0) + (approvedBookingProofs?.length || 0);
+    const completedBookingRevenue = (completedBookings || []).reduce((sum: number, b: any) => sum + (Number(b.total_price) || 0), 0);
+    const totalRevenue = invoiceRevenue + orderRevenue + completedBookingRevenue;
+    const transactionCount = (invoices?.length || 0) + (orders?.length || 0) + (completedBookings?.length || 0);
     const averageOrderValue = transactionCount > 0 ? totalRevenue / transactionCount : 0;
 
     // GAP FIX: Manager (role_id 5) was added to this endpoint's @Roles,
@@ -985,7 +992,7 @@ export class QrTrackingService {
     // the frontend. Skipped entirely for Manager, not just stripped after
     // computing, so there's no wasted work either.
     const isFinancialDetailAllowed = payload.roleId !== 5;
-    const revenueBreakdown = isFinancialDetailAllowed ? await this.computeRevenueBreakdown(client, invoices || [], approvedBookingProofs || [], orderRevenue, totalRevenue) : [];
+    const revenueBreakdown = isFinancialDetailAllowed ? await this.computeRevenueBreakdown(client, invoices || [], completedBookings || [], orderRevenue, totalRevenue) : [];
     const monthlyRevenueTrend = isFinancialDetailAllowed ? await this.computeMonthlyRevenueTrend(client, yearNum, monthNum) : [];
     const topProducts = isFinancialDetailAllowed ? await this.computeTopProducts(client, startOfMonth, endOfMonth) : [];
     const monthlyTrend = await this.computeWeeklyTrend(overviewClient, startOfMonth, endOfMonth);
@@ -1035,19 +1042,19 @@ export class QrTrackingService {
   // booking.service.ts; duplicated here since no shared constants file
   // exists across apps yet — same reasoning as that file's own copy).
   // Shop is its own slice since shop orders never go through billing.
-  private async computeRevenueBreakdown(client: any, invoices: any[], approvedBookingProofs: any[], orderRevenue: number, totalRevenue: number) {
+  private async computeRevenueBreakdown(client: any, invoices: any[], completedBookings: any[], orderRevenue: number, totalRevenue: number) {
     const serviceRequestIds = [...new Set(invoices.map((i: any) => i.service_request_id).filter(Boolean))];
     const invoiceRequests = await this.fetchInChunks(client, 'qr_tracking', 'service_requests', 'request_id, booking_id', 'request_id', serviceRequestIds);
     const requestToBooking = new Map(invoiceRequests.map((r: any) => [r.request_id, r.booking_id]));
 
-    // Approved booking proofs are attributed to the same category as a
-    // walk-in invoice would be (grooming/boarding/etc.) — paid upfront
-    // via proof instead of at pickup doesn't make it a different kind
+    // Completed bookings' total_price is attributed to the same category
+    // as a walk-in invoice would be (grooming/boarding/etc.) — recognized
+    // at completion instead of at pickup doesn't make it a different kind
     // of revenue, so it's folded into the same categoryRevenue buckets
     // below rather than its own slice (keeps percentages summing to the
     // real totalRevenue instead of silently undercounting it).
     const categoryBookingIds = [
-      ...new Set([...requestToBooking.values(), ...approvedBookingProofs.map((p: any) => p.reference_id)].filter(Boolean)),
+      ...new Set([...requestToBooking.values(), ...completedBookings.map((b: any) => b.booking_id)].filter(Boolean)),
     ];
     const categoryBookings = await this.fetchInChunks(client, 'booking', 'bookings', 'booking_id, service_type_id', 'booking_id', categoryBookingIds);
     const bookingToServiceType = new Map(categoryBookings.map((b: any) => [b.booking_id, b.service_type_id]));
@@ -1059,10 +1066,10 @@ export class QrTrackingService {
       const category = serviceTypeId ? QrTrackingService.SERVICE_TYPE_NAMES[serviceTypeId] || String(serviceTypeId) : 'unknown';
       categoryRevenue[category] = (categoryRevenue[category] || 0) + (Number(inv.total_amount) || 0);
     }
-    for (const proof of approvedBookingProofs) {
-      const serviceTypeId = bookingToServiceType.get(proof.reference_id);
+    for (const booking of completedBookings) {
+      const serviceTypeId = bookingToServiceType.get(booking.booking_id);
       const category = serviceTypeId ? QrTrackingService.SERVICE_TYPE_NAMES[serviceTypeId] || String(serviceTypeId) : 'unknown';
-      categoryRevenue[category] = (categoryRevenue[category] || 0) + (Number(proof.amount) || 0);
+      categoryRevenue[category] = (categoryRevenue[category] || 0) + (Number(booking.total_price) || 0);
     }
     if (orderRevenue > 0) categoryRevenue['shop'] = orderRevenue;
 
@@ -1100,14 +1107,28 @@ export class QrTrackingService {
       .gte('created_at', trendStart.toISOString())
       .lte('created_at', trendEnd.toISOString());
 
-    const { data: trendBookingProofs } = await client
-      .schema('billing')
-      .from('payment_proofs')
-      .select('amount, updated_at')
-      .eq('reference_type', 'booking')
-      .eq('status', 'approved')
-      .gte('updated_at', trendStart.toISOString())
-      .lte('updated_at', trendEnd.toISOString());
+    // Same completed-booking revenue recognition as total_revenue above:
+    // a booking's full total_price counts once, when its service request
+    // completes — bucketed by check_out_timestamp, the real completion
+    // moment.
+    const { data: trendCompletedRequests } = await client
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('booking_id, check_out_timestamp')
+      .in('status', ['completed', 'closed'])
+      .not('booking_id', 'is', null)
+      .gte('check_out_timestamp', trendStart.toISOString())
+      .lte('check_out_timestamp', trendEnd.toISOString());
+
+    const trendBookingIds = [...new Set((trendCompletedRequests || []).map((r: any) => r.booking_id))];
+    const { data: trendCompletedBookingRows } = trendBookingIds.length
+      ? await client.schema('booking').from('bookings').select('booking_id, total_price').in('booking_id', trendBookingIds).not('total_price', 'is', null)
+      : { data: [] as any[] };
+    const bookingPriceById = new Map((trendCompletedBookingRows || []).map((b: any) => [b.booking_id, Number(b.total_price) || 0]));
+    const trendCompletedBookings = (trendCompletedRequests || []).map((r: any) => ({
+      amount: bookingPriceById.get(r.booking_id) || 0,
+      check_out_timestamp: r.check_out_timestamp,
+    }));
 
     const sumInMonth = (rows: any[], valueField: string, dateField: string, year: number, month: number) =>
       (rows || [])
@@ -1126,12 +1147,12 @@ export class QrTrackingService {
 
       const invSum = sumInMonth(trendInvoices || [], 'total_amount', 'created_at', bucketYear, bucketMonth);
       const ordSum = sumInMonth(trendOrders || [], 'total', 'created_at', bucketYear, bucketMonth);
-      const proofSum = sumInMonth(trendBookingProofs || [], 'amount', 'updated_at', bucketYear, bucketMonth);
+      const completedSum = sumInMonth(trendCompletedBookings, 'amount', 'check_out_timestamp', bucketYear, bucketMonth);
 
       monthlyRevenueTrend.push({
         month: monthLabels[bucketMonth],
         year: bucketYear,
-        amount: Math.round((invSum + ordSum + proofSum) * 100) / 100,
+        amount: Math.round((invSum + ordSum + completedSum) * 100) / 100,
       });
     }
     return monthlyRevenueTrend;
