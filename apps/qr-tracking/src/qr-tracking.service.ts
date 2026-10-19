@@ -666,11 +666,19 @@ export class QrTrackingService {
     const { data: request, error: reqError } = await client
       .schema('qr_tracking')
       .from('service_requests')
-      .select('pet_id, booking_id')
+      .select('pet_id, booking_id, status')
       .eq('request_id', payload.service_request_id)
       .single();
 
     if (reqError || !request) throw new RpcException({ statusCode: 404, message: 'Invalid Service Request ID' });
+
+    // GAP FIX: no server-side check existed at all — only the frontend's
+    // "Leave Feedback" gate prevented premature submission, bypassable by
+    // any direct API call. Feedback is only meaningful once the service
+    // actually happened.
+    if (request.status !== 'completed' && request.status !== 'closed') {
+      throw new RpcException({ statusCode: 409, message: 'Feedback can only be submitted once this service has been completed.' });
+    }
 
     const { data: booking, error: bookingError } = await client
       .schema('booking')
