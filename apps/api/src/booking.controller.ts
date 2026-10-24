@@ -1,5 +1,6 @@
-import { Controller, Post, Get, Patch, Body, Param, Query, UseGuards, Request, Inject } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Delete, Body, Param, Query, UseGuards, Request, Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
+import { firstValueFrom } from 'rxjs';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { RolesGuard, Roles, ConfirmationGuard, RequiresConfirmation } from '@app/common';
 import { SubmitWaiverDto } from './dto/booking/submit-waiver.dto';
@@ -8,6 +9,8 @@ import { RescheduleBookingDto } from './dto/booking/reschedule-booking.dto';
 import { RequestDiscountDto } from './dto/booking/request-discount.dto';
 import { ReviewDiscountDto } from './dto/booking/review-discount.dto';
 import { ReviewWaiverDto } from './dto/booking/review-waiver.dto';
+import { CreateAvailabilityBlockDto } from './dto/booking/create-availability-block.dto';
+import { ReassignStaffDto } from './dto/booking/reassign-staff.dto';
 import { ConfirmActionDto } from './dto/shared/confirm-action.dto';
 import {
   SubmitWaiverResponseDto,
@@ -15,6 +18,10 @@ import {
   ReviewWaiverResponseDto,
   CheckKennelAvailabilityResponseDto,
   CheckSlotAvailabilityResponseDto,
+  CreateAvailabilityBlockResponseDto,
+  RemoveAvailabilityBlockResponseDto,
+  ListAvailabilityBlocksResponseDto,
+  ReassignStaffResponseDto,
   SubmitBookingResponseDto,
   GetBookingListResponseDto,
   GetMyBookingsResponseDto,
@@ -32,7 +39,16 @@ import {
 export class BookingGatewayController {
   constructor(
     @Inject('BOOKING_SERVICE') private readonly bookingClient: ClientProxy,
+    @Inject('QR_SERVICE') private readonly qrClient: ClientProxy,
   ) {}
+
+  // Fire-and-forget: a notification failure should never fail the real
+  // action it's attached to. Same orchestration shape as payments.
+  // controller.ts's cross-service calls — the gateway, not a
+  // microservice, makes this second TCP call.
+  private notify(audience: string, title: string, body: string, link?: string) {
+    this.qrClient.send({ cmd: 'create_notification' }, { audience, title, body, link }).subscribe({ error: () => {} });
+  }
 
   // =====================================
   // SPRINT 2: EXISTING ENDPOINTS
@@ -73,10 +89,19 @@ export class BookingGatewayController {
   @ApiOperation({ summary: 'Verify or reject a pending waiver. Requires "confirmed": true in the body; reject_reason required when rejecting.' })
   @ApiResponse({ status: 200, type: ReviewWaiverResponseDto })
   async reviewWaiver(@Request() req: any, @Param('waiver_id') waiverId: string, @Body() body: ReviewWaiverDto) {
-    return this.bookingClient.send(
-      { cmd: 'review_waiver' },
-      { waiverId, reviewedBy: req.user.user_id, decision: body.decision, rejectReason: body.reject_reason },
+    const result: any = await firstValueFrom(
+      this.bookingClient.send(
+        { cmd: 'review_waiver' },
+        { waiverId, reviewedBy: req.user.user_id, decision: body.decision, rejectReason: body.reject_reason },
+      ),
     );
+    if (result?.data?.owner_id) {
+      const body2 = body.decision === 'verified'
+        ? 'Your waiver has been verified.'
+        : `Your waiver was not accepted${body.reject_reason ? ` (${body.reject_reason})` : ''} — no action needed, you'll sign it in person at check-in instead.`;
+      this.notify(`owner:${result.data.owner_id}`, body.decision === 'verified' ? 'Waiver verified' : 'Waiver — manual signing at check-in', body2);
+    }
+    return result;
   }
 
   @Get('kennels/availability')
@@ -98,6 +123,37 @@ export class BookingGatewayController {
   @ApiResponse({ status: 200, type: CheckSlotAvailabilityResponseDto })
   async checkSlotAvailability(@Request() req: any, @Query('date') date: string, @Query('service_type') serviceType: string) {
     return this.bookingClient.send({ cmd: 'check_slot_availability' }, { token: req.user.access_token, date, serviceType });
+  }
+
+  // GAP FIX: blocking lived entirely in the FE's local-only
+  // availabilityStore — never synced, so a different customer/device could
+  // still book a "closed" slot. Front Desk/Manager only, matching
+  // BookingAvailabilityPage.jsx's own stated audience exactly.
+  @Post('availability/block')
+  @Roles(2, 5)
+  @ApiOperation({ summary: 'Close a whole day (optionally for one service), or block one specific time slot. Never touches a booking already confirmed in it.' })
+  @ApiResponse({ status: 201, type: CreateAvailabilityBlockResponseDto })
+  async createAvailabilityBlock(@Request() req: any, @Body() body: CreateAvailabilityBlockDto) {
+    return this.bookingClient.send(
+      { cmd: 'create_availability_block' },
+      { createdBy: req.user.user_id, date: body.date, service: body.service, time: body.time, reason: body.reason },
+    );
+  }
+
+  @Get('availability/blocks')
+  @Roles(2, 5)
+  @ApiOperation({ summary: 'Staff-only: list every current/future availability block' })
+  @ApiResponse({ status: 200, type: ListAvailabilityBlocksResponseDto })
+  async listAvailabilityBlocks() {
+    return this.bookingClient.send({ cmd: 'list_availability_blocks' }, {});
+  }
+
+  @Delete('availability/block/:block_id')
+  @Roles(2, 5)
+  @ApiOperation({ summary: 'Reopen a day or time slot by removing its block' })
+  @ApiResponse({ status: 200, type: RemoveAvailabilityBlockResponseDto })
+  async removeAvailabilityBlock(@Param('block_id') blockId: string) {
+    return this.bookingClient.send({ cmd: 'remove_availability_block' }, { blockId });
   }
 
   @Post('submit')
@@ -145,6 +201,25 @@ export class BookingGatewayController {
       { cmd: 'confirm_booking' },
       { token: req.user.access_token, bookingId }
     );
+  }
+
+  // GAP FIX: Front Desk's Staff Assignments tab was writing to a
+  // local-only store, never reconciled with the real auto-balanced
+  // assigned_staff_id. Front Desk only, matching the FE's own design —
+  // Manager/BO stay read-only ("assignments are Front Desk's job").
+  @Patch('manage/:booking_id/assign-staff')
+  @Roles(2)
+  @ApiOperation({ summary: 'Manually assign/reassign/unassign the Attendant or Groomer handling this booking, overriding the auto-balanced pick. Locked once the booking is completed.' })
+  @ApiResponse({ status: 200, type: ReassignStaffResponseDto })
+  async reassignStaff(@Param('booking_id') bookingId: string, @Body() body: ReassignStaffDto) {
+    const result: any = await firstValueFrom(
+      this.bookingClient.send({ cmd: 'reassign_staff' }, { bookingId, staffId: body.staff_id }),
+    );
+    if (body.staff_id) {
+      const audience = result?.assigned_specialization === 'groomer' ? 'pet_groomer' : 'pet_attendant';
+      this.notify(audience, 'New assignment', `You were assigned to booking ${bookingId}.`);
+    }
+    return result;
   }
 
   @Patch('manage/:booking_id/cancel')
@@ -198,9 +273,13 @@ export class BookingGatewayController {
   @ApiOperation({ summary: 'Business Owner: approve or reject a pending discount request. Requires "confirmed": true in the body.' })
   @ApiResponse({ status: 200, type: ReviewDiscountResponseDto })
   async reviewDiscount(@Request() req: any, @Param('booking_id') bookingId: string, @Body() body: ReviewDiscountDto) {
-    return this.bookingClient.send(
-      { cmd: 'review_discount' },
-      { token: req.user.access_token, bookingId, reviewedBy: req.user.user_id, decision: body.decision, note: body.note }
+    const result: any = await firstValueFrom(
+      this.bookingClient.send(
+        { cmd: 'review_discount' },
+        { token: req.user.access_token, bookingId, reviewedBy: req.user.user_id, decision: body.decision, note: body.note }
+      ),
     );
+    this.notify('frontdesk', body.decision === 'approved' ? 'Discount approved' : 'Discount rejected', `Booking ${bookingId}'s discount request was ${body.decision}.`);
+    return result;
   }
 }

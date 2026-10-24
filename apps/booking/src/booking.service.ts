@@ -18,6 +18,17 @@ export class BookingService {
     4: 'training', 5: 'vet_consultations', 6: 'essentials',
   };
 
+  // Reverse of the above, same keys as checkSlotAvailability's/
+  // createPendingBooking's own inline maps — kept as one shared map now
+  // that a third place needs it. Note: the FE's internal labels ('hotel',
+  // 'vet') are translated to these exact strings before they ever reach
+  // the backend (ServiceBookingPage.jsx's BACKEND_SERVICE_TYPE) — the
+  // same translation applies to availability blocks.
+  private static readonly SERVICE_TYPE_IDS: { [name: string]: number } = {
+    grooming: 1, boarding: 2, daycare: 3,
+    training: 4, vet_consultations: 5, essentials: 6,
+  };
+
   // GAP FIX: auto-balanced staff assignment. Only grooming routes to a
   // groomer; every other service type is attendant-type work, per
   // explicit business decision (not guessed). Tracking/display only —
@@ -153,7 +164,18 @@ export class BookingService {
   // has a small theoretical race window under near-simultaneous
   // submissions — acceptable at this system's real scale; not worth a
   // locking/queue mechanism that nothing here actually needs yet.
-  private async assignBalancedStaff(adminClient: any, serviceTypeId: number): Promise<string | null> {
+  // GAP FIX (confirmed business decision): this never knew whether a
+  // candidate was actually scheduled to work the booking's date — it
+  // could (and did) hand a booking to whoever had the lowest total
+  // load, even if they're not in that day at all. staff.shift_schedule
+  // is the only data available for a future date (attendance is only
+  // ever recorded same-day/after, never ahead of time), and it's a
+  // recurring day-of-week pattern, not per-calendar-date — and
+  // confirmed live, barely populated (most staff have zero rows at
+  // all, the ones that do only cover 1-2 days). So this can only
+  // exclude an explicit day-off, never require proof of being
+  // scheduled: a missing row means "unknown", not "not working".
+  private async assignBalancedStaff(adminClient: any, serviceTypeId: number, bookingDate: string): Promise<string | null> {
     const specialization = BookingService.SPECIALIZATION_BY_SERVICE_TYPE[serviceTypeId];
     if (!specialization) return null;
 
@@ -166,16 +188,28 @@ export class BookingService {
 
     if (staffError || !eligibleStaff || eligibleStaff.length === 0) return null;
 
+    const dayOfWeek = new Date(`${bookingDate}T00:00:00Z`).getUTCDay();
+    const { data: daysOff } = await adminClient
+      .schema('staff')
+      .from('shift_schedule')
+      .select('staff_id')
+      .eq('day_of_week', dayOfWeek)
+      .eq('is_day_off', true)
+      .in('staff_id', eligibleStaff.map((s: any) => s.user_id));
+    const excludedStaffIds = new Set((daysOff || []).map((d: any) => d.staff_id));
+    const schedulableStaff = eligibleStaff.filter((s: any) => !excludedStaffIds.has(s.user_id));
+    if (schedulableStaff.length === 0) return null;
+
     const { data: activeBookings, error: loadError } = await adminClient
       .schema('booking')
       .from('bookings')
       .select('assigned_staff_id')
       .in('status', ['pending', 'confirmed'])
-      .in('assigned_staff_id', eligibleStaff.map((s: any) => s.user_id));
+      .in('assigned_staff_id', schedulableStaff.map((s: any) => s.user_id));
 
     if (loadError) return null;
 
-    const loadByStaff = new Map<string, number>(eligibleStaff.map((s: any) => [s.user_id, 0]));
+    const loadByStaff = new Map<string, number>(schedulableStaff.map((s: any) => [s.user_id, 0]));
     for (const b of activeBookings || []) {
       if (b.assigned_staff_id) loadByStaff.set(b.assigned_staff_id, (loadByStaff.get(b.assigned_staff_id) || 0) + 1);
     }
@@ -344,38 +378,118 @@ export class BookingService {
   // ✅ NEW: Translates Candice's "Query 1: Slot Availability Check" into backend code
   // Business hours confirmed by Aeus: 9am-6pm, 1-hour slots (last slot 17:00 so
   // a service has room to run before close). Update this list if hours change.
+  //
+  // GAP FIX: this never knew about Front Desk/Manager's blocked days/slots —
+  // that lived entirely in the FE's local-only availabilityStore, never
+  // synced, so a different customer/device could still see and book a
+  // "closed" slot. Single source of truth now: same table
+  // BookingAvailabilityPage.jsx's new write endpoints below write to.
   async checkSlotAvailability(payload: { token: string; date: string; serviceType: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const BUSINESS_HOUR_SLOTS = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
+    const serviceTypeId = BookingService.SERVICE_TYPE_IDS[payload.serviceType] || 1;
 
-    // Map frontend string to Candice's integer ID
-    const serviceTypeMap: { [key: string]: number } = {
-      'grooming': 1, 'boarding': 2, 'daycare': 3,
-      'training': 4, 'vet_consultations': 5, 'essentials': 6
-    };
-    const serviceTypeId = serviceTypeMap[payload.serviceType] || 1;
-
-    // Fetch every already-booked time for this date + service type
-    const { data, error } = await client
-      .schema('booking')
-      .from('bookings')
-      .select('appointment_time')
-      .eq('booking_date', payload.date)
-      .eq('service_type_id', serviceTypeId)
-      .in('status', ['pending', 'confirmed', 'in_progress']); // Blocks active conflicting bookings
+    const [{ data, error }, { data: blocks, error: blocksError }] = await Promise.all([
+      client
+        .schema('booking')
+        .from('bookings')
+        .select('appointment_time')
+        .eq('booking_date', payload.date)
+        .eq('service_type_id', serviceTypeId)
+        .in('status', ['pending', 'confirmed', 'in_progress']), // Blocks active conflicting bookings
+      client
+        .schema('booking')
+        .from('availability_blocks')
+        .select('service_type_id, time_slot, reason')
+        .eq('block_date', payload.date)
+        .or(`service_type_id.is.null,service_type_id.eq.${serviceTypeId}`),
+    ]);
 
     if (error) throw new RpcException(error.message);
+    if (blocksError) throw new RpcException(blocksError.message);
+
+    const wholeDayClosure = (blocks || []).find((b: any) => !b.time_slot);
+    if (wholeDayClosure) {
+      return {
+        success: true,
+        date: payload.date,
+        service_type: payload.serviceType,
+        available_slots: [],
+        closed: true,
+        closure_reason: wholeDayClosure.reason || null,
+      };
+    }
 
     const bookedTimes = new Set((data || []).map((row: any) => String(row.appointment_time).slice(0, 5)));
-    const availableSlots = BUSINESS_HOUR_SLOTS.filter((slot) => !bookedTimes.has(slot));
+    const blockedTimes = new Set((blocks || []).map((b: any) => b.time_slot).filter(Boolean));
+    const availableSlots = BUSINESS_HOUR_SLOTS.filter((slot) => !bookedTimes.has(slot) && !blockedTimes.has(slot));
 
     return {
       success: true,
       date: payload.date,
       service_type: payload.serviceType,
-      available_slots: availableSlots
+      available_slots: availableSlots,
+      closed: false,
+      closure_reason: null,
     };
+  }
+
+  // Staff-only (gated in the controller) — Front Desk/Manager, matching
+  // BookingAvailabilityPage.jsx's own stated audience exactly. Purely
+  // additive: never touches an already-confirmed booking in the blocked
+  // slot/day, matching that page's existing "Booked" vs "Blocked" grid
+  // distinction.
+  async createAvailabilityBlock(payload: { createdBy: string; date: string; service?: string; time?: string; reason?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const serviceTypeId = payload.service ? (BookingService.SERVICE_TYPE_IDS[payload.service] || null) : null;
+
+    const { data, error } = await adminClient
+      .schema('booking')
+      .from('availability_blocks')
+      .insert({
+        block_date: payload.date,
+        service_type_id: serviceTypeId,
+        time_slot: payload.time || null,
+        reason: payload.reason || null,
+        created_by: payload.createdBy,
+      })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data, message: payload.time ? 'Time slot blocked.' : 'Day closed.' };
+  }
+
+  async removeAvailabilityBlock(payload: { blockId: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('booking')
+      .from('availability_blocks')
+      .delete()
+      .eq('block_id', payload.blockId)
+      .select()
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Block not found.' });
+
+    return { success: true, message: data.time_slot ? 'Time slot reopened.' : 'Day reopened.' };
+  }
+
+  // Staff-only listing (gated in the controller) — powers
+  // BookingAvailabilityPage.jsx's grid + upcoming-closures list in one
+  // call; small dataset, filtered client-side by date/service same as
+  // every other small staff-wide listing in this codebase.
+  async listAvailabilityBlocks() {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('booking')
+      .from('availability_blocks')
+      .select('*')
+      .order('block_date', { ascending: true });
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data: data || [] };
   }
 
   // GAP FIX: Gateway route already existed but the microservice never had a
@@ -486,7 +600,7 @@ export class BookingService {
     // to do. Never blocks booking creation — a failed/null assignment just
     // leaves assigned_staff_id null, same as if this feature didn't exist.
     const adminClient = SupabaseFactory.createAdminClient();
-    const assignedStaffId = await this.assignBalancedStaff(adminClient, resolvedServiceTypeId);
+    const assignedStaffId = await this.assignBalancedStaff(adminClient, resolvedServiceTypeId, data.booking_date);
     if (assignedStaffId) {
       await adminClient
         .schema('booking')
@@ -717,6 +831,87 @@ export class BookingService {
       service_request_id: requestData.request_id,
       message: "Booking confirmed. ITIL Service Request generated and Email dispatched."
     };
+  }
+
+  // GAP FIX: the FE's Staff Assignments tab (FrontdeskTaskAssignmentPage.jsx)
+  // was writing reassignments to a local-only store, silently layered on
+  // top of the real auto-balanced assigned_staff_id, never reconciled.
+  // Confirmed business decisions: this directly overwrites the real
+  // column (keeps assignBalancedStaff's own load-counting query, which
+  // reads this same column, accurate for every booking after it) — no
+  // parallel "manual override" field. No specialization check against the
+  // service type (Front Desk's manual judgment is trusted, same as the
+  // FE's own unfiltered staff picker) — only that the target is a real,
+  // active Attendant/Groomer account, not garbage data. Front Desk only
+  // (gated in the controller) — Manager/BO stay read-only, per the FE's
+  // own design ("assignments are Front Desk's job"). Locked once the
+  // booking's real service request has completed — matches the FE's own
+  // lock-on-Completed behavior, keyed off the real completion signal
+  // (qr_tracking.service_requests.status), not the booking's own status.
+  async reassignStaff(payload: { bookingId: string; staffId?: string | null }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    const { data: booking, error: bookingError } = await adminClient
+      .schema('booking')
+      .from('bookings')
+      .select('booking_date')
+      .eq('booking_id', payload.bookingId)
+      .maybeSingle();
+    if (bookingError) throw new RpcException(bookingError.message);
+    if (!booking) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+
+    const { data: request } = await adminClient
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('status')
+      .eq('booking_id', payload.bookingId)
+      .maybeSingle();
+    if (request && ['completed', 'closed'].includes(request.status)) {
+      throw new RpcException({ statusCode: 409, message: 'This booking is already completed — staff assignment can no longer be changed.' });
+    }
+
+    let assignedSpecialization: string | null = null;
+    if (payload.staffId) {
+      const { data: staff, error: staffError } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('user_id, role_id, is_active, specialization')
+        .eq('user_id', payload.staffId)
+        .maybeSingle();
+      if (staffError) throw new RpcException(staffError.message);
+      if (!staff || staff.role_id !== 3 || !staff.is_active) {
+        throw new RpcException({ statusCode: 400, message: 'staff_id must be a real, active Attendant/Groomer account.' });
+      }
+      assignedSpecialization = staff.specialization || null;
+
+      // Same day-off check as the auto-balancer, for consistency — only
+      // excludes an explicit day-off, never requires proof of being
+      // scheduled (see assignBalancedStaff's own comment on why).
+      const dayOfWeek = new Date(`${booking.booking_date}T00:00:00Z`).getUTCDay();
+      const { data: dayOff } = await adminClient
+        .schema('staff')
+        .from('shift_schedule')
+        .select('schedule_id')
+        .eq('staff_id', payload.staffId)
+        .eq('day_of_week', dayOfWeek)
+        .eq('is_day_off', true)
+        .maybeSingle();
+      if (dayOff) {
+        throw new RpcException({ statusCode: 409, message: 'This staff member has a scheduled day off on this booking\'s date.' });
+      }
+    }
+
+    const { data, error } = await adminClient
+      .schema('booking')
+      .from('bookings')
+      .update({ assigned_staff_id: payload.staffId || null, updated_at: new Date().toISOString() })
+      .eq('booking_id', payload.bookingId)
+      .select('booking_id, assigned_staff_id')
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+
+    return { success: true, booking_id: data.booking_id, assigned_staff_id: data.assigned_staff_id, assigned_specialization: assignedSpecialization, message: data.assigned_staff_id ? 'Staff assigned.' : 'Staff unassigned.' };
   }
 
   async updateBookingStatus(token: string, bookingId: string, status: string) {

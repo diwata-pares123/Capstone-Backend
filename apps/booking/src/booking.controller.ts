@@ -32,6 +32,21 @@ export class BookingController {
     return this.bookingService.checkSlotAvailability(data);
   }
 
+  @MessagePattern({ cmd: 'create_availability_block' })
+  async handleCreateAvailabilityBlock(@Payload() data: { createdBy: string; date: string; service?: string; time?: string; reason?: string }) {
+    return this.bookingService.createAvailabilityBlock(data);
+  }
+
+  @MessagePattern({ cmd: 'remove_availability_block' })
+  async handleRemoveAvailabilityBlock(@Payload() data: { blockId: string }) {
+    return this.bookingService.removeAvailabilityBlock(data);
+  }
+
+  @MessagePattern({ cmd: 'list_availability_blocks' })
+  async handleListAvailabilityBlocks() {
+    return this.bookingService.listAvailabilityBlocks();
+  }
+
   @MessagePattern({ cmd: 'check_kennel_availability' })
   async handleCheckKennelAvailability(@Payload() data: { token: string }) {
     return this.bookingService.checkKennelAvailability(data);
@@ -60,6 +75,11 @@ export class BookingController {
   @MessagePattern({ cmd: 'cancel_booking' })
   async handleCancelBooking(@Payload() data: { token: string; bookingId: string }) {
     return this.bookingService.updateBookingStatus(data.token, data.bookingId, 'Cancelled');
+  }
+
+  @MessagePattern({ cmd: 'reassign_staff' })
+  async handleReassignStaff(@Payload() data: { bookingId: string; staffId?: string | null }) {
+    return this.bookingService.reassignStaff(data);
   }
 
   @MessagePattern({ cmd: 'reschedule_booking' })

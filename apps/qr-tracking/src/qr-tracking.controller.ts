@@ -213,6 +213,36 @@ export class QrTrackingController {
     return this.qrTrackingService.listAuditLog(data);
   }
 
+  @MessagePattern({ cmd: 'create_notification' })
+  async createNotification(@Payload() data: { audience: string; title: string; body: string; link?: string | null }) {
+    return this.qrTrackingService.createNotification(data);
+  }
+
+  @MessagePattern({ cmd: 'list_notifications' })
+  async listNotifications(@Payload() data: { callerId: string; roleId: number; unreadOnly?: boolean }) {
+    return this.qrTrackingService.listNotifications(data);
+  }
+
+  @MessagePattern({ cmd: 'mark_notifications_read' })
+  async markNotificationsRead(@Payload() data: { callerId: string; roleId: number; notificationIds?: string[] }) {
+    return this.qrTrackingService.markNotificationsRead(data);
+  }
+
+  @MessagePattern({ cmd: 'mark_sop_complete' })
+  async markSopComplete(@Payload() data: { completedBy: string; itemId: string; date?: string }) {
+    return this.qrTrackingService.markSopComplete(data);
+  }
+
+  @MessagePattern({ cmd: 'unmark_sop_complete' })
+  async unmarkSopComplete(@Payload() data: { itemId: string; date?: string }) {
+    return this.qrTrackingService.unmarkSopComplete(data);
+  }
+
+  @MessagePattern({ cmd: 'list_sop_completions' })
+  async listSopCompletions(@Payload() data: { date?: string }) {
+    return this.qrTrackingService.listSopCompletions(data);
+  }
+
   // =====================================
   // STAFF SHIFT SCHEDULE + ATTENDANCE (moved from the gateway)
   // =====================================

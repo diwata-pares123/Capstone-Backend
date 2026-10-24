@@ -233,7 +233,7 @@ export class QrTrackingService {
 
     if (error || !data) throw new RpcException({ statusCode: 404, message: 'Invalid QR Code or inactive pet' });
 
-    // 🔓 AES-256 DECRYPTION INTERCEPTOR 🔓
+    //  AES-256 DECRYPTION INTERCEPTOR 
     if (data.vaccination_status) data.vaccination_status = EncryptionUtil.decrypt(data.vaccination_status);
     if (data.allergies) data.allergies = EncryptionUtil.decrypt(data.allergies);
     if (data.medications) data.medications = EncryptionUtil.decrypt(data.medications);
@@ -1873,6 +1873,137 @@ export class QrTrackingService {
     }));
 
     return { success: true, ...buildPaginatedResponse(formatted, page, pageSize, count || 0) };
+  }
+
+  // =====================================
+  // NOTIFICATIONS
+  // Gateway-owned concept (triggered from every other service), but the
+  // actual CRUD lives here, same reasoning as Audit Log/Promotions/
+  // Facility Care above — no microservice-to-microservice calls, the
+  // gateway makes a second TCP call here right after each relevant
+  // action's primary call succeeds.
+  // =====================================
+
+  // audience: 'frontdesk' | 'pet_attendant' | 'pet_groomer' | 'owner:<user_id>'
+  async createNotification(payload: { audience: string; title: string; body: string; link?: string | null }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('system')
+      .from('notifications')
+      .insert({ audience: payload.audience, title: payload.title, body: payload.body, link: payload.link || null })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  // Resolves the caller's own audiences server-side from their real
+  // role/id — never trusts a client-sent audience string. A Pet Owner
+  // only ever gets their own 'owner:<user_id>' notifications; staff get
+  // their role's shared audience (Attendant/Groomer split by
+  // specialization, same mapping as every other staff-audience concept
+  // in this codebase).
+  // req.user at the gateway only ever carries {user_id, role_id,
+  // access_token} — the gateway never touches the DB directly (same rule
+  // Audit Log's move here was for), so specialization is resolved right
+  // here, not expected from the caller.
+  private async resolveAudiences(adminClient: any, callerId: string, roleId: number): Promise<string[]> {
+    if (roleId === 4) return [`owner:${callerId}`];
+    if (roleId === 2) return ['frontdesk'];
+    if (roleId === 3) {
+      const { data: staff } = await adminClient.schema('core').from('users').select('specialization').eq('user_id', callerId).maybeSingle();
+      return [staff?.specialization === 'groomer' ? 'pet_groomer' : 'pet_attendant'];
+    }
+    return []; // Manager/Business Owner: no personal audience — oversight happens through the real dashboards, not this inbox.
+  }
+
+  async listNotifications(payload: { callerId: string; roleId: number; unreadOnly?: boolean }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const audiences = await this.resolveAudiences(adminClient, payload.callerId, payload.roleId);
+    if (audiences.length === 0) return { success: true, data: [] };
+
+    let query = adminClient.schema('system').from('notifications').select('*').in('audience', audiences);
+    if (payload.unreadOnly) query = query.eq('read', false);
+    const { data, error } = await query.order('created_at', { ascending: false }).limit(50);
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data: data || [] };
+  }
+
+  // Shared per-audience, same as the FE's existing local semantics — one
+  // staff member marking it read clears it for the whole role.
+  async markNotificationsRead(payload: { callerId: string; roleId: number; notificationIds?: string[] }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const audiences = await this.resolveAudiences(adminClient, payload.callerId, payload.roleId);
+    if (audiences.length === 0) return { success: true };
+
+    let query = adminClient.schema('system').from('notifications').update({ read: true }).in('audience', audiences);
+    if (payload.notificationIds?.length) query = query.in('notification_id', payload.notificationIds);
+    const { error } = await query;
+    if (error) throw new RpcException(error.message);
+
+    return { success: true };
+  }
+
+  // =====================================
+  // SOP CHECKLIST COMPLETIONS
+  // Checklist items themselves are hardcoded per role in the FE
+  // (SOP_ITEMS) — only completions are persisted here. One row per
+  // (item_id, date); re-marking an already-completed item is a no-op
+  // (upsert), un-marking just deletes the row.
+  // =====================================
+
+  async markSopComplete(payload: { completedBy: string; itemId: string; date?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const completionDate = payload.date || new Date().toISOString().slice(0, 10);
+
+    const { data: existing } = await adminClient
+      .schema('qr_tracking')
+      .from('sop_completions')
+      .select('completion_id')
+      .eq('item_id', payload.itemId)
+      .eq('completion_date', completionDate)
+      .maybeSingle();
+    if (existing) return { success: true, message: 'Already marked complete.' };
+
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('sop_completions')
+      .insert({ item_id: payload.itemId, completion_date: completionDate, completed_by: payload.completedBy })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data, message: 'Marked complete.' };
+  }
+
+  async unmarkSopComplete(payload: { itemId: string; date?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const completionDate = payload.date || new Date().toISOString().slice(0, 10);
+
+    const { error } = await adminClient
+      .schema('qr_tracking')
+      .from('sop_completions')
+      .delete()
+      .eq('item_id', payload.itemId)
+      .eq('completion_date', completionDate);
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, message: 'Unmarked.' };
+  }
+
+  async listSopCompletions(payload: { date?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const completionDate = payload.date || new Date().toISOString().slice(0, 10);
+
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('sop_completions')
+      .select('*')
+      .eq('completion_date', completionDate);
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data: data || [] };
   }
 
   // =====================================

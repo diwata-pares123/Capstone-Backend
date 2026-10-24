@@ -53,6 +53,41 @@ export class CheckSlotAvailabilityResponseDto {
   @ApiProperty() date!: string;
   @ApiProperty() service_type!: string;
   @ApiProperty({ type: [String] }) available_slots!: string[];
+  @ApiProperty({ description: 'True if the whole day is closed for this service.' }) closed!: boolean;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Only set when closed is true.' }) closure_reason?: string | null;
+}
+
+export class AvailabilityBlockRecordDto {
+  @ApiProperty() block_id!: string;
+  @ApiProperty() block_date!: string;
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'Null means "all services".' }) service_type_id?: number | null;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Null means the whole day is closed.' }) time_slot?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) reason?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) created_by?: string | null;
+  @ApiProperty() created_at!: string;
+}
+
+export class CreateAvailabilityBlockResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: AvailabilityBlockRecordDto }) data!: AvailabilityBlockRecordDto;
+  @ApiProperty() message!: string;
+}
+
+export class RemoveAvailabilityBlockResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() message!: string;
+}
+
+export class ListAvailabilityBlocksResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: [AvailabilityBlockRecordDto] }) data!: AvailabilityBlockRecordDto[];
+}
+
+export class ReassignStaffResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() booking_id!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) assigned_staff_id?: string | null;
+  @ApiProperty() message!: string;
 }
 
 export class InventoryWarningDto {
