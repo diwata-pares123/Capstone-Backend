@@ -149,6 +149,43 @@ export class QrTrackingService {
     return { success: true, message: 'Pet profile deleted.' };
   }
 
+  // GAP FIX: no update endpoint existed at all — the FE's "Edit Pet" flow
+  // was calling create_pet unconditionally, minting a duplicate pet row on
+  // every edit instead of updating the original. Same ownership-check +
+  // admin-client pattern as deactivatePet above (Pet Owner has no UPDATE
+  // rights on core.pets via RLS either). Partial update: only fields
+  // actually present on the payload are changed.
+  async updatePetProfile(payload: { token: string; petId: string } & Record<string, any>) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data: pet, error: fetchError } = await adminClient.schema('core').from('pets').select('pet_id, owner_id, is_active').eq('pet_id', payload.petId).maybeSingle();
+    if (fetchError) throw new RpcException(fetchError.message);
+    if (!pet) throw new RpcException({ statusCode: 404, message: 'Pet not found.' });
+    if (pet.owner_id !== authUser.id) throw new RpcException({ statusCode: 403, message: 'You can only update your own pet.' });
+    if (!pet.is_active) throw new RpcException({ statusCode: 409, message: 'Cannot update a deactivated pet profile.' });
+
+    const { token, petId, weight, ...rest } = payload;
+    const updateData: Record<string, any> = { ...rest };
+    if (weight !== undefined) updateData.weight_kg = Number(weight);
+
+    const encryptedFields = ['vaccination_status', 'allergies', 'medications', 'dietary_restrictions', 'triggers'];
+    for (const field of encryptedFields) {
+      if (updateData[field]) updateData[field] = EncryptionUtil.encrypt(updateData[field]);
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      throw new RpcException({ statusCode: 400, message: 'No fields to update were provided.' });
+    }
+    updateData.updated_at = new Date().toISOString();
+
+    const { data, error } = await adminClient.schema('core').from('pets').update(updateData).eq('pet_id', payload.petId).select().single();
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data, message: 'Pet profile updated successfully.' };
+  }
+
   // =====================================
   // SPRINT 2: EXISTING WORKFLOWS (DECRYPTED)
   // =====================================
@@ -293,6 +330,35 @@ export class QrTrackingService {
 
   async masterCheckInWorkflow(accessToken: string, qrString: string, serviceRequestId: string) {
     const client = SupabaseFactory.createUserClient(accessToken);
+
+    // GAP FIX (confirmed business decision, updated): Pet Owner picks
+    // online-upload or manual-at-check-in at booking time. Online +
+    // rejected now falls back to manual automatically, same as never
+    // uploading at all — only blocks while a waiver is still
+    // pending_review (staff hasn't reviewed it yet). Gated here, at the
+    // real physical hand-off moment, not at booking confirmation (which
+    // often happens days ahead). No waiver row at all (every
+    // pre-existing booking, or a deliberately-manual one) is unaffected.
+    const waiverCheckAdminClient = SupabaseFactory.createAdminClient();
+    const { data: requestForWaiverCheck, error: requestLookupError } = await waiverCheckAdminClient
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('booking_id')
+      .eq('request_id', serviceRequestId)
+      .maybeSingle();
+    if (requestLookupError) throw new RpcException(requestLookupError.message);
+
+    if (requestForWaiverCheck?.booking_id) {
+      const { data: waiver } = await waiverCheckAdminClient
+        .schema('booking')
+        .from('waivers')
+        .select('status')
+        .eq('booking_id', requestForWaiverCheck.booking_id)
+        .maybeSingle();
+      if (waiver && waiver.status === 'pending_review') {
+        throw new RpcException({ statusCode: 409, message: 'This booking\'s waiver is still pending review — check-in requires it to be verified or reviewed first.' });
+      }
+    }
 
     const petData = await this.lookupPetByQr(accessToken, qrString); // Automatically decrypted by lookupPetByQr
     const pet = petData.data;
@@ -973,7 +1039,7 @@ export class QrTrackingService {
 
     const completedBookingIds = [...new Set((completedRequests || []).map((r: any) => r.booking_id))];
     const { data: completedBookings } = completedBookingIds.length
-      ? await overviewClient.schema('booking').from('bookings').select('booking_id, total_price').in('booking_id', completedBookingIds).not('total_price', 'is', null)
+      ? await overviewClient.schema('booking').from('bookings').select('booking_id, total_price, discount_status, discount_amount').in('booking_id', completedBookingIds).not('total_price', 'is', null)
       : { data: [] as any[] };
 
     const lastDayOfMonth = new Date(yearNum, monthNum, 0).getDate();
@@ -986,7 +1052,7 @@ export class QrTrackingService {
 
     const invoiceRevenue = (invoices || []).reduce((sum: number, i: any) => sum + (Number(i.total_amount) || 0), 0);
     const orderRevenue = (orders || []).reduce((sum: number, o: any) => sum + (Number(o.total) || 0), 0);
-    const completedBookingRevenue = (completedBookings || []).reduce((sum: number, b: any) => sum + (Number(b.total_price) || 0), 0);
+    const completedBookingRevenue = (completedBookings || []).reduce((sum: number, b: any) => sum + this.netBookingTotal(b), 0);
     const totalRevenue = invoiceRevenue + orderRevenue + completedBookingRevenue;
     const transactionCount = (invoices?.length || 0) + (orders?.length || 0) + (completedBookings?.length || 0);
     const averageOrderValue = transactionCount > 0 ? totalRevenue / transactionCount : 0;
@@ -1050,6 +1116,16 @@ export class QrTrackingService {
   // booking.service.ts; duplicated here since no shared constants file
   // exists across apps yet — same reasoning as that file's own copy).
   // Shop is its own slice since shop orders never go through billing.
+  // GAP FIX: revenue must reflect what was actually collected, not the
+  // pre-discount sticker price — total_price is never overwritten by an
+  // approved discount (business decision), so every revenue read site has
+  // to net it out here instead.
+  private netBookingTotal(b: { total_price: number; discount_status?: string | null; discount_amount?: number | null }): number {
+    const total = Number(b.total_price) || 0;
+    if (b.discount_status === 'approved') return total - (Number(b.discount_amount) || 0);
+    return total;
+  }
+
   private async computeRevenueBreakdown(client: any, invoices: any[], completedBookings: any[], orderRevenue: number, totalRevenue: number) {
     const serviceRequestIds = [...new Set(invoices.map((i: any) => i.service_request_id).filter(Boolean))];
     const invoiceRequests = await this.fetchInChunks(client, 'qr_tracking', 'service_requests', 'request_id, booking_id', 'request_id', serviceRequestIds);
@@ -1077,7 +1153,7 @@ export class QrTrackingService {
     for (const booking of completedBookings) {
       const serviceTypeId = bookingToServiceType.get(booking.booking_id);
       const category = serviceTypeId ? QrTrackingService.SERVICE_TYPE_NAMES[serviceTypeId] || String(serviceTypeId) : 'unknown';
-      categoryRevenue[category] = (categoryRevenue[category] || 0) + (Number(booking.total_price) || 0);
+      categoryRevenue[category] = (categoryRevenue[category] || 0) + this.netBookingTotal(booking);
     }
     if (orderRevenue > 0) categoryRevenue['shop'] = orderRevenue;
 
@@ -1130,9 +1206,9 @@ export class QrTrackingService {
 
     const trendBookingIds = [...new Set((trendCompletedRequests || []).map((r: any) => r.booking_id))];
     const { data: trendCompletedBookingRows } = trendBookingIds.length
-      ? await client.schema('booking').from('bookings').select('booking_id, total_price').in('booking_id', trendBookingIds).not('total_price', 'is', null)
+      ? await client.schema('booking').from('bookings').select('booking_id, total_price, discount_status, discount_amount').in('booking_id', trendBookingIds).not('total_price', 'is', null)
       : { data: [] as any[] };
-    const bookingPriceById = new Map((trendCompletedBookingRows || []).map((b: any) => [b.booking_id, Number(b.total_price) || 0]));
+    const bookingPriceById = new Map((trendCompletedBookingRows || []).map((b: any) => [b.booking_id, this.netBookingTotal(b)]));
     const trendCompletedBookings = (trendCompletedRequests || []).map((r: any) => ({
       amount: bookingPriceById.get(r.booking_id) || 0,
       check_out_timestamp: r.check_out_timestamp,
@@ -1641,6 +1717,7 @@ export class QrTrackingService {
       btnText: row.btn_text,
       services: row.services || [],
       requiresAuth: row.requires_auth,
+      is_active: row.is_active,
       created_by: row.created_by,
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -1650,7 +1727,21 @@ export class QrTrackingService {
   // Admin client: LandingPage.jsx shows promotions to logged-out
   // visitors, so this has to work with no token at all, not just a
   // user-scoped one.
+  // GAP FIX: archived promos were only ever hidden client-side (a
+  // localStorage-only flag on whichever staff browser archived them) —
+  // a real customer on a different device would still see one. Filtered
+  // to is_active here now, server-side, so "archived" actually means
+  // hidden from every visitor, not just the archiving staff member.
   async listPromotions() {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient.schema('marketing').from('promotions').select('*').eq('is_active', true).order('created_at', { ascending: false });
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: (data || []).map((row: any) => this.formatPromotion(row)) };
+  }
+
+  // Staff-only counterpart (gated in the controller) — includes archived
+  // promotions too, so Manager/Business Owner can find one to restore.
+  async listAllPromotions() {
     const adminClient = SupabaseFactory.createAdminClient();
     const { data, error } = await adminClient.schema('marketing').from('promotions').select('*').order('created_at', { ascending: false });
     if (error) throw new RpcException(error.message);
@@ -1709,6 +1800,31 @@ export class QrTrackingService {
     const { error } = await client.schema('marketing').from('promotions').delete().eq('promotion_id', payload.promotionId);
     if (error) throw new RpcException(error.message);
     return { success: true };
+  }
+
+  // Same no-body shape as auth.service.ts's setAccountActive — a promo
+  // archive/restore is lower-stakes than inventory's deactivate (no
+  // password re-confirm needed here).
+  private async setPromotionActive(payload: { token: string; promotionId: string }, active: boolean) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { data, error } = await client
+      .schema('marketing')
+      .from('promotions')
+      .update({ is_active: active, updated_at: new Date().toISOString() })
+      .eq('promotion_id', payload.promotionId)
+      .select()
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Promotion not found.' });
+    return { success: true, message: active ? 'Promotion restored.' : 'Promotion archived.', data: this.formatPromotion(data) };
+  }
+
+  archivePromotion(payload: { token: string; promotionId: string }) {
+    return this.setPromotionActive(payload, false);
+  }
+
+  restorePromotion(payload: { token: string; promotionId: string }) {
+    return this.setPromotionActive(payload, true);
   }
 
   // =====================================

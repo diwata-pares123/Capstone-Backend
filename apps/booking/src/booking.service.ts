@@ -97,11 +97,16 @@ export class BookingService {
     // getBelongings in qr-tracking.service.ts, same root cause.
     const adminClient = SupabaseFactory.createAdminClient();
 
-    const [petsRows, ownersRows, staffRows, requestsRows] = await Promise.all([
+    const [petsRows, ownersRows, staffRows, requestsRows, waiversRows] = await Promise.all([
       this.fetchChunked(() => client.schema('core').from('pets'), 'pet_id', petIds, 'pet_id, name, qr_code_id'),
       this.fetchChunked(() => adminClient.schema('core').from('users'), 'user_id', ownerIds, 'user_id, name'),
       this.fetchChunked(() => adminClient.schema('core').from('users'), 'user_id', staffIds, 'user_id, name'),
       this.fetchChunked(() => client.schema('qr_tracking').from('service_requests'), 'booking_id', bookingIds, 'request_id, booking_id, status'),
+      // GAP FIX: Pet Owner had no way to find out a waiver was rejected —
+      // My Bookings never exposed it. New flow: rejected falls back to
+      // manual-at-check-in automatically, so this is shown as a note, not
+      // a re-upload prompt.
+      this.fetchChunked(() => adminClient.schema('booking').from('waivers'), 'booking_id', bookingIds, 'booking_id, status, reject_reason'),
     ]);
 
     const petNameMap = new Map(petsRows.map((p: any) => [p.pet_id, p.name]));
@@ -109,6 +114,8 @@ export class BookingService {
     const ownerNameMap = new Map(ownersRows.map((u: any) => [u.user_id, u.name]));
     const staffNameMap = new Map(staffRows.map((u: any) => [u.user_id, u.name]));
     const serviceRequestMap = new Map(requestsRows.map((r: any) => [r.booking_id, r.request_id]));
+    const waiverStatusMap = new Map(waiversRows.map((w: any) => [w.booking_id, w.status]));
+    const waiverRejectReasonMap = new Map(waiversRows.map((w: any) => [w.booking_id, w.reject_reason]));
     // GAP FIX: service_request_id alone doesn't tell the FE whether a pet
     // has already been checked in — that's this separate, more granular
     // lifecycle status (confirmed -> checked_in -> ...), not the booking's
@@ -121,6 +128,11 @@ export class BookingService {
       ...b,
       service_type: BookingService.SERVICE_TYPE_NAMES[b.service_type_id] || String(b.service_type_id),
       pet_name: petNameMap.get(b.pet_id) || 'Unknown Pet',
+      // total_price itself is never overwritten by a discount — this is the
+      // only place the "real payable amount" is computed for display.
+      discounted_total: b.total_price != null
+        ? (b.discount_status === 'approved' ? Math.round((b.total_price - (b.discount_amount || 0)) * 100) / 100 : b.total_price)
+        : null,
       ...(opts.owners ? { owner_name: ownerNameMap.get(b.owner_id) || 'Unknown Owner' } : {}),
       assigned_staff_name: b.assigned_staff_id ? staffNameMap.get(b.assigned_staff_id) || 'Unknown Staff' : null,
       ...(includeServiceRequest
@@ -128,6 +140,8 @@ export class BookingService {
             pet_qr_code_id: petQrMap.get(b.pet_id) || null,
             service_request_id: serviceRequestMap.get(b.booking_id) || null,
             service_request_status: serviceRequestStatusMap.get(b.booking_id) || null,
+            waiver_status: waiverStatusMap.get(b.booking_id) || null,
+            waiver_reject_reason: waiverRejectReasonMap.get(b.booking_id) || null,
           }
         : {}),
     }));
@@ -172,35 +186,75 @@ export class BookingService {
   }
 
 
+  private static readonly WAIVER_SCANS_BUCKET = 'waiver-scans';
+
   // =====================================
   // SPRINT 2: WAIVERS
   // =====================================
+  // GAP FIX: the real flow is print-sign-scan-upload (ServiceBookingPage.jsx),
+  // not a canvas e-signature — signature_data was never a true e-signature
+  // anyway (just an encrypted text blob with no file field at all). Now
+  // stores the real scan in a private bucket, same backend-mediated,
+  // admin-client-only pattern as payment-proof screenshots. Upserted on
+  // booking_id so a rejected waiver can simply be replaced on re-upload,
+  // resetting status back to pending_review — same behavior as a
+  // rejected payment proof.
   async createDigitalWaiver(payload: {
     token: string;
     ownerId: string;
     bookingId: string;
     petId: string;
     waiverContent: string;
-    signatureData: string;
+    signatureData?: string;
+    scanBase64: string;
+    mimeType?: string;
   }) {
-    const client = SupabaseFactory.createUserClient(payload.token);
+    const buffer = Buffer.from(payload.scanBase64.replace(/^data:.*;base64,/, ''), 'base64');
+    const contentType = payload.mimeType || 'image/jpeg';
+    const ext = contentType.split('/')[1] || 'jpg';
+    const path = `${payload.bookingId}.${ext}`;
 
-    // 🔒 AES-256 ENCRYPTION FOR SIGNATURE 🔒
-    const securedSignature = EncryptionUtil.encrypt(payload.signatureData);
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { error: uploadError } = await adminClient.storage
+      .from(BookingService.WAIVER_SCANS_BUCKET)
+      .upload(path, buffer, { contentType, upsert: true });
+    if (uploadError) throw new RpcException(`Waiver scan upload failed: ${uploadError.message}`);
 
-    const { data, error } = await client
+    // signature_data is NOT NULL at the DB level (pre-existing constraint,
+    // unchanged) — the real flow now carries the scan instead, so this is
+    // just a placeholder when the legacy field isn't sent.
+    const securedSignature = EncryptionUtil.encrypt(payload.signatureData || 'See uploaded scan.');
+
+    // Explicit check-then-insert-or-update instead of PostgREST's
+    // .upsert()/onConflict — this table's existing unique index doesn't
+    // match how Postgres needs the ON CONFLICT target expressed, and
+    // this sidesteps that entirely with no schema change needed.
+    const waiverRow = {
+      pet_id: payload.petId,
+      owner_id: payload.ownerId,
+      waiver_content: payload.waiverContent,
+      signature_data: securedSignature,
+      scan_path: path,
+      status: 'pending_review',
+      reviewed_by: null,
+      reviewed_at: null,
+      reject_reason: null,
+      signed_at: new Date().toISOString(),
+    };
+
+    const { data: existing, error: existingError } = await adminClient
       .schema('booking')
       .from('waivers')
-      .insert({
-        booking_id: payload.bookingId,
-        pet_id: payload.petId,
-        owner_id: payload.ownerId, 
-        waiver_content: payload.waiverContent,
-        signature_data: securedSignature, // 👈 Secured
-        signed_at: new Date().toISOString(),
-      })
-      .select()
-      .single();
+      .select('waiver_id')
+      .eq('booking_id', payload.bookingId)
+      .maybeSingle();
+    if (existingError) throw new RpcException(existingError.message);
+
+    const writeQuery = existing
+      ? adminClient.schema('booking').from('waivers').update(waiverRow).eq('waiver_id', existing.waiver_id)
+      : adminClient.schema('booking').from('waivers').insert({ ...waiverRow, booking_id: payload.bookingId });
+
+    const { data, error } = await writeQuery.select().single();
 
     if (error) {
       console.error('🔥 Waiver Database Error:', error.message);
@@ -210,9 +264,77 @@ export class BookingService {
     return {
       success: true,
       statusCode: 201,
-      message: 'Digital waiver successfully filed and securely encrypted.',
+      message: 'Waiver submitted for Front Desk/Manager review.',
       waiver: data,
     };
+  }
+
+  // Staff-only (gated in the controller). Signed URLs for the scan so the
+  // review UI can actually display the image without a second round trip.
+  async listWaivers(payload: { status?: string; page?: string | number; pageSize?: string | number }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+
+    let query = adminClient.schema('booking').from('waivers').select('*', { count: 'exact' });
+    if (payload.status) query = query.eq('status', payload.status);
+    const { data, error, count } = await query.order('created_at', { ascending: false }).range(from, to);
+    if (error) throw new RpcException(error.message);
+
+    const enriched = await Promise.all((data || []).map(async (row: any) => {
+      let scanUrl: string | null = null;
+      if (row.scan_path) {
+        const { data: signed } = await adminClient.storage
+          .from(BookingService.WAIVER_SCANS_BUCKET)
+          .createSignedUrl(row.scan_path, 600);
+        scanUrl = signed?.signedUrl || null;
+      }
+      return { ...row, scan_url: scanUrl };
+    }));
+
+    return {
+      success: true,
+      data: enriched,
+      pagination: { page, page_size: pageSize, total: count || 0, total_pages: Math.max(1, Math.ceil((count || 0) / Number(pageSize))) },
+    };
+  }
+
+  // Admin client throughout (same reasoning as payment-proof review): the
+  // caller's staff role is already verified upstream by RolesGuard, and
+  // the state check (pending_review only) happens explicitly here rather
+  // than being leaned on RLS to also enforce.
+  async reviewWaiver(payload: { waiverId: string; reviewedBy: string; decision: 'verified' | 'rejected'; rejectReason?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    const { data: waiver, error: fetchError } = await adminClient
+      .schema('booking')
+      .from('waivers')
+      .select('waiver_id, status')
+      .eq('waiver_id', payload.waiverId)
+      .maybeSingle();
+    if (fetchError) throw new RpcException(fetchError.message);
+    if (!waiver) throw new RpcException({ statusCode: 404, message: 'Waiver not found.' });
+    if (waiver.status !== 'pending_review') {
+      throw new RpcException({ statusCode: 409, message: `This waiver was already "${waiver.status}" — it can't be reviewed again.` });
+    }
+    if (payload.decision === 'rejected' && !payload.rejectReason?.trim()) {
+      throw new RpcException({ statusCode: 400, message: 'reject_reason is required when rejecting a waiver.' });
+    }
+
+    const { data, error } = await adminClient
+      .schema('booking')
+      .from('waivers')
+      .update({
+        status: payload.decision,
+        reviewed_by: payload.reviewedBy,
+        reviewed_at: new Date().toISOString(),
+        reject_reason: payload.decision === 'rejected' ? payload.rejectReason : null,
+      })
+      .eq('waiver_id', payload.waiverId)
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data, message: payload.decision === 'verified' ? 'Waiver verified.' : 'Waiver rejected.' };
   }
 
   // =====================================
@@ -651,12 +773,116 @@ export class BookingService {
 
     if (error) throw new RpcException(error.message);
     
-    return { 
-      success: true, 
-      booking_id: data.booking_id, 
-      status: 'Pending', 
-      booking_date: data.booking_date, 
-      time_slot: data.appointment_time 
+    return {
+      success: true,
+      booking_id: data.booking_id,
+      status: 'Pending',
+      booking_date: data.booking_date,
+      time_slot: data.appointment_time
+    };
+  }
+
+  // GAP FIX: Front Desk's "Request Discount" modal wrote straight to a
+  // local-only store — approving one there never touched the real price.
+  // total_price is never overwritten (business decision): discount_amount
+  // is resolved here, server-side, from the booking's own real total_price
+  // — the FE's "Booking Total" input is free-text today and never trusted,
+  // same pattern as payment-proof amounts/the reservation fee earlier.
+  // Discretionary, no server-side % cap — Business Owner's own approval
+  // below is the real control (confirmed business decision).
+  async requestDiscount(payload: { token: string; bookingId: string; requestedBy: string; percent: number; reason: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: booking, error: fetchError } = await client
+      .schema('booking')
+      .from('bookings')
+      .select('booking_id, status, total_price, discount_status')
+      .eq('booking_id', payload.bookingId)
+      .maybeSingle();
+
+    if (fetchError) throw new RpcException(fetchError.message);
+    if (!booking) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+
+    if (!['pending', 'confirmed'].includes(booking.status)) {
+      throw new RpcException({ statusCode: 409, message: `Cannot request a discount on a booking that is "${booking.status}" — only pending or confirmed bookings are eligible.` });
+    }
+    if (booking.discount_status === 'pending') {
+      throw new RpcException({ statusCode: 409, message: 'This booking already has a discount request awaiting Business Owner review.' });
+    }
+    if (!booking.total_price || booking.total_price <= 0) {
+      throw new RpcException({ statusCode: 400, message: 'This booking has no total_price on record — contact support.' });
+    }
+
+    const discountAmount = Math.round(booking.total_price * (payload.percent / 100) * 100) / 100;
+
+    const { error: updateError } = await client
+      .schema('booking')
+      .from('bookings')
+      .update({
+        discount_status: 'pending',
+        discount_percent: payload.percent,
+        discount_amount: discountAmount,
+        discount_reason: payload.reason,
+        discount_requested_by: payload.requestedBy,
+        discount_reviewed_by: null,
+        discount_reviewed_at: null,
+        discount_decision_note: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('booking_id', payload.bookingId);
+
+    if (updateError) throw new RpcException(updateError.message);
+
+    return {
+      success: true,
+      booking_id: payload.bookingId,
+      discount_status: 'pending',
+      discount_percent: payload.percent,
+      discount_amount: discountAmount,
+      message: 'Discount request submitted for Business Owner approval.',
+    };
+  }
+
+  // Business Owner only (enforced at the gateway) — re-review guarded the
+  // same way payments' approve/reject already is (billing-service.service.ts).
+  async reviewDiscount(payload: { token: string; bookingId: string; reviewedBy: string; decision: 'approved' | 'rejected'; note?: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: booking, error: fetchError } = await client
+      .schema('booking')
+      .from('bookings')
+      .select('booking_id, discount_status, total_price, discount_amount')
+      .eq('booking_id', payload.bookingId)
+      .maybeSingle();
+
+    if (fetchError) throw new RpcException(fetchError.message);
+    if (!booking) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+    if (booking.discount_status !== 'pending') {
+      throw new RpcException({ statusCode: 409, message: `This booking has no pending discount request to review (current: "${booking.discount_status || 'none'}").` });
+    }
+
+    const { error: updateError } = await client
+      .schema('booking')
+      .from('bookings')
+      .update({
+        discount_status: payload.decision,
+        discount_reviewed_by: payload.reviewedBy,
+        discount_reviewed_at: new Date().toISOString(),
+        discount_decision_note: payload.note || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('booking_id', payload.bookingId);
+
+    if (updateError) throw new RpcException(updateError.message);
+
+    const discountedTotal = payload.decision === 'approved' ? Math.round((booking.total_price - booking.discount_amount) * 100) / 100 : null;
+
+    return {
+      success: true,
+      booking_id: payload.bookingId,
+      discount_status: payload.decision,
+      discounted_total: discountedTotal,
+      message: payload.decision === 'approved' ? 'Discount approved.' : 'Discount rejected.',
     };
   }
 }

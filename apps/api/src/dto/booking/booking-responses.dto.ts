@@ -21,6 +21,15 @@ export class SubmitWaiverResponseDto {
   @ApiProperty({ type: WaiverRecordDto }) waiver!: WaiverRecordDto;
 }
 
+export class WaiverReviewRecordDto extends WaiverRecordDto {
+  @ApiProperty({ enum: ['pending_review', 'verified', 'rejected'] }) status!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) scan_path?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Signed URL to view the scan, valid 10 minutes.' }) scan_url?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) reviewed_by?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) reviewed_at?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) reject_reason?: string | null;
+}
+
 export class KennelAvailabilityBreakdownEntryDto {
   @ApiProperty() total!: number;
   @ApiProperty() available!: number;
@@ -80,6 +89,10 @@ export class BookingRecordDto {
   service_request_id?: string | null;
   @ApiPropertyOptional({ type: String, nullable: true, example: 'pending', description: 'Present on both booking/manage/list (staff) and booking/my-bookings (owner). Verified real progression: null (not confirmed) -> "pending" (confirmed, not checked in) -> "checked_in". Staff use it to decide whether to show Check-In, hide it, or show Check-Out instead; the owner can use it to decide whether leaving feedback makes sense yet.' })
   service_request_status?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, enum: ['pending_review', 'verified', 'rejected'], description: 'Null if the owner chose manual-at-check-in (or hasn\'t booked through the new flow yet). "rejected" now falls back to manual automatically — not a re-upload prompt.' })
+  waiver_status?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Only present when waiver_status is "rejected" — show as context, not an action needed.' })
+  waiver_reject_reason?: string | null;
   @ApiProperty() booking_date!: string;
   @ApiProperty() appointment_time!: string;
   @ApiPropertyOptional({ type: String, nullable: true }) pickup_time?: string | null;
@@ -93,6 +106,15 @@ export class BookingRecordDto {
   total_price?: number | null;
   @ApiPropertyOptional({ type: Number, nullable: true, example: 100.0, description: 'Fixed reservation fee due now — the same amount for every booking, set server-side. Null for bookings made before this field existed.' })
   amount_due_now?: number | null;
+  @ApiPropertyOptional({ type: String, nullable: true, enum: ['pending', 'approved', 'rejected'], description: 'Null if no discount has ever been requested on this booking.' })
+  discount_status?: string | null;
+  @ApiPropertyOptional({ type: Number, nullable: true, example: 15 }) discount_percent?: number | null;
+  @ApiPropertyOptional({ type: Number, nullable: true, example: 127.5, description: 'Resolved server-side from total_price at request time — never the client-typed amount.' })
+  discount_amount?: number | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) discount_reason?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) discount_decision_note?: string | null;
+  @ApiPropertyOptional({ type: Number, nullable: true, example: 722.5, description: 'total_price minus discount_amount if discount_status is "approved"; otherwise equal to total_price. total_price itself is never overwritten.' })
+  discounted_total?: number | null;
   @ApiPropertyOptional() created_at?: string;
   @ApiPropertyOptional() updated_at?: string;
 }
@@ -102,6 +124,18 @@ export class BookingPaginationMetaDto {
   @ApiProperty() page_size!: number;
   @ApiProperty() total!: number;
   @ApiProperty() total_pages!: number;
+}
+
+export class ListWaiversResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: [WaiverReviewRecordDto] }) data!: WaiverReviewRecordDto[];
+  @ApiProperty({ type: BookingPaginationMetaDto }) pagination!: BookingPaginationMetaDto;
+}
+
+export class ReviewWaiverResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: WaiverReviewRecordDto }) data!: WaiverReviewRecordDto;
+  @ApiProperty() message!: string;
 }
 
 export class GetBookingListResponseDto {
@@ -137,4 +171,21 @@ export class RescheduleBookingResponseDto {
   @ApiProperty({ example: 'Pending' }) status!: string;
   @ApiProperty() booking_date!: string;
   @ApiProperty() time_slot!: string;
+}
+
+export class RequestDiscountResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() booking_id!: string;
+  @ApiProperty({ example: 'pending' }) discount_status!: string;
+  @ApiProperty() discount_percent!: number;
+  @ApiProperty({ description: 'Resolved server-side from the booking\'s real total_price.' }) discount_amount!: number;
+  @ApiProperty() message!: string;
+}
+
+export class ReviewDiscountResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() booking_id!: string;
+  @ApiProperty({ example: 'approved' }) discount_status!: string;
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'Only present when approved.' }) discounted_total?: number | null;
+  @ApiProperty() message!: string;
 }

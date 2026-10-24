@@ -5,9 +5,14 @@ import { RolesGuard, Roles, ConfirmationGuard, RequiresConfirmation } from '@app
 import { SubmitWaiverDto } from './dto/booking/submit-waiver.dto';
 import { SubmitBookingDto } from './dto/booking/submit-booking.dto';
 import { RescheduleBookingDto } from './dto/booking/reschedule-booking.dto';
+import { RequestDiscountDto } from './dto/booking/request-discount.dto';
+import { ReviewDiscountDto } from './dto/booking/review-discount.dto';
+import { ReviewWaiverDto } from './dto/booking/review-waiver.dto';
 import { ConfirmActionDto } from './dto/shared/confirm-action.dto';
 import {
   SubmitWaiverResponseDto,
+  ListWaiversResponseDto,
+  ReviewWaiverResponseDto,
   CheckKennelAvailabilityResponseDto,
   CheckSlotAvailabilityResponseDto,
   SubmitBookingResponseDto,
@@ -16,6 +21,8 @@ import {
   ConfirmBookingResponseDto,
   CancelBookingResponseDto,
   RescheduleBookingResponseDto,
+  RequestDiscountResponseDto,
+  ReviewDiscountResponseDto,
 } from './dto/booking/booking-responses.dto';
 
 @ApiTags('Booking')
@@ -38,10 +45,37 @@ export class BookingGatewayController {
     @Request() req: any,
     @Body() body: SubmitWaiverDto,
   ) {
-    const { booking_id: bookingId, pet_id: petId, waiver_content: waiverContent, signature_data: signatureData } = body;
+    const { booking_id: bookingId, pet_id: petId, waiver_content: waiverContent, signature_data: signatureData, scan_base64: scanBase64, mime_type: mimeType } = body;
     return this.bookingClient.send(
       { cmd: 'submit_waiver' },
-      { token: req.user.access_token, ownerId: req.user.user_id, bookingId, petId, waiverContent, signatureData },
+      { token: req.user.access_token, ownerId: req.user.user_id, bookingId, petId, waiverContent, signatureData, scanBase64, mimeType },
+    );
+  }
+
+  // GAP FIX: WaiversPage.jsx's review queue — staff-only, Pet Owner never
+  // sees other owners' waivers. Defaults to pending_review via ?status=,
+  // same as payments' queue endpoint.
+  @Get('waivers')
+  @Roles(1, 2, 5)
+  @ApiOperation({ summary: 'List waivers for review, filterable by status (defaults to all if omitted)' })
+  @ApiQuery({ name: 'status', required: false, description: 'pending_review | verified | rejected' })
+  @ApiQuery({ name: 'page', required: false })
+  @ApiQuery({ name: 'pageSize', required: false })
+  @ApiResponse({ status: 200, type: ListWaiversResponseDto })
+  async listWaivers(@Query('status') status?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string) {
+    return this.bookingClient.send({ cmd: 'list_waivers' }, { status, page, pageSize });
+  }
+
+  @Patch('waiver/:waiver_id/review')
+  @Roles(1, 2, 5)
+  @UseGuards(ConfirmationGuard)
+  @RequiresConfirmation()
+  @ApiOperation({ summary: 'Verify or reject a pending waiver. Requires "confirmed": true in the body; reject_reason required when rejecting.' })
+  @ApiResponse({ status: 200, type: ReviewWaiverResponseDto })
+  async reviewWaiver(@Request() req: any, @Param('waiver_id') waiverId: string, @Body() body: ReviewWaiverDto) {
+    return this.bookingClient.send(
+      { cmd: 'review_waiver' },
+      { waiverId, reviewedBy: req.user.user_id, decision: body.decision, rejectReason: body.reject_reason },
     );
   }
 
@@ -134,6 +168,39 @@ export class BookingGatewayController {
     return this.bookingClient.send(
       { cmd: 'reschedule_booking' },
       { token: req.user.access_token, bookingId, ...body }
+    );
+  }
+
+  // GAP FIX: Front Desk's "Request Discount" modal (FrontdeskBookingsPage.jsx)
+  // was writing straight to a local-only store — approving a discount there
+  // never touched anything real. Front Desk only, matches the FE: it's their
+  // judgment call, not a customer-facing coupon. The booking's real
+  // total_price is resolved server-side; the FE's own "Booking Total" input
+  // is never trusted (same pattern as payment-proof amounts earlier).
+  @Patch('manage/:booking_id/discount/request')
+  @Roles(2)
+  @ApiOperation({ summary: 'Front Desk: request a discretionary discount on a pending/confirmed booking, for Business Owner approval' })
+  @ApiResponse({ status: 200, type: RequestDiscountResponseDto })
+  async requestDiscount(@Request() req: any, @Param('booking_id') bookingId: string, @Body() body: RequestDiscountDto) {
+    return this.bookingClient.send(
+      { cmd: 'request_discount' },
+      { token: req.user.access_token, bookingId, requestedBy: req.user.user_id, ...body }
+    );
+  }
+
+  // Business Owner only — Manager can see discount_status on the booking
+  // record but, per the FE's own design, never acts on it. Same re-review
+  // 409 guard as payments' approve/reject (billing-service.service.ts).
+  @Patch('manage/:booking_id/discount/review')
+  @Roles(1)
+  @UseGuards(ConfirmationGuard)
+  @RequiresConfirmation()
+  @ApiOperation({ summary: 'Business Owner: approve or reject a pending discount request. Requires "confirmed": true in the body.' })
+  @ApiResponse({ status: 200, type: ReviewDiscountResponseDto })
+  async reviewDiscount(@Request() req: any, @Param('booking_id') bookingId: string, @Body() body: ReviewDiscountDto) {
+    return this.bookingClient.send(
+      { cmd: 'review_discount' },
+      { token: req.user.access_token, bookingId, reviewedBy: req.user.user_id, decision: body.decision, note: body.note }
     );
   }
 }

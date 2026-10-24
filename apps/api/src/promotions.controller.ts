@@ -3,7 +3,7 @@ import { ClientProxy } from '@nestjs/microservices';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { RolesGuard, Roles } from '@app/common';
 import { PromotionDto } from './dto/promotions/promotion.dto';
-import { ListPromotionsResponseDto, SavePromotionResponseDto, DeletePromotionResponseDto } from './dto/promotions/promotion-responses.dto';
+import { ListPromotionsResponseDto, SavePromotionResponseDto, DeletePromotionResponseDto, ArchivePromotionResponseDto } from './dto/promotions/promotion-responses.dto';
 
 // Replaces Capstone-Frontend's hooks/usePromotions.js (localStorage only).
 // No class-level @UseGuards — same reasoning as shop.controller.ts's
@@ -50,5 +50,40 @@ export class PromotionsGatewayController {
   @ApiResponse({ status: 200, type: DeletePromotionResponseDto })
   async deletePromotion(@Request() req: any, @Param('promotion_id') promotionId: string) {
     return this.qrClient.send({ cmd: 'delete_promotion' }, { token: req.user.access_token, promotionId });
+  }
+
+  // GAP FIX: the FE's archive/restore was entirely local (promoArchiveStore)
+  // on top of the public, unfiltered GET above — an "archived" promo was
+  // never actually hidden from a real customer on a different device.
+  // Staff-only listing: GET / above now filters to is_active, so staff
+  // need this separate route to see (and restore) archived ones.
+  @Get('all')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @Roles(1, 5)
+  @ApiOperation({ summary: 'Staff-only: list every promotion, including archived ones' })
+  @ApiResponse({ status: 200, type: ListPromotionsResponseDto })
+  async listAllPromotions() {
+    return this.qrClient.send({ cmd: 'list_all_promotions' }, {});
+  }
+
+  @Patch(':promotion_id/archive')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @Roles(1, 5)
+  @ApiOperation({ summary: 'Archive a promotion — hides it from the public list, does not delete it' })
+  @ApiResponse({ status: 200, type: ArchivePromotionResponseDto })
+  async archivePromotion(@Request() req: any, @Param('promotion_id') promotionId: string) {
+    return this.qrClient.send({ cmd: 'archive_promotion' }, { token: req.user.access_token, promotionId });
+  }
+
+  @Patch(':promotion_id/restore')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @Roles(1, 5)
+  @ApiOperation({ summary: 'Restore a previously archived promotion' })
+  @ApiResponse({ status: 200, type: ArchivePromotionResponseDto })
+  async restorePromotion(@Request() req: any, @Param('promotion_id') promotionId: string) {
+    return this.qrClient.send({ cmd: 'restore_promotion' }, { token: req.user.access_token, promotionId });
   }
 }

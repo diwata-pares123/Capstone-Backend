@@ -10,6 +10,7 @@ import { ScanKennelDto } from './dto/qr-tracking/scan-kennel.dto';
 import { LogActivityDto } from './dto/qr-tracking/log-activity.dto';
 import { UpdateStatusDto } from './dto/qr-tracking/update-status.dto';
 import { CreatePetDto } from './dto/qr-tracking/create-pet.dto';
+import { UpdatePetDto } from './dto/qr-tracking/update-pet.dto';
 import { GenerateQrDto } from './dto/qr-tracking/generate-qr.dto';
 import { CheckInDto } from './dto/qr-tracking/check-in.dto';
 import {
@@ -31,6 +32,7 @@ import {
   GetKennelListResponseDto,
   GetAllPetsResponseDto,
   DeactivatePetResponseDto,
+  UpdatePetResponseDto,
 } from './dto/qr-tracking/qr-tracking-responses.dto';
 
 @ApiTags('QR Tracking')
@@ -152,6 +154,21 @@ export class QrGatewayController {
   @ApiResponse({ status: 200, type: DeactivatePetResponseDto })
   deactivatePet(@Request() req: any, @Param('pet_id') petId: string) {
     return this.qrClient.send({ cmd: 'deactivate_pet' }, { token: req.user.access_token, petId });
+  }
+
+  // GAP FIX: "Edit Pet" had no real update endpoint — MyPetPage.jsx's save
+  // handler was calling the create endpoint unconditionally for edits too,
+  // silently minting a duplicate pet row instead of updating the original.
+  // Pet Owner only, same ownership-verification pattern as deactivate above
+  // (not just trusted from the token) — not the create endpoint's broader
+  // staff-on-behalf-of actor model, since this fixes a Pet Owner
+  // self-service flow specifically.
+  @Patch('qr-tracking/core/pets/:pet_id')
+  @Roles(4)
+  @ApiOperation({ summary: "Update fields on your own existing pet profile (partial update — only sent fields change)" })
+  @ApiResponse({ status: 200, type: UpdatePetResponseDto })
+  updatePet(@Request() req: any, @Param('pet_id') petId: string, @Body() petData: UpdatePetDto) {
+    return this.qrClient.send({ cmd: 'update_pet' }, { token: req.user.access_token, petId, ...petData });
   }
 
   // GAP FIX: get_my_pets is hardcoded to the caller's own owner_id, so it's

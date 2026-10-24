@@ -52,6 +52,11 @@ export class QrTrackingController {
     return this.qrTrackingService.deactivatePet(data);
   }
 
+  @MessagePattern({ cmd: 'update_pet' })
+  async updatePet(@Payload() data: { token: string; petId: string } & Record<string, any>) {
+    return this.qrTrackingService.updatePetProfile(data);
+  }
+
   // =====================================
   // SPRINT 2: EXISTING WORKFLOWS
   // =====================================
@@ -183,6 +188,21 @@ export class QrTrackingController {
   @MessagePattern({ cmd: 'delete_promotion' })
   async deletePromotion(@Payload() data: { token: string; promotionId: string }) {
     return this.qrTrackingService.deletePromotion(data);
+  }
+
+  @MessagePattern({ cmd: 'list_all_promotions' })
+  async listAllPromotions() {
+    return this.qrTrackingService.listAllPromotions();
+  }
+
+  @MessagePattern({ cmd: 'archive_promotion' })
+  async archivePromotion(@Payload() data: { token: string; promotionId: string }) {
+    return this.qrTrackingService.archivePromotion(data);
+  }
+
+  @MessagePattern({ cmd: 'restore_promotion' })
+  async restorePromotion(@Payload() data: { token: string; promotionId: string }) {
+    return this.qrTrackingService.restorePromotion(data);
   }
 
   // =====================================

@@ -9,9 +9,19 @@ export class BookingController {
   // --- SPRINT 2 ---
   @MessagePattern({ cmd: 'submit_waiver' })
   async handleSubmitWaiver(
-    @Payload() data: { token: string; ownerId: string; bookingId: string; petId: string; waiverContent: string; signatureData: string; }
+    @Payload() data: { token: string; ownerId: string; bookingId: string; petId: string; waiverContent: string; signatureData?: string; scanBase64: string; mimeType?: string; }
   ) {
     return this.bookingService.createDigitalWaiver(data);
+  }
+
+  @MessagePattern({ cmd: 'list_waivers' })
+  async handleListWaivers(@Payload() data: { status?: string; page?: string | number; pageSize?: string | number }) {
+    return this.bookingService.listWaivers(data);
+  }
+
+  @MessagePattern({ cmd: 'review_waiver' })
+  async handleReviewWaiver(@Payload() data: { waiverId: string; reviewedBy: string; decision: 'verified' | 'rejected'; rejectReason?: string }) {
+    return this.bookingService.reviewWaiver(data);
   }
 
   // --- SPRINT 3 ---
@@ -60,5 +70,15 @@ export class BookingController {
   @MessagePattern({ cmd: 'set_booking_payment_status' })
   async handleSetBookingPaymentStatus(@Payload() data: { bookingId: string; paymentStatus: string }) {
     return this.bookingService.setBookingPaymentStatus(data);
+  }
+
+  @MessagePattern({ cmd: 'request_discount' })
+  async handleRequestDiscount(@Payload() data: any) {
+    return this.bookingService.requestDiscount(data);
+  }
+
+  @MessagePattern({ cmd: 'review_discount' })
+  async handleReviewDiscount(@Payload() data: any) {
+    return this.bookingService.reviewDiscount(data);
   }
 }

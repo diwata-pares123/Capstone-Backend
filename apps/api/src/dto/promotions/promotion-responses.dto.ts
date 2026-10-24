@@ -9,6 +9,7 @@ export class PromotionRecordDto {
   @ApiProperty() btnText!: string;
   @ApiProperty({ type: [String] }) services!: string[];
   @ApiProperty() requiresAuth!: boolean;
+  @ApiProperty() is_active!: boolean;
   @ApiProperty() created_by!: string;
   @ApiProperty() created_at!: string;
   @ApiProperty() updated_at!: string;
@@ -26,4 +27,10 @@ export class SavePromotionResponseDto {
 
 export class DeletePromotionResponseDto {
   @ApiProperty() success!: boolean;
+}
+
+export class ArchivePromotionResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ example: 'Promotion archived.' }) message!: string;
+  @ApiProperty({ type: PromotionRecordDto }) data!: PromotionRecordDto;
 }
