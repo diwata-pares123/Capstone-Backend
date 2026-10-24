@@ -43,4 +43,29 @@ export class BillingServiceController {
   async reviewPaymentProof(@Payload() data: { callerId: string; proofId: string; decision: 'approved' | 'rejected'; reason?: string }) {
     return this.billingService.reviewPaymentProof(data);
   }
+
+  @MessagePattern({ cmd: 'log_cash_transaction' })
+  async logCashTransaction(@Payload() data: { recordedBy: string; date: string; type: string; reference?: string; customer?: string; amount: number }) {
+    return this.billingService.logCashTransaction(data);
+  }
+
+  @MessagePattern({ cmd: 'list_cash_transactions' })
+  async listCashTransactions(@Payload() data: { date: string }) {
+    return this.billingService.listCashTransactions(data);
+  }
+
+  @MessagePattern({ cmd: 'submit_cash_tally' })
+  async submitCashTally(@Payload() data: { countedBy: string; date: string; openingFloat: number; countedCash: number; notes?: string }) {
+    return this.billingService.submitCashTally(data);
+  }
+
+  @MessagePattern({ cmd: 'review_cash_tally' })
+  async reviewCashTally(@Payload() data: { tallyId: string; reviewedBy: string }) {
+    return this.billingService.reviewCashTally(data);
+  }
+
+  @MessagePattern({ cmd: 'list_cash_tallies' })
+  async listCashTallies() {
+    return this.billingService.listCashTallies();
+  }
 }

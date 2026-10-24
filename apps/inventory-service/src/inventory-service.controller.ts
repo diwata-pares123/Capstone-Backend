@@ -26,6 +26,26 @@ export class InventoryServiceController {
     return this.inventoryService.deactivateItem(data);
   }
 
+  @MessagePattern({ cmd: 'list_grooming_supplies' })
+  async listGroomingSupplies() {
+    return this.inventoryService.listGroomingSupplies();
+  }
+
+  @MessagePattern({ cmd: 'use_grooming_supply' })
+  async useGroomingSupply(@Payload() data: { supplyId: string }) {
+    return this.inventoryService.useGroomingSupply(data);
+  }
+
+  @MessagePattern({ cmd: 'request_grooming_restock' })
+  async requestGroomingRestock(@Payload() data: { supplyId: string; requestedBy: string }) {
+    return this.inventoryService.requestGroomingRestock(data);
+  }
+
+  @MessagePattern({ cmd: 'set_grooming_supply_condition' })
+  async setGroomingSupplyCondition(@Payload() data: { supplyId: string; condition: string }) {
+    return this.inventoryService.setGroomingSupplyCondition(data);
+  }
+
   @MessagePattern({ cmd: 'reactivate_item' })
   async reactivateItem(@Payload() data: { token: string; item_id: string; confirm_password: string }) {
     return this.inventoryService.reactivateItem(data);

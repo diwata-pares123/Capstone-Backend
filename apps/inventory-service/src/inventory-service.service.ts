@@ -1614,4 +1614,61 @@ export class InventoryServiceService {
       updated_at: row.updated_at,
     };
   }
+
+  // =====================================
+  // GROOMING SUPPLIES (Attendant/Groomer's own consumables + equipment —
+  // never sold, completely separate from the real shop catalog above).
+  // Attendant/Groomer read+write (gated in the controller); Front Desk/
+  // Manager/BO read-only oversight.
+  // =====================================
+
+  async listGroomingSupplies() {
+    const client = SupabaseFactory.createAdminClient();
+    const { data, error } = await client.schema('inventory').from('grooming_supplies').select('*').order('kind', { ascending: true }).order('name', { ascending: true });
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: data || [] };
+  }
+
+  // Consumables only — decrements stock by one use. Rejects at zero
+  // rather than going negative.
+  async useGroomingSupply(payload: { supplyId: string }) {
+    const client = SupabaseFactory.createAdminClient();
+    const { data: item, error: fetchError } = await client.schema('inventory').from('grooming_supplies').select('supply_id, kind, stock').eq('supply_id', payload.supplyId).maybeSingle();
+    if (fetchError) throw new RpcException(fetchError.message);
+    if (!item) throw new RpcException({ statusCode: 404, message: 'Supply not found.' });
+    if (item.kind !== 'consumable') throw new RpcException({ statusCode: 400, message: 'Only consumables can be used — equipment tracks condition, not stock usage.' });
+    if (item.stock <= 0) throw new RpcException({ statusCode: 409, message: 'Already out of stock.' });
+
+    const { data, error } = await client.schema('inventory').from('grooming_supplies').update({ stock: item.stock - 1, updated_at: new Date().toISOString() }).eq('supply_id', payload.supplyId).select().single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  async requestGroomingRestock(payload: { supplyId: string; requestedBy: string }) {
+    const client = SupabaseFactory.createAdminClient();
+    const { data, error } = await client
+      .schema('inventory')
+      .from('grooming_supplies')
+      .update({ restock_requested_at: new Date().toISOString(), restock_requested_by: payload.requestedBy, updated_at: new Date().toISOString() })
+      .eq('supply_id', payload.supplyId)
+      .select()
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Supply not found.' });
+    return { success: true, data };
+  }
+
+  // Equipment only — restock fields are cleared since a condition update
+  // isn't a restock event.
+  async setGroomingSupplyCondition(payload: { supplyId: string; condition: string }) {
+    const client = SupabaseFactory.createAdminClient();
+    const { data: item, error: fetchError } = await client.schema('inventory').from('grooming_supplies').select('supply_id, kind').eq('supply_id', payload.supplyId).maybeSingle();
+    if (fetchError) throw new RpcException(fetchError.message);
+    if (!item) throw new RpcException({ statusCode: 404, message: 'Supply not found.' });
+    if (item.kind !== 'equipment') throw new RpcException({ statusCode: 400, message: 'Only equipment has a condition — consumables track stock instead.' });
+
+    const { data, error } = await client.schema('inventory').from('grooming_supplies').update({ condition: payload.condition, updated_at: new Date().toISOString() }).eq('supply_id', payload.supplyId).select().single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
 }

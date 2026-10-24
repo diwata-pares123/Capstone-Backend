@@ -11,6 +11,8 @@ import { CreateServiceSupplyDto } from './dto/inventory/create-service-supply.dt
 import { UpdateServiceSupplyDto } from './dto/inventory/update-service-supply.dto';
 import { SavePurchaseRequestDto } from './dto/inventory/save-purchase-request.dto';
 import { SaveDeliverySlipDto } from './dto/inventory/save-delivery-slip.dto';
+import { SetSupplyConditionDto } from './dto/inventory/set-supply-condition.dto';
+import { ListGroomingSuppliesResponseDto, GroomingSupplyResponseDto } from './dto/inventory/grooming-supplies-responses.dto';
 import {
   GetCatalogResponseDto,
   RegisterProductResponseDto,
@@ -283,5 +285,43 @@ export class InventoryGatewayController {
       { cmd: 'get_projected_shortages' },
       { token: req.user.access_token, lookaheadDays: lookaheadDays ? Number(lookaheadDays) : undefined }
     );
+  }
+
+  // =====================================
+  // GROOMING SUPPLIES (Attendant/Groomer's own consumables + equipment —
+  // never sold, completely separate from the real shop catalog above).
+  // Attendant/Groomer read+write; Front Desk/Manager/BO read-only
+  // oversight, same split as SOP checklist.
+  // =====================================
+  @Get('grooming-supplies')
+  @Roles(1, 2, 3, 5)
+  @ApiOperation({ summary: "List the Attendant/Groomer's own consumables and equipment" })
+  @ApiResponse({ status: 200, type: ListGroomingSuppliesResponseDto })
+  async listGroomingSupplies() {
+    return this.inventoryClient.send({ cmd: 'list_grooming_supplies' }, {});
+  }
+
+  @Patch('grooming-supplies/:supply_id/use')
+  @Roles(3)
+  @ApiOperation({ summary: 'Use one unit of a consumable (decrements stock by 1)' })
+  @ApiResponse({ status: 200, type: GroomingSupplyResponseDto })
+  async useGroomingSupply(@Param('supply_id') supplyId: string) {
+    return this.inventoryClient.send({ cmd: 'use_grooming_supply' }, { supplyId });
+  }
+
+  @Patch('grooming-supplies/:supply_id/request-restock')
+  @Roles(3)
+  @ApiOperation({ summary: 'Flag a consumable as needing restock' })
+  @ApiResponse({ status: 200, type: GroomingSupplyResponseDto })
+  async requestGroomingRestock(@Request() req: any, @Param('supply_id') supplyId: string) {
+    return this.inventoryClient.send({ cmd: 'request_grooming_restock' }, { supplyId, requestedBy: req.user.user_id });
+  }
+
+  @Patch('grooming-supplies/:supply_id/condition')
+  @Roles(3)
+  @ApiOperation({ summary: "Update a piece of equipment's condition" })
+  @ApiResponse({ status: 200, type: GroomingSupplyResponseDto })
+  async setGroomingSupplyCondition(@Param('supply_id') supplyId: string, @Body() body: SetSupplyConditionDto) {
+    return this.inventoryClient.send({ cmd: 'set_grooming_supply_condition' }, { supplyId, condition: body.condition });
   }
 }

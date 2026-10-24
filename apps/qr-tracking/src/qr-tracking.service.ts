@@ -2007,6 +2007,236 @@ export class QrTrackingService {
   }
 
   // =====================================
+  // MARKETING CALENDAR
+  // Same domain/schema as Promotions (marketing.*) — a content-planning
+  // calendar rather than live storefront promos. Manager full CRUD,
+  // Business Owner read-only (gated in the controller, matching the FE's
+  // own canEdit={!isOwner} split exactly).
+  // =====================================
+
+  async listMarketingCalendar() {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('marketing')
+      .from('content_calendar')
+      .select('*')
+      .order('entry_date', { ascending: true });
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: data || [] };
+  }
+
+  async createMarketingEntry(payload: { createdBy: string; date: string; title: string; platform: string; type: string; status?: string; notes?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('marketing')
+      .from('content_calendar')
+      .insert({
+        entry_date: payload.date,
+        title: payload.title,
+        platform: payload.platform,
+        type: payload.type,
+        status: payload.status || 'Idea',
+        notes: payload.notes || null,
+        created_by: payload.createdBy,
+      })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  async updateMarketingEntry(payload: { entryId: string; date?: string; title?: string; platform?: string; type?: string; status?: string; notes?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const updateData: Record<string, any> = { updated_at: new Date().toISOString() };
+    if (payload.date !== undefined) updateData.entry_date = payload.date;
+    if (payload.title !== undefined) updateData.title = payload.title;
+    if (payload.platform !== undefined) updateData.platform = payload.platform;
+    if (payload.type !== undefined) updateData.type = payload.type;
+    if (payload.status !== undefined) updateData.status = payload.status;
+    if (payload.notes !== undefined) updateData.notes = payload.notes;
+
+    const { data, error } = await adminClient
+      .schema('marketing')
+      .from('content_calendar')
+      .update(updateData)
+      .eq('entry_id', payload.entryId)
+      .select()
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Calendar entry not found.' });
+    return { success: true, data };
+  }
+
+  async deleteMarketingEntry(payload: { entryId: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { error } = await adminClient.schema('marketing').from('content_calendar').delete().eq('entry_id', payload.entryId);
+    if (error) throw new RpcException(error.message);
+    return { success: true };
+  }
+
+  // =====================================
+  // PET CARE: WEIGH-INS, FEEDING INSTRUCTIONS, FOOD SUPPLY
+  // Mirrors the FE's own 3 separate local stores exactly. The feeding-
+  // guide math (RER formula) stays client-side — pure arithmetic, no
+  // reason to move it server-side. Attendant/Groomer-only writes for
+  // weigh-ins/food supply; Pet Owner can set their own pet's feeding
+  // instructions too (same "who knows the pet's real diet" reasoning
+  // the FE's own comment gives).
+  // =====================================
+
+  async recordWeighIn(payload: { recordedBy: string; petId: string; weightKg: number }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('pet_weigh_ins')
+      .insert({ pet_id: payload.petId, weight_kg: payload.weightKg, recorded_by: payload.recordedBy })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  async getLatestWeighIn(payload: { petId: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('pet_weigh_ins')
+      .select('*')
+      .eq('pet_id', payload.petId)
+      .order('recorded_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: data || null };
+  }
+
+  // Upsert on pet_id — one active set of instructions, replaced on
+  // re-entry (same as waivers), not a growing history.
+  async setFeedingInstructions(payload: { recordedBy: string; roleId: number; petId: string; foodName?: string; gramsPerMeal?: number; mealsPerDay?: number }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    // Either staff (Attendant/Groomer) records it, or the Pet Owner sets
+    // it themselves for their own pet — verified server-side, same
+    // pattern as every other on-behalf-of check this session.
+    if (payload.roleId === 4) {
+      const { data: pet } = await adminClient.schema('core').from('pets').select('owner_id').eq('pet_id', payload.petId).maybeSingle();
+      if (!pet || pet.owner_id !== payload.recordedBy) {
+        throw new RpcException({ statusCode: 403, message: 'You can only set feeding instructions for your own pet.' });
+      }
+    }
+
+    const row = {
+      food_name: payload.foodName || null,
+      grams_per_meal: payload.gramsPerMeal ?? null,
+      meals_per_day: payload.mealsPerDay ?? null,
+      recorded_by: payload.recordedBy,
+      recorded_at: new Date().toISOString(),
+    };
+
+    const { data: existing } = await adminClient.schema('qr_tracking').from('pet_feeding_instructions').select('instruction_id').eq('pet_id', payload.petId).maybeSingle();
+    const { data, error } = existing
+      ? await adminClient.schema('qr_tracking').from('pet_feeding_instructions').update(row).eq('instruction_id', existing.instruction_id).select().single()
+      : await adminClient.schema('qr_tracking').from('pet_feeding_instructions').insert({ ...row, pet_id: payload.petId }).select().single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  async getFeedingInstructions(payload: { petId: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient.schema('qr_tracking').from('pet_feeding_instructions').select('*').eq('pet_id', payload.petId).maybeSingle();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: data || null };
+  }
+
+  // GAP FIX: the FE's own FOOD_ALERT_DAYS threshold (2 days) and dual
+  // notify (Front Desk + owner, same moment — confirmed this is the
+  // FE's real current behavior, not something to "fix" by staggering).
+  // Reuses createNotification in-process (same service, no TCP needed)
+  // — the gateway orchestration pattern is only for cross-service calls;
+  // this stays inside qr-tracking since both the supply data and the
+  // notification logic live here already.
+  async setFoodSupply(payload: { recordedBy: string; petId: string; petName?: string; ownerName?: string; foodName?: string; foodLeftGrams: number; gramsPerDay?: number }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const row = {
+      food_name: payload.foodName || null,
+      food_left_grams: payload.foodLeftGrams,
+      grams_per_day: payload.gramsPerDay ?? null,
+      recorded_by: payload.recordedBy,
+      recorded_at: new Date().toISOString(),
+      customer_notified_at: null,
+      customer_notified_by: null,
+    };
+
+    const { data: existing } = await adminClient.schema('qr_tracking').from('pet_food_supply').select('supply_id').eq('pet_id', payload.petId).maybeSingle();
+    const { data, error } = existing
+      ? await adminClient.schema('qr_tracking').from('pet_food_supply').update(row).eq('supply_id', existing.supply_id).select().single()
+      : await adminClient.schema('qr_tracking').from('pet_food_supply').insert({ ...row, pet_id: payload.petId }).select().single();
+    if (error) throw new RpcException(error.message);
+
+    const FOOD_ALERT_DAYS = 2;
+    if (payload.gramsPerDay) {
+      const daysLeft = payload.foodLeftGrams / payload.gramsPerDay;
+      if (daysLeft <= FOOD_ALERT_DAYS) {
+        const { data: pet } = await adminClient.schema('core').from('pets').select('owner_id, name').eq('pet_id', payload.petId).maybeSingle();
+        const petName = pet?.name || payload.petName || 'This pet';
+        const ownerLabel = payload.ownerName ? ` from ${payload.ownerName}` : '';
+        await this.createNotification({
+          audience: 'frontdesk',
+          title: 'Pet food running low',
+          body: `${petName}'s food${ownerLabel} lasts about ${daysLeft.toFixed(1)} day(s) — ask the owner to restock.`,
+          link: 'Dashboard',
+        });
+        if (pet?.owner_id) {
+          await this.createNotification({
+            audience: `owner:${pet.owner_id}`,
+            title: `${petName}'s food is running low`,
+            body: `The food you left lasts about ${daysLeft.toFixed(1)} more day(s). Please bring more on your next visit.`,
+          });
+        }
+      }
+    }
+
+    return { success: true, data };
+  }
+
+  async getFoodSupply(payload: { petId: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient.schema('qr_tracking').from('pet_food_supply').select('*').eq('pet_id', payload.petId).maybeSingle();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: data || null };
+  }
+
+  async markFoodAlertNotified(payload: { petId: string; notifiedBy: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('pet_food_supply')
+      .update({ customer_notified_at: new Date().toISOString(), customer_notified_by: payload.notifiedBy })
+      .eq('pet_id', payload.petId)
+      .select()
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'No food supply record for this pet.' });
+    return { success: true, data };
+  }
+
+  // Staff-wide alert list — every pet whose projected days-left is at or
+  // under the threshold, same FOOD_ALERT_DAYS as above.
+  async getFoodAlerts() {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient.schema('qr_tracking').from('pet_food_supply').select('*').not('grams_per_day', 'is', null);
+    if (error) throw new RpcException(error.message);
+
+    const FOOD_ALERT_DAYS = 2;
+    const alerts = (data || [])
+      .map((r: any) => ({ ...r, days_left: r.grams_per_day ? r.food_left_grams / r.grams_per_day : null }))
+      .filter((r: any) => r.days_left != null && r.days_left <= FOOD_ALERT_DAYS)
+      .sort((a: any, b: any) => a.days_left - b.days_left);
+
+    return { success: true, data: alerts };
+  }
+
+  // =====================================
   // STAFF SHIFT SCHEDULE + ATTENDANCE
   // Moved here from the gateway (apps/api/src/staff.service.ts), same
   // reasoning as Audit Log above — no special tie to the gateway process,

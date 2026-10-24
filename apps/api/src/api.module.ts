@@ -26,6 +26,9 @@ import { ShopGatewayController } from './shop.controller';
 import { PaymentsGatewayController } from './payments.controller';
 import { NotificationsGatewayController } from './notifications.controller';
 import { SopGatewayController } from './sop.controller';
+import { MarketingGatewayController } from './marketing.controller';
+import { CashTallyGatewayController } from './cash-tally.controller';
+import { PetCareGatewayController } from './pet-care.controller';
 
 @Module({
   imports: [
@@ -77,6 +80,9 @@ import { SopGatewayController } from './sop.controller';
     PaymentsGatewayController,
     NotificationsGatewayController,
     SopGatewayController,
+    MarketingGatewayController,
+    CashTallyGatewayController,
+    PetCareGatewayController,
   ],
   providers: [
     ApiService,

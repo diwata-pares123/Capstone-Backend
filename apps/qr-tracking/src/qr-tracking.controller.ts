@@ -243,6 +243,66 @@ export class QrTrackingController {
     return this.qrTrackingService.listSopCompletions(data);
   }
 
+  @MessagePattern({ cmd: 'list_marketing_calendar' })
+  async listMarketingCalendar() {
+    return this.qrTrackingService.listMarketingCalendar();
+  }
+
+  @MessagePattern({ cmd: 'create_marketing_entry' })
+  async createMarketingEntry(@Payload() data: { createdBy: string; date: string; title: string; platform: string; type: string; status?: string; notes?: string }) {
+    return this.qrTrackingService.createMarketingEntry(data);
+  }
+
+  @MessagePattern({ cmd: 'update_marketing_entry' })
+  async updateMarketingEntry(@Payload() data: { entryId: string; date?: string; title?: string; platform?: string; type?: string; status?: string; notes?: string }) {
+    return this.qrTrackingService.updateMarketingEntry(data);
+  }
+
+  @MessagePattern({ cmd: 'delete_marketing_entry' })
+  async deleteMarketingEntry(@Payload() data: { entryId: string }) {
+    return this.qrTrackingService.deleteMarketingEntry(data);
+  }
+
+  @MessagePattern({ cmd: 'record_weigh_in' })
+  async recordWeighIn(@Payload() data: { recordedBy: string; petId: string; weightKg: number }) {
+    return this.qrTrackingService.recordWeighIn(data);
+  }
+
+  @MessagePattern({ cmd: 'get_latest_weigh_in' })
+  async getLatestWeighIn(@Payload() data: { petId: string }) {
+    return this.qrTrackingService.getLatestWeighIn(data);
+  }
+
+  @MessagePattern({ cmd: 'set_feeding_instructions' })
+  async setFeedingInstructions(@Payload() data: { recordedBy: string; roleId: number; petId: string; foodName?: string; gramsPerMeal?: number; mealsPerDay?: number }) {
+    return this.qrTrackingService.setFeedingInstructions(data);
+  }
+
+  @MessagePattern({ cmd: 'get_feeding_instructions' })
+  async getFeedingInstructions(@Payload() data: { petId: string }) {
+    return this.qrTrackingService.getFeedingInstructions(data);
+  }
+
+  @MessagePattern({ cmd: 'set_food_supply' })
+  async setFoodSupply(@Payload() data: { recordedBy: string; petId: string; petName?: string; ownerName?: string; foodName?: string; foodLeftGrams: number; gramsPerDay?: number }) {
+    return this.qrTrackingService.setFoodSupply(data);
+  }
+
+  @MessagePattern({ cmd: 'get_food_supply' })
+  async getFoodSupply(@Payload() data: { petId: string }) {
+    return this.qrTrackingService.getFoodSupply(data);
+  }
+
+  @MessagePattern({ cmd: 'mark_food_alert_notified' })
+  async markFoodAlertNotified(@Payload() data: { petId: string; notifiedBy: string }) {
+    return this.qrTrackingService.markFoodAlertNotified(data);
+  }
+
+  @MessagePattern({ cmd: 'get_food_alerts' })
+  async getFoodAlerts() {
+    return this.qrTrackingService.getFoodAlerts();
+  }
+
   // =====================================
   // STAFF SHIFT SCHEDULE + ATTENDANCE (moved from the gateway)
   // =====================================

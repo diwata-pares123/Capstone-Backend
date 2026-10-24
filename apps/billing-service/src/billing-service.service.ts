@@ -350,4 +350,110 @@ export class BillingServiceService {
 
     return { success: true, ...updated, message: `Payment proof ${payload.decision}.` };
   }
+
+  // =====================================
+  // CASH TALLY
+  // Front Desk logs each cash transaction as it happens (confirmed live:
+  // real payment_method data is 100% null everywhere, so this can't be
+  // derived automatically). expected_cash is never stored — computed
+  // here at read time as opening_float + that date's logged
+  // transactions, matching the FE's own exact formula.
+  // =====================================
+
+  async logCashTransaction(payload: { recordedBy: string; date: string; type: string; reference?: string; customer?: string; amount: number }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('billing')
+      .from('cash_transactions')
+      .insert({
+        transaction_date: payload.date,
+        type: payload.type,
+        reference: payload.reference || null,
+        customer: payload.customer || null,
+        amount: payload.amount,
+        recorded_by: payload.recordedBy,
+      })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  async listCashTransactions(payload: { date: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('billing')
+      .from('cash_transactions')
+      .select('*')
+      .eq('transaction_date', payload.date)
+      .order('created_at', { ascending: true });
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: data || [] };
+  }
+
+  private async computeExpectedCash(adminClient: any, date: string, openingFloat: number): Promise<number> {
+    const { data: txRows } = await adminClient.schema('billing').from('cash_transactions').select('amount').eq('transaction_date', date);
+    const dayCashIn = (txRows || []).reduce((sum: number, t: any) => sum + Number(t.amount), 0);
+    return Math.round((openingFloat + dayCashIn) * 100) / 100;
+  }
+
+  // One tally per date — upsert on re-submission (Front Desk recounting
+  // before Manager reviews), matching the FE's "Update Count" vs
+  // "Submit Count" button that already implies this.
+  async submitCashTally(payload: { countedBy: string; date: string; openingFloat: number; countedCash: number; notes?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const expectedCash = await this.computeExpectedCash(adminClient, payload.date, payload.openingFloat);
+
+    const { data: existing } = await adminClient.schema('billing').from('cash_tallies').select('tally_id, reviewed').eq('tally_date', payload.date).maybeSingle();
+    if (existing?.reviewed) {
+      throw new RpcException({ statusCode: 409, message: 'This date\'s tally has already been reviewed — it can\'t be resubmitted.' });
+    }
+
+    const row = {
+      tally_date: payload.date,
+      opening_float: payload.openingFloat,
+      counted_cash: payload.countedCash,
+      counted_by: payload.countedBy,
+      notes: payload.notes || null,
+      updated_at: new Date().toISOString(),
+    };
+
+    const { data, error } = existing
+      ? await adminClient.schema('billing').from('cash_tallies').update(row).eq('tally_id', existing.tally_id).select().single()
+      : await adminClient.schema('billing').from('cash_tallies').insert(row).select().single();
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data: { ...data, expected_cash: expectedCash, variance: Math.round((payload.countedCash - expectedCash) * 100) / 100 } };
+  }
+
+  async reviewCashTally(payload: { tallyId: string; reviewedBy: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data: tally, error: fetchError } = await adminClient.schema('billing').from('cash_tallies').select('tally_id, reviewed').eq('tally_id', payload.tallyId).maybeSingle();
+    if (fetchError) throw new RpcException(fetchError.message);
+    if (!tally) throw new RpcException({ statusCode: 404, message: 'Tally not found.' });
+    if (tally.reviewed) throw new RpcException({ statusCode: 409, message: 'This tally was already reviewed.' });
+
+    const { data, error } = await adminClient
+      .schema('billing')
+      .from('cash_tallies')
+      .update({ reviewed: true, reviewed_by: payload.reviewedBy, reviewed_at: new Date().toISOString() })
+      .eq('tally_id', payload.tallyId)
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  async listCashTallies() {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient.schema('billing').from('cash_tallies').select('*').order('tally_date', { ascending: false });
+    if (error) throw new RpcException(error.message);
+
+    const withExpected = await Promise.all((data || []).map(async (t: any) => {
+      const expectedCash = await this.computeExpectedCash(adminClient, t.tally_date, Number(t.opening_float));
+      return { ...t, expected_cash: expectedCash, variance: Math.round((Number(t.counted_cash) - expectedCash) * 100) / 100 };
+    }));
+
+    return { success: true, data: withExpected };
+  }
 }
