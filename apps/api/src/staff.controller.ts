@@ -103,8 +103,16 @@ export class StaffController {
     return this.qrClient.send({ cmd: 'mark_attendance' }, { token: req.user.access_token, staffId, mark: body });
   }
 
+  // GAP FIX: Front Desk's own "Staff Profile" view (FrontdeskView.jsx)
+  // renders this exact same card (ManagerStaffProfilePage, shared component)
+  // and was 403'ing silently (the FE call has a bare .catch(() => {})), so
+  // the table just rendered empty. RLS already covers Front Desk on every
+  // table this reads (booking.bookings "BO/FD full access", core.pets "FD
+  // read all pets", core.users "FD reads pet owners") — only this decorator
+  // was blocking it. Also the only backend source of a pet owner's contact
+  // number Front Desk has any access path to at all.
   @Get('assignments/:staff_id')
-  @Roles(1, 5) // Business Owner, Manager
+  @Roles(1, 2, 5) // Business Owner, Front Desk, Manager
   @ApiOperation({ summary: "Fetch a staff member's currently designated pets/customers, derived from pending/confirmed bookings" })
   @ApiResponse({ status: 200, type: ListAssignmentsResponseDto })
   async getAssignments(@Request() req: any, @Param('staff_id') staffId: string) {
