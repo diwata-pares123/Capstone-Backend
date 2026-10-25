@@ -63,10 +63,15 @@ export class BookingService {
     select: string,
   ): Promise<any[]> {
     const CHUNK_SIZE = 150;
-    const rows: any[] = [];
+    const chunks: string[][] = [];
     for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
-      const chunk = ids.slice(i, i + CHUNK_SIZE);
-      const { data, error } = await makeQuery().select(select).in(column, chunk);
+      chunks.push(ids.slice(i, i + CHUNK_SIZE));
+    }
+    const results = await Promise.all(
+      chunks.map((chunk) => makeQuery().select(select).in(column, chunk)),
+    );
+    const rows: any[] = [];
+    for (const { data, error } of results) {
       if (error) throw new RpcException(error.message);
       rows.push(...(data || []));
     }
@@ -81,6 +86,14 @@ export class BookingService {
   // `serviceRequest` defaults to `opts.owners` when omitted, so
   // getBookingList's existing call is completely unchanged — only
   // getMyBookings opts in explicitly.
+  // GAP FIX: extracted out of the discounted_total nested ternary below,
+  // same computation, just as a named statement instead of inline.
+  private resolveDiscountedTotal(b: any): number | null {
+    if (b.total_price == null) return null;
+    if (b.discount_status !== 'approved') return b.total_price;
+    return Math.round((b.total_price - (b.discount_amount || 0)) * 100) / 100;
+  }
+
   private async resolveNames(client: any, bookings: any[], opts: { owners: boolean; serviceRequest?: boolean }) {
     const includeServiceRequest = opts.serviceRequest ?? opts.owners;
     const petIds = [...new Set(bookings.map((b) => b.pet_id).filter(Boolean))];
@@ -141,9 +154,7 @@ export class BookingService {
       pet_name: petNameMap.get(b.pet_id) || 'Unknown Pet',
       // total_price itself is never overwritten by a discount — this is the
       // only place the "real payable amount" is computed for display.
-      discounted_total: b.total_price != null
-        ? (b.discount_status === 'approved' ? Math.round((b.total_price - (b.discount_amount || 0)) * 100) / 100 : b.total_price)
-        : null,
+      discounted_total: this.resolveDiscountedTotal(b),
       ...(opts.owners ? { owner_name: ownerNameMap.get(b.owner_id) || 'Unknown Owner' } : {}),
       assigned_staff_name: b.assigned_staff_id ? staffNameMap.get(b.assigned_staff_id) || 'Unknown Staff' : null,
       ...(includeServiceRequest
@@ -925,7 +936,7 @@ export class BookingService {
         .eq('user_id', payload.staffId)
         .maybeSingle();
       if (staffError) throw new RpcException(staffError.message);
-      if (!staff || staff.role_id !== 3 || !staff.is_active) {
+      if (staff?.role_id !== 3 || !staff?.is_active) {
         throw new RpcException({ statusCode: 400, message: 'staff_id must be a real, active Attendant/Groomer account.' });
       }
       assignedSpecialization = staff.specialization || null;

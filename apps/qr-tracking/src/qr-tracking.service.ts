@@ -355,7 +355,7 @@ export class QrTrackingService {
         .select('status')
         .eq('booking_id', requestForWaiverCheck.booking_id)
         .maybeSingle();
-      if (waiver && waiver.status === 'pending_review') {
+      if (waiver?.status === 'pending_review') {
         throw new RpcException({ statusCode: 409, message: 'This booking\'s waiver is still pending review — check-in requires it to be verified or reviewed first.' });
       }
     }
@@ -2120,7 +2120,7 @@ export class QrTrackingService {
     // pattern as every other on-behalf-of check this session.
     if (payload.roleId === 4) {
       const { data: pet } = await adminClient.schema('core').from('pets').select('owner_id').eq('pet_id', payload.petId).maybeSingle();
-      if (!pet || pet.owner_id !== payload.recordedBy) {
+      if (pet?.owner_id !== payload.recordedBy) {
         throw new RpcException({ statusCode: 403, message: 'You can only set feeding instructions for your own pet.' });
       }
     }
