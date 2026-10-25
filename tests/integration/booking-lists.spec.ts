@@ -40,7 +40,11 @@ describe('Booking — staff list and my-bookings', () => {
       { headers: authHeader(po.accessToken) },
     );
 
-    const res = await api.get('/booking/my-bookings', { headers: authHeader(po.accessToken) });
+    // page_size 500 — this endpoint is capped there by design (single-owner
+    // data), and the shared po account accumulates real bookings across runs,
+    // so the default page (20, soonest-upcoming-first) isn't guaranteed to
+    // include the one just submitted here.
+    const res = await api.get('/booking/my-bookings', { params: { page_size: 500 }, headers: authHeader(po.accessToken) });
     expect(res.status).toBe(200);
     expect(res.data.data.some((b: any) => b.booking_id === submit.data.booking_id)).toBe(true);
     expect(res.data.data.every((b: any) => b.owner_id === po.userId)).toBe(true);

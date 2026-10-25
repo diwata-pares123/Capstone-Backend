@@ -41,13 +41,17 @@ describe('Regression: 7 pre-existing bugs', () => {
     );
     const bookingId = submit.data.booking_id;
 
+    // GAP FIX: scan_base64 is required now (the real flow is print-sign-
+    // scan-upload, not the old canvas e-signature) — signature_data alone
+    // always 400'd. See submit-waiver.dto.ts.
     const res = await api.post(
       '/booking/waiver',
       {
         booking_id: bookingId,
         pet_id: petId,
         waiver_content: 'I agree to the terms and conditions.',
-        signature_data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        scan_base64: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        mime_type: 'image/png',
       },
       { headers: authHeader(po.accessToken) },
     );

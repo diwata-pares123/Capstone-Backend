@@ -708,34 +708,80 @@ export class BookingService {
   // GAP FIX: Pet Owner's own bookings (getBookingList above is staff-only,
   // no owner_id filter). Real status values only ('pending'/'confirmed'/
   // 'cancelled') — no invented FE labels like "Upcoming"/"Checked Out".
-  // Paginated, page 1/20 by default.
+  // Paginated, page 1/20 by default, capped at 500/page (single-owner data,
+  // never the thousands-of-rows staff-wide lists other endpoints need whole).
+  //
+  // GAP FIX: plain `.order('booking_date', { ascending: false })` put the
+  // single farthest-future booking first, not the owner's soonest upcoming
+  // one — with a wide test-data date spread, the next real appointment could
+  // be buried past page 1. Now split into two count-then-range queries:
+  // upcoming (>= today, soonest first) before past (< today, most-recent
+  // first), stitched across the page boundary — so page 1 always leads with
+  // what's actually next, without fetching the owner's whole history.
   async getMyBookings(payload: { token: string; ownerId: string; page?: string | number; pageSize?: string | number }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize, 500);
 
     const authUser = await verifySupabaseUserRpc(client);
+    const ownerId = authUser.id || payload.ownerId;
 
-    const { data, error, count } = await client
-      .schema('booking')
-      .from('bookings')
-      .select('*', { count: 'exact' })
-      .eq('owner_id', authUser.id || payload.ownerId)
-      .order('booking_date', { ascending: false })
-      .order('booking_id', { ascending: true }) // unique tiebreaker: same-date bookings tie otherwise
-      .range(from, to);
+    // "Today" in Asia/Manila (UTC+8) — this business operates there regardless
+    // of where the request originates.
+    const todayManila = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
-    if (error) throw new RpcException(error.message);
+    const { count: total, error: totalError } = await client
+      .schema('booking').from('bookings').select('*', { count: 'exact', head: true })
+      .eq('owner_id', ownerId);
+    if (totalError) throw new RpcException(totalError.message);
+
+    const { count: upcomingCount, error: upcomingCountError } = await client
+      .schema('booking').from('bookings').select('*', { count: 'exact', head: true })
+      .eq('owner_id', ownerId)
+      .gte('booking_date', todayManila);
+    if (upcomingCountError) throw new RpcException(upcomingCountError.message);
+
+    let rows: any[] = [];
+    const upcomingQuery = () =>
+      client.schema('booking').from('bookings').select('*')
+        .eq('owner_id', ownerId).gte('booking_date', todayManila)
+        .order('booking_date', { ascending: true }).order('booking_id', { ascending: true });
+    const pastQuery = () =>
+      client.schema('booking').from('bookings').select('*')
+        .eq('owner_id', ownerId).lt('booking_date', todayManila)
+        .order('booking_date', { ascending: false }).order('booking_id', { ascending: true });
+
+    if (to < (upcomingCount || 0)) {
+      // Page lands entirely within "upcoming".
+      const { data, error } = await upcomingQuery().range(from, to);
+      if (error) throw new RpcException(error.message);
+      rows = data || [];
+    } else if (from >= (upcomingCount || 0)) {
+      // Page lands entirely within "past".
+      const pastFrom = from - (upcomingCount || 0);
+      const pastTo = to - (upcomingCount || 0);
+      const { data, error } = await pastQuery().range(pastFrom, pastTo);
+      if (error) throw new RpcException(error.message);
+      rows = data || [];
+    } else {
+      // Page straddles the upcoming/past boundary — take the tail of
+      // upcoming and the head of past.
+      const { data: upcomingTail, error: upcomingErr } = await upcomingQuery().range(from, (upcomingCount || 0) - 1);
+      if (upcomingErr) throw new RpcException(upcomingErr.message);
+      const { data: pastHead, error: pastErr } = await pastQuery().range(0, to - (upcomingCount || 0));
+      if (pastErr) throw new RpcException(pastErr.message);
+      rows = [...(upcomingTail || []), ...(pastHead || [])];
+    }
 
     // GAP FIX: the owner needs service_request_id to submit feedback
     // (POST /feedback requires it, and this is the only endpoint they can
     // read their own bookings from) — owner_name stays off, it's just
     // their own name, redundant here.
-    const enriched = await this.resolveNames(client, data || [], { owners: false, serviceRequest: true });
+    const enriched = await this.resolveNames(client, rows, { owners: false, serviceRequest: true });
 
     return {
       success: true,
       data: enriched,
-      pagination: { page, page_size: pageSize, total: count || 0, total_pages: Math.max(1, Math.ceil((count || 0) / pageSize)) },
+      pagination: { page, page_size: pageSize, total: total || 0, total_pages: Math.max(1, Math.ceil((total || 0) / pageSize)) },
     };
   }
 

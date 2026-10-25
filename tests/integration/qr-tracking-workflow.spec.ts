@@ -79,21 +79,27 @@ describe('QR Tracking — full check-in and activity workflow', () => {
     expect(updateStatus.status).toBe(200);
     expect(updateStatus.data.new_status).toBe('Under Care');
 
-    const feedback = await api.post(
-      '/feedback',
-      { service_request_id: serviceRequestId, rating: 5, comments: 'Integration test feedback' },
-      { headers: authHeader(po.accessToken) },
-    );
-    expect(feedback.status).toBe(201);
-
     // GAP FIX: releases the kennel this test occupied. Before check-out
     // existed, every run of this test permanently consumed one real kennel
     // with no way to get it back — repeated runs eventually exhausted the
     // whole Dog kennel pool (the actual bug that led to check-out being
     // built). Cleaning up here stops this specific test from ever
     // contributing to that again.
+    //
+    // GAP FIX: moved before /feedback — check-out is what actually sets
+    // service_requests.status to 'completed' (see checkOutKennel in
+    // qr-tracking.service.ts), and submitFeedback requires that status.
+    // Calling feedback first always 409'd; this matches the real order a
+    // Front Desk/Attendant would use it in.
     const checkOut = await api.post('/tracking/check-out', { kennel_id: kennelId }, { headers: authHeader(bo.accessToken) });
     expect(checkOut.status).toBe(201);
+
+    const feedback = await api.post(
+      '/feedback',
+      { service_request_id: serviceRequestId, rating: 5, comments: 'Integration test feedback' },
+      { headers: authHeader(po.accessToken) },
+    );
+    expect(feedback.status).toBe(201);
   }, 90000); // ~11 chained real HTTP calls; needs more headroom now that the full suite (21 files) runs 5+ minutes
 
   it('logActivity rejects a kennel/pet combination that does not actually match (data-integrity check)', async () => {

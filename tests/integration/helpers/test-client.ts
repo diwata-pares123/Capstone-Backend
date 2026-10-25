@@ -147,8 +147,16 @@ export async function deactivateTestItem(bo: TestAccount, itemId: string): Promi
 // string is given directly as appointment_time), so widening to random
 // minutes within business hours instead of 9 fixed hours is safe and
 // pushes the combination space from 27,000 into the tens of millions.
+//
+// GAP FIX: the 60-10059-days-out range let a test booking land decades in
+// the future, which (a) always sorted first under plain date-descending and
+// (b) could fall outside a tightly-paged default fetch under the new
+// upcoming/past split in getMyBookings. Tightened to 60-400 days out —
+// still 340 days x 540 one-minute slots (~183,600 combinations), plenty of
+// collision headroom at current test volumes, while staying close enough to
+// "today" that both the current and future booking lists behave predictably.
 export function uniqueBookingSlot(): { date: string; time: string } {
-  const daysOut = 60 + Math.floor(Math.random() * 10000);
+  const daysOut = 60 + Math.floor(Math.random() * 340);
   const date = new Date();
   date.setDate(date.getDate() + daysOut);
   const hour = 9 + Math.floor(Math.random() * 9); // 9:00-17:59
