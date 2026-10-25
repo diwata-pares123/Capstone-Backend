@@ -29,6 +29,7 @@ import { SopGatewayController } from './sop.controller';
 import { MarketingGatewayController } from './marketing.controller';
 import { CashTallyGatewayController } from './cash-tally.controller';
 import { PetCareGatewayController } from './pet-care.controller';
+import { SettingsGatewayController } from './settings.controller';
 
 @Module({
   imports: [
@@ -83,6 +84,7 @@ import { PetCareGatewayController } from './pet-care.controller';
     MarketingGatewayController,
     CashTallyGatewayController,
     PetCareGatewayController,
+    SettingsGatewayController,
   ],
   providers: [
     ApiService,

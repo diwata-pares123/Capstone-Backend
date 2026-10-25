@@ -13,6 +13,7 @@ import { SavePurchaseRequestDto } from './dto/inventory/save-purchase-request.dt
 import { SaveDeliverySlipDto } from './dto/inventory/save-delivery-slip.dto';
 import { SetSupplyConditionDto } from './dto/inventory/set-supply-condition.dto';
 import { ListGroomingSuppliesResponseDto, GroomingSupplyResponseDto } from './dto/inventory/grooming-supplies-responses.dto';
+import { CreateGroomingSupplyDto } from './dto/inventory/create-grooming-supply.dto';
 import {
   GetCatalogResponseDto,
   RegisterProductResponseDto,
@@ -299,6 +300,20 @@ export class InventoryGatewayController {
   @ApiResponse({ status: 200, type: ListGroomingSuppliesResponseDto })
   async listGroomingSupplies() {
     return this.inventoryClient.send({ cmd: 'list_grooming_supplies' }, {});
+  }
+
+  // GAP FIX: no way existed to add a new consumable/equipment record at
+  // all — Manager/BO only, since Attendant/Groomer use/report on supplies
+  // that are already catalogued, they don't stock the catalog itself.
+  @Post('grooming-supplies')
+  @Roles(1, 5)
+  @ApiOperation({ summary: "Add a new grooming consumable or equipment record to the catalog" })
+  @ApiResponse({ status: 201, type: GroomingSupplyResponseDto })
+  async createGroomingSupply(@Body() body: CreateGroomingSupplyDto) {
+    return this.inventoryClient.send(
+      { cmd: 'create_grooming_supply' },
+      { kind: body.kind, name: body.name, unit: body.unit, stock: body.stock, lowStockThreshold: body.low_stock_threshold, condition: body.condition },
+    );
   }
 
   @Patch('grooming-supplies/:supply_id/use')

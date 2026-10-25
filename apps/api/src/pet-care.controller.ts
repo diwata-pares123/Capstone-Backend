@@ -32,12 +32,17 @@ export class PetCareGatewayController {
     return this.qrClient.send({ cmd: 'record_weigh_in' }, { recordedBy: req.user.user_id, petId, weightKg: body.weight_kg });
   }
 
+  // GAP FIX: confirmed live by the FE AI — Pet Owner got 403 reading their
+  // own pet's weigh-in, despite feeding-instructions (below) already
+  // allowing the owner's own-pet case. Role 4 added; ownership is enforced
+  // server-side (qr-tracking.service.ts), not just by the role check,
+  // since a pet_id alone doesn't prove it's the caller's own pet.
   @Get(':pet_id/weigh-in')
-  @Roles(1, 2, 3, 5)
-  @ApiOperation({ summary: "Get a pet's latest weigh-in" })
+  @Roles(1, 2, 3, 4, 5)
+  @ApiOperation({ summary: "Get a pet's latest weigh-in — staff see any pet, the Pet Owner only their own (verified server-side)" })
   @ApiResponse({ status: 200, type: WeighInResponseDto })
-  async getLatestWeighIn(@Param('pet_id') petId: string) {
-    return this.qrClient.send({ cmd: 'get_latest_weigh_in' }, { petId });
+  async getLatestWeighIn(@Request() req: any, @Param('pet_id') petId: string) {
+    return this.qrClient.send({ cmd: 'get_latest_weigh_in' }, { petId, callerId: req.user.user_id, roleId: req.user.role_id });
   }
 
   @Post(':pet_id/feeding-instructions')
@@ -51,12 +56,17 @@ export class PetCareGatewayController {
     );
   }
 
+  // GAP FIX: this read had no ownership check at all despite role 4
+  // already being allowed — any Pet Owner could pass any pet_id and read
+  // another owner's pet's feeding instructions. Now forwards the caller's
+  // identity so the service can enforce it, same as the weigh-in/
+  // food-supply fixes above.
   @Get(':pet_id/feeding-instructions')
   @Roles(1, 2, 3, 4, 5)
-  @ApiOperation({ summary: "Get a pet's feeding instructions" })
+  @ApiOperation({ summary: "Get a pet's feeding instructions — staff see any pet, the Pet Owner only their own (verified server-side)" })
   @ApiResponse({ status: 200, type: FeedingInstructionsResponseDto })
-  async getFeedingInstructions(@Param('pet_id') petId: string) {
-    return this.qrClient.send({ cmd: 'get_feeding_instructions' }, { petId });
+  async getFeedingInstructions(@Request() req: any, @Param('pet_id') petId: string) {
+    return this.qrClient.send({ cmd: 'get_feeding_instructions' }, { petId, callerId: req.user.user_id, roleId: req.user.role_id });
   }
 
   @Post(':pet_id/food-supply')
@@ -70,12 +80,15 @@ export class PetCareGatewayController {
     );
   }
 
+  // GAP FIX: same confirmed-live gap as weigh-in above — Pet Owner 403'd
+  // on their own pet's food supply. Role 4 added, ownership enforced
+  // server-side.
   @Get(':pet_id/food-supply')
-  @Roles(1, 2, 3, 5)
-  @ApiOperation({ summary: "Get a pet's current food supply record" })
+  @Roles(1, 2, 3, 4, 5)
+  @ApiOperation({ summary: "Get a pet's current food supply record — staff see any pet, the Pet Owner only their own (verified server-side)" })
   @ApiResponse({ status: 200, type: FoodSupplyResponseDto })
-  async getFoodSupply(@Param('pet_id') petId: string) {
-    return this.qrClient.send({ cmd: 'get_food_supply' }, { petId });
+  async getFoodSupply(@Request() req: any, @Param('pet_id') petId: string) {
+    return this.qrClient.send({ cmd: 'get_food_supply' }, { petId, callerId: req.user.user_id, roleId: req.user.role_id });
   }
 
   @Patch(':pet_id/food-supply/notified')

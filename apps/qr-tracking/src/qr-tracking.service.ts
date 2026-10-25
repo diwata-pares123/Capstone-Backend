@@ -61,12 +61,28 @@ export class QrTrackingService {
     if (petData.dietary_restrictions) petData.dietary_restrictions = EncryptionUtil.encrypt(petData.dietary_restrictions);
     if (petData.triggers) petData.triggers = EncryptionUtil.encrypt(petData.triggers);
 
+    // GAP FIX: QR generation used to be a separate follow-up call the FE
+    // made right after creation (MyPetPage.jsx's generateQrCode), wrapped
+    // in a try/catch that silently fell back to a fake local QR on any
+    // failure (network blip, timeout) — "best-effort, never block saving
+    // the pet over this." That's exactly how real pets ended up with
+    // qr_code_id staying null forever (confirmed: 22 real-account pets,
+    // the actual cause of Front Desk's check-in silently fake-succeeding
+    // for them). Generating it in the same insert as pet creation removes
+    // the separate network round-trip entirely, so there's nothing left to
+    // silently fail — every new pet gets a real qr_code_id atomically.
+    // Same uniqueQrString/qrCodeUrl logic as generatePetQrCode below.
+    const qrCodeId = crypto.randomUUID();
+    const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrCodeId)}`;
+
     const { data, error } = await client
       .schema('core')
       .from('pets')
       .insert({
         owner_id: finalOwnerId,
         weight_kg: weightNum,
+        qr_code_id: qrCodeId,
+        qr_code_url: qrCodeUrl,
         ...petData
       })
       .select()
@@ -76,7 +92,7 @@ export class QrTrackingService {
       this.logger.error(`[createPetProfile] Database Insert Failed: ${error.message}`);
       throw new RpcException(error.message);
     }
-    
+
     return { success: true, pet_id: data.pet_id, message: 'Pet profile created successfully.' };
   }
 
@@ -2096,8 +2112,19 @@ export class QrTrackingService {
     return { success: true, data };
   }
 
-  async getLatestWeighIn(payload: { petId: string }) {
+  async getLatestWeighIn(payload: { petId: string; callerId?: string; roleId?: number }) {
     const adminClient = SupabaseFactory.createAdminClient();
+    // GAP FIX: this used to 403 for the Pet Owner even on their own pet
+    // (role 4 wasn't in the gateway's @Roles at all) — confirmed live by
+    // the FE AI. Widening the role alone isn't enough: this read had zero
+    // ownership check, so any Pet Owner could pass any pet_id and read
+    // another owner's pet's data. Same check as setFeedingInstructions.
+    if (payload.roleId === 4) {
+      const { data: pet } = await adminClient.schema('core').from('pets').select('owner_id').eq('pet_id', payload.petId).maybeSingle();
+      if (pet?.owner_id !== payload.callerId) {
+        throw new RpcException({ statusCode: 403, message: 'You can only view your own pet\'s weigh-in.' });
+      }
+    }
     const { data, error } = await adminClient
       .schema('qr_tracking')
       .from('pet_weigh_ins')
@@ -2141,8 +2168,18 @@ export class QrTrackingService {
     return { success: true, data };
   }
 
-  async getFeedingInstructions(payload: { petId: string }) {
+  async getFeedingInstructions(payload: { petId: string; callerId?: string; roleId?: number }) {
     const adminClient = SupabaseFactory.createAdminClient();
+    // GAP FIX: this read had no ownership check at all despite role 4
+    // already being allowed at the gateway — any Pet Owner could pass any
+    // pet_id and read another owner's pet's feeding instructions. Same
+    // check setFeedingInstructions already does on write.
+    if (payload.roleId === 4) {
+      const { data: pet } = await adminClient.schema('core').from('pets').select('owner_id').eq('pet_id', payload.petId).maybeSingle();
+      if (pet?.owner_id !== payload.callerId) {
+        throw new RpcException({ statusCode: 403, message: 'You can only view your own pet\'s feeding instructions.' });
+      }
+    }
     const { data, error } = await adminClient.schema('qr_tracking').from('pet_feeding_instructions').select('*').eq('pet_id', payload.petId).maybeSingle();
     if (error) throw new RpcException(error.message);
     return { success: true, data: data || null };
@@ -2199,8 +2236,18 @@ export class QrTrackingService {
     return { success: true, data };
   }
 
-  async getFoodSupply(payload: { petId: string }) {
+  async getFoodSupply(payload: { petId: string; callerId?: string; roleId?: number }) {
     const adminClient = SupabaseFactory.createAdminClient();
+    // GAP FIX: same as getLatestWeighIn/getFeedingInstructions above —
+    // role 4 wasn't allowed at the gateway at all (confirmed live 403 for
+    // the Pet Owner on their own pet), and even once allowed, this read
+    // had no ownership check of its own.
+    if (payload.roleId === 4) {
+      const { data: pet } = await adminClient.schema('core').from('pets').select('owner_id').eq('pet_id', payload.petId).maybeSingle();
+      if (pet?.owner_id !== payload.callerId) {
+        throw new RpcException({ statusCode: 403, message: 'You can only view your own pet\'s food supply.' });
+      }
+    }
     const { data, error } = await adminClient.schema('qr_tracking').from('pet_food_supply').select('*').eq('pet_id', payload.petId).maybeSingle();
     if (error) throw new RpcException(error.message);
     return { success: true, data: data || null };
@@ -2605,5 +2652,34 @@ export class QrTrackingService {
       average_rating: Number.parseFloat(averageRating.toFixed(1)),
       testimonials,
     };
+  }
+
+  // =====================================
+  // BUSINESS SETTINGS (Business Owner's Settings -> Business tab, was a
+  // static placeholder with no backend behind it at all). Singleton table
+  // -- one business, one row. Admin-client-only, authorization enforced
+  // purely by the gateway's @Roles() guard, same pattern as
+  // system.action_log/notifications.
+  // =====================================
+
+  async getBusinessSettings() {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient.schema('core').from('business_settings').select('*').limit(1).maybeSingle();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: data || null };
+  }
+
+  async updateBusinessSettings(payload: { updatedBy: string } & Record<string, any>) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data: existing, error: fetchError } = await adminClient.schema('core').from('business_settings').select('business_id').limit(1).maybeSingle();
+    if (fetchError) throw new RpcException(fetchError.message);
+    if (!existing) throw new RpcException({ statusCode: 404, message: 'Business settings row not found.' });
+
+    const { updatedBy, ...rest } = payload;
+    const updateData: Record<string, any> = { ...rest, updated_by: updatedBy, updated_at: new Date().toISOString() };
+
+    const { data, error } = await adminClient.schema('core').from('business_settings').update(updateData).eq('business_id', existing.business_id).select().single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
   }
 }

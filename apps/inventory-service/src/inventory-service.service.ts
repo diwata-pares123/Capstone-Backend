@@ -1629,6 +1629,33 @@ export class InventoryServiceService {
     return { success: true, data: data || [] };
   }
 
+  // GAP FIX: no create path existed at all — the table had zero rows and
+  // no way to add any, so the three action endpoints above had nothing to
+  // act on. Manager/BO only (gated in the controller) — Attendant/Groomer
+  // use/report on existing supplies, management stocks the catalog, same
+  // split as the rest of this feature.
+  async createGroomingSupply(payload: { kind: string; name: string; unit: string; stock: number; lowStockThreshold?: number; condition?: string }) {
+    if (payload.kind !== 'consumable' && payload.kind !== 'equipment') {
+      throw new RpcException({ statusCode: 400, message: "kind must be 'consumable' or 'equipment'." });
+    }
+    const client = SupabaseFactory.createAdminClient();
+    const { data, error } = await client
+      .schema('inventory')
+      .from('grooming_supplies')
+      .insert({
+        kind: payload.kind,
+        name: payload.name,
+        unit: payload.unit,
+        stock: payload.stock,
+        low_stock_threshold: payload.kind === 'consumable' ? (payload.lowStockThreshold ?? null) : null,
+        condition: payload.kind === 'equipment' ? (payload.condition || 'Good') : null,
+      })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
   // Consumables only — decrements stock by one use. Rejects at zero
   // rather than going negative.
   async useGroomingSupply(payload: { supplyId: string }) {

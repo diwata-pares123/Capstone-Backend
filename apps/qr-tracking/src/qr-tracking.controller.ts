@@ -269,7 +269,7 @@ export class QrTrackingController {
   }
 
   @MessagePattern({ cmd: 'get_latest_weigh_in' })
-  async getLatestWeighIn(@Payload() data: { petId: string }) {
+  async getLatestWeighIn(@Payload() data: { petId: string; callerId?: string; roleId?: number }) {
     return this.qrTrackingService.getLatestWeighIn(data);
   }
 
@@ -279,7 +279,7 @@ export class QrTrackingController {
   }
 
   @MessagePattern({ cmd: 'get_feeding_instructions' })
-  async getFeedingInstructions(@Payload() data: { petId: string }) {
+  async getFeedingInstructions(@Payload() data: { petId: string; callerId?: string; roleId?: number }) {
     return this.qrTrackingService.getFeedingInstructions(data);
   }
 
@@ -289,7 +289,7 @@ export class QrTrackingController {
   }
 
   @MessagePattern({ cmd: 'get_food_supply' })
-  async getFoodSupply(@Payload() data: { petId: string }) {
+  async getFoodSupply(@Payload() data: { petId: string; callerId?: string; roleId?: number }) {
     return this.qrTrackingService.getFoodSupply(data);
   }
 
@@ -357,5 +357,18 @@ export class QrTrackingController {
   @MessagePattern({ cmd: 'get_landing_highlights' })
   async getLandingHighlights() {
     return this.qrTrackingService.getLandingHighlights();
+  }
+
+  // =====================================
+  // BUSINESS SETTINGS
+  // =====================================
+  @MessagePattern({ cmd: 'get_business_settings' })
+  async getBusinessSettings() {
+    return this.qrTrackingService.getBusinessSettings();
+  }
+
+  @MessagePattern({ cmd: 'update_business_settings' })
+  async updateBusinessSettings(@Payload() data: { updatedBy: string } & Record<string, any>) {
+    return this.qrTrackingService.updateBusinessSettings(data);
   }
 }

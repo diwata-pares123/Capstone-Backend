@@ -31,6 +31,11 @@ export class InventoryServiceController {
     return this.inventoryService.listGroomingSupplies();
   }
 
+  @MessagePattern({ cmd: 'create_grooming_supply' })
+  async createGroomingSupply(@Payload() data: { kind: string; name: string; unit: string; stock: number; lowStockThreshold?: number; condition?: string }) {
+    return this.inventoryService.createGroomingSupply(data);
+  }
+
   @MessagePattern({ cmd: 'use_grooming_supply' })
   async useGroomingSupply(@Payload() data: { supplyId: string }) {
     return this.inventoryService.useGroomingSupply(data);
