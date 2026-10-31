@@ -176,13 +176,18 @@ export class QrTrackingController {
   }
 
   @MessagePattern({ cmd: 'create_promotion' })
-  async createPromotion(@Payload() data: { token: string; promotion: any }) {
+  async createPromotion(@Payload() data: { token: string; promotion: any; callerRoleId: number }) {
     return this.qrTrackingService.createPromotion(data);
   }
 
   @MessagePattern({ cmd: 'update_promotion' })
-  async updatePromotion(@Payload() data: { token: string; promotionId: string; promotion: any }) {
+  async updatePromotion(@Payload() data: { token: string; promotionId: string; promotion: any; callerRoleId: number }) {
     return this.qrTrackingService.updatePromotion(data);
+  }
+
+  @MessagePattern({ cmd: 'review_promotion' })
+  async reviewPromotion(@Payload() data: { token: string; promotionId: string; decision: 'approved' | 'rejected'; reason?: string }) {
+    return this.qrTrackingService.reviewPromotion(data);
   }
 
   @MessagePattern({ cmd: 'delete_promotion' })

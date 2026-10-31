@@ -1755,6 +1755,11 @@ export class QrTrackingService {
       created_by: row.created_by,
       created_at: row.created_at,
       updated_at: row.updated_at,
+      approval_status: row.approval_status,
+      review_reason: row.review_reason,
+      decided_by: row.decided_by,
+      decided_at: row.decided_at,
+      submitted_at: row.submitted_at,
     };
   }
 
@@ -1768,7 +1773,17 @@ export class QrTrackingService {
   // hidden from every visitor, not just the archiving staff member.
   async listPromotions() {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data, error } = await adminClient.schema('marketing').from('promotions').select('*').eq('is_active', true).order('created_at', { ascending: false });
+    // GAP FIX: a Manager's pending (unreviewed) or rejected edit was
+    // showing on the public landing page immediately -- approval was
+    // enforced nowhere, so it only ever looked enforced if nobody tested
+    // a Manager save followed by an incognito/second-browser check.
+    const { data, error } = await adminClient
+      .schema('marketing')
+      .from('promotions')
+      .select('*')
+      .eq('is_active', true)
+      .eq('approval_status', 'approved')
+      .order('created_at', { ascending: false });
     if (error) throw new RpcException(error.message);
     return { success: true, data: (data || []).map((row: any) => this.formatPromotion(row)) };
   }
@@ -1782,9 +1797,17 @@ export class QrTrackingService {
     return { success: true, data: (data || []).map((row: any) => this.formatPromotion(row)) };
   }
 
-  async createPromotion(payload: { token: string; promotion: any }) {
+  // Manager saves always need Business Owner review before they go live
+  // (matches Capstone-Frontend's ManagerPromotionsPage.jsx confirm-dialog
+  // copy: "It will show on the landing page once the Business Owner
+  // approves it" -- shown unconditionally on every save, not opt-in).
+  // A Business Owner save has no one else to review it, so it's live
+  // immediately -- self-review would just be a pointless extra click.
+  async createPromotion(payload: { token: string; promotion: any; callerRoleId: number }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
+    const now = new Date().toISOString();
+    const isOwner = payload.callerRoleId === 1;
 
     const { data, error } = await client
       .schema('marketing')
@@ -1798,6 +1821,10 @@ export class QrTrackingService {
         services: payload.promotion.services ?? [],
         requires_auth: payload.promotion.requiresAuth ?? false,
         created_by: authUser.id,
+        approval_status: isOwner ? 'approved' : 'pending',
+        submitted_at: isOwner ? null : now,
+        decided_by: isOwner ? authUser.id : null,
+        decided_at: isOwner ? now : null,
       })
       .select()
       .single();
@@ -1805,8 +1832,11 @@ export class QrTrackingService {
     return { success: true, data: this.formatPromotion(data) };
   }
 
-  async updatePromotion(payload: { token: string; promotionId: string; promotion: any }) {
+  async updatePromotion(payload: { token: string; promotionId: string; promotion: any; callerRoleId: number }) {
     const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    const now = new Date().toISOString();
+    const isOwner = payload.callerRoleId === 1;
 
     const { data, error } = await client
       .schema('marketing')
@@ -1819,13 +1849,45 @@ export class QrTrackingService {
         btn_text: payload.promotion.btnText ?? 'Learn More',
         services: payload.promotion.services ?? [],
         requires_auth: payload.promotion.requiresAuth ?? false,
-        updated_at: new Date().toISOString(),
+        updated_at: now,
+        // An edit re-opens approval -- an already-approved promo a
+        // Manager then edits should not stay live unreviewed.
+        approval_status: isOwner ? 'approved' : 'pending',
+        review_reason: null,
+        submitted_at: isOwner ? null : now,
+        decided_by: isOwner ? authUser.id : null,
+        decided_at: isOwner ? now : null,
       })
       .eq('promotion_id', payload.promotionId)
       .select()
       .maybeSingle();
     if (error) throw new RpcException(error.message);
     if (!data) throw new RpcException({ statusCode: 404, message: 'Promotion not found.' });
+    return { success: true, data: this.formatPromotion(data) };
+  }
+
+  // Business Owner-only (gated in the gateway controller). decision:
+  // 'approved' | 'rejected'; reason is stored only when rejecting, same
+  // convention as discount review (reviewDiscount).
+  async reviewPromotion(payload: { token: string; promotionId: string; decision: 'approved' | 'rejected'; reason?: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+
+    const { data, error } = await client
+      .schema('marketing')
+      .from('promotions')
+      .update({
+        approval_status: payload.decision,
+        review_reason: payload.decision === 'rejected' ? (payload.reason ?? null) : null,
+        decided_by: authUser.id,
+        decided_at: new Date().toISOString(),
+      })
+      .eq('promotion_id', payload.promotionId)
+      .eq('approval_status', 'pending')
+      .select()
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Promotion not found, or not pending review.' });
     return { success: true, data: this.formatPromotion(data) };
   }
 

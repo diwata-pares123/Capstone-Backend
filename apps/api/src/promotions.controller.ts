@@ -1,9 +1,10 @@
 import { Controller, Post, Patch, Delete, Get, Param, Body, UseGuards, Request, Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
-import { RolesGuard, Roles } from '@app/common';
+import { RolesGuard, Roles, ConfirmationGuard, RequiresConfirmation } from '@app/common';
 import { PromotionDto } from './dto/promotions/promotion.dto';
-import { ListPromotionsResponseDto, SavePromotionResponseDto, DeletePromotionResponseDto, ArchivePromotionResponseDto } from './dto/promotions/promotion-responses.dto';
+import { ReviewPromotionDto } from './dto/promotions/review-promotion.dto';
+import { ListPromotionsResponseDto, SavePromotionResponseDto, DeletePromotionResponseDto, ArchivePromotionResponseDto, ReviewPromotionResponseDto } from './dto/promotions/promotion-responses.dto';
 
 // Replaces Capstone-Frontend's hooks/usePromotions.js (localStorage only).
 // No class-level @UseGuards — same reasoning as shop.controller.ts's
@@ -29,7 +30,7 @@ export class PromotionsGatewayController {
   @ApiOperation({ summary: 'Create a promotion' })
   @ApiResponse({ status: 201, type: SavePromotionResponseDto })
   async createPromotion(@Request() req: any, @Body() body: PromotionDto) {
-    return this.qrClient.send({ cmd: 'create_promotion' }, { token: req.user.access_token, promotion: body });
+    return this.qrClient.send({ cmd: 'create_promotion' }, { token: req.user.access_token, promotion: body, callerRoleId: req.user.role_id });
   }
 
   @Patch(':promotion_id')
@@ -39,7 +40,24 @@ export class PromotionsGatewayController {
   @ApiOperation({ summary: 'Update a promotion' })
   @ApiResponse({ status: 200, type: SavePromotionResponseDto })
   async updatePromotion(@Request() req: any, @Param('promotion_id') promotionId: string, @Body() body: PromotionDto) {
-    return this.qrClient.send({ cmd: 'update_promotion' }, { token: req.user.access_token, promotionId, promotion: body });
+    return this.qrClient.send({ cmd: 'update_promotion' }, { token: req.user.access_token, promotionId, promotion: body, callerRoleId: req.user.role_id });
+  }
+
+  // Business Owner-only -- same reasoning as booking's discount/review:
+  // approving your own Manager-submitted promo is the point, but a
+  // Manager approving their own submission would defeat the gate entirely.
+  @Patch(':promotion_id/review')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard, ConfirmationGuard)
+  @Roles(1) // Business Owner only
+  @RequiresConfirmation()
+  @ApiOperation({ summary: 'Business Owner: approve or reject a pending promotion. Requires "confirmed": true in the body.' })
+  @ApiResponse({ status: 200, type: ReviewPromotionResponseDto })
+  async reviewPromotion(@Request() req: any, @Param('promotion_id') promotionId: string, @Body() body: ReviewPromotionDto) {
+    return this.qrClient.send(
+      { cmd: 'review_promotion' },
+      { token: req.user.access_token, promotionId, decision: body.decision, reason: body.reason }
+    );
   }
 
   @Delete(':promotion_id')
