@@ -156,9 +156,23 @@ export class BookingGatewayController {
     return this.bookingClient.send({ cmd: 'remove_availability_block' }, { blockId });
   }
 
+  // GAP FIX: companion to total_price now being server-computed — any
+  // caller (the real frontend, the Agent Layer, anyone else) needs a way
+  // to discover the real size/type_option/add_on_keys values and their
+  // prices instead of hardcoding its own copy. No @Roles() restriction —
+  // any authenticated role (1-5) can read it — but RolesGuard still
+  // requires a valid token regardless (confirmed in rbac.guard.ts: it
+  // checks for a token before ever consulting @Roles()), so this is not
+  // truly public/unauthenticated, just not role-restricted.
+  @Get('pricing-catalog')
+  @ApiOperation({ summary: 'Get the real pricing catalog (sizes, type options, training types, add-ons) used to compute total_price server-side' })
+  async getPricingCatalog() {
+    return this.bookingClient.send({ cmd: 'get_pricing_catalog' }, {});
+  }
+
   @Post('submit')
   @Roles(1, 2, 4)
-  @ApiOperation({ summary: 'Submit a new booking request' })
+  @ApiOperation({ summary: 'Submit a new booking request. total_price is computed server-side from size/type_option/hourly_duration/training_type/add_on_keys — see GET /booking/pricing-catalog for valid values.' })
   @ApiResponse({ status: 201, type: SubmitBookingResponseDto })
   async submitBooking(@Request() req: any, @Body() body: SubmitBookingDto) {
     return this.bookingClient.send(

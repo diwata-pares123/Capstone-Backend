@@ -34,7 +34,7 @@ describe('QR Tracking — full check-in and activity workflow', () => {
     const slot = uniqueBookingSlot();
     const submit = await api.post(
       '/booking/submit',
-      { pet_id: petId, service_type: 'grooming', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
+      { pet_id: petId, service_type: 'grooming', booking_date: slot.date, time_slot: slot.time, size: 'Dog Small (7kg & Below)', type_option: 'Bath & Blow-Dry / Full Shave Only' },
       { headers: authHeader(po.accessToken) },
     );
     expect(submit.status).toBe(201);
@@ -107,7 +107,7 @@ describe('QR Tracking — full check-in and activity workflow', () => {
     const slot = uniqueBookingSlot();
     const submit = await api.post(
       '/booking/submit',
-      { pet_id: petId, service_type: 'grooming', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
+      { pet_id: petId, service_type: 'grooming', booking_date: slot.date, time_slot: slot.time, size: 'Dog Small (7kg & Below)', type_option: 'Bath & Blow-Dry / Full Shave Only' },
       { headers: authHeader(po.accessToken) },
     );
     const confirm = await api.patch(`/booking/manage/${submit.data.booking_id}/confirm`, {}, { headers: authHeader(bo.accessToken) });

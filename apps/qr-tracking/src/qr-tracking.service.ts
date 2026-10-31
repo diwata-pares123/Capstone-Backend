@@ -289,7 +289,22 @@ export class QrTrackingService {
     return keywords.some((k) => lower.includes(k));
   }
 
-  private async selectBestKennel(client: any, species: string, newPetTriggers: string | null | undefined) {
+  // GAP FIX: this used to only consider the INCOMING pet's own sensitivity
+  // (triggers) to decide whether room-ranking even runs, while already
+  // checking existing OCCUPANTS' temperament/social_preference to count
+  // room conflicts — the incoming pet's own temperament/social_preference
+  // were never read at all, confirmed live by an external review. Reusing
+  // the exact same HIGH_STIMULATION_KEYWORDS list already proven on the
+  // occupant side, symmetrically: a reactive/energetic incoming pet now
+  // also gets routed to the quietest available room, not just one that's
+  // sensitive to noise/other animals.
+  private async selectBestKennel(
+    client: any,
+    species: string,
+    newPetTriggers: string | null | undefined,
+    newPetTemperament?: string | null,
+    newPetSocialPreference?: string | null,
+  ) {
     const { data: candidates, error } = await client
       .schema('core')
       .from('kennels')
@@ -303,7 +318,10 @@ export class QrTrackingService {
     if (error) throw new RpcException(error.message);
     if (!candidates || candidates.length === 0) return null;
 
-    const isSensitive = this.hasAnyKeyword(newPetTriggers, QrTrackingService.SENSITIVE_TRIGGER_KEYWORDS);
+    const isSensitive =
+      this.hasAnyKeyword(newPetTriggers, QrTrackingService.SENSITIVE_TRIGGER_KEYWORDS) ||
+      this.hasAnyKeyword(newPetTemperament, QrTrackingService.HIGH_STIMULATION_KEYWORDS) ||
+      this.hasAnyKeyword(newPetSocialPreference, QrTrackingService.HIGH_STIMULATION_KEYWORDS);
     if (!isSensitive) return candidates[0];
 
     const rooms = [...new Set(candidates.map((k: any) => k.room))];
@@ -379,7 +397,7 @@ export class QrTrackingService {
     const petData = await this.lookupPetByQr(accessToken, qrString); // Automatically decrypted by lookupPetByQr
     const pet = petData.data;
 
-    const kennel = await this.selectBestKennel(client, pet.species, pet.triggers);
+    const kennel = await this.selectBestKennel(client, pet.species, pet.triggers, pet.temperament, pet.social_preference);
 
     if (!kennel) {
       // GAP FIX: this was a bare-string RpcException, which defaults to a

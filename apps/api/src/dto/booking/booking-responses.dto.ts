@@ -101,6 +101,10 @@ export class SubmitBookingResponseDto {
   @ApiProperty() booking_id!: string;
   @ApiProperty({ example: 'Pending' }) status!: string;
   @ApiProperty() message!: string;
+  @ApiProperty({ example: 800, description: 'The real total, computed server-side from size/type_option/hourly_duration/training_type/add_on_keys (or the client-sent value, for service_type "essentials" only).' })
+  total_price!: number;
+  @ApiPropertyOptional({ type: [String], description: 'Selected add-on keys that have no fixed price (e.g. detangle_extreme) — contributed 0 to total_price and still need a staff follow-up. Omitted entirely if none were selected.' })
+  unpriced_addons?: string[];
   @ApiPropertyOptional({ type: [InventoryWarningDto], description: 'Only present if projected demand exceeds stock for a mapped service type' })
   inventory_warning?: InventoryWarningDto[];
 }

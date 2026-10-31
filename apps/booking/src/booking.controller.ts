@@ -57,6 +57,11 @@ export class BookingController {
     return this.bookingService.createPendingBooking(data);
   }
 
+  @MessagePattern({ cmd: 'get_pricing_catalog' })
+  async handleGetPricingCatalog() {
+    return this.bookingService.getPricingCatalog();
+  }
+
   @MessagePattern({ cmd: 'get_booking_list' })
   async handleGetBookingList(@Payload() data: { token: string; date?: string; page?: string; pageSize?: string }) {
     return this.bookingService.getBookingList(data.token, data.date, data.page, data.pageSize);

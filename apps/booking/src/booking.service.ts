@@ -1,6 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 import { SupabaseFactory, EncryptionUtil, parsePagination, verifySupabaseUserRpc } from '@app/common';
+import {
+  computeBookingPrice,
+  GROOMING_SIZES,
+  GROOMING_TYPES,
+  GROOMING_PRICING,
+  HOTEL_STAY_TYPES,
+  HOTEL_PRICING,
+  TRAINING_PRICING,
+  DAYCARE_BASE_PRICE,
+  ADDON_PRICES,
+} from './booking-pricing';
 
 @Injectable()
 export class BookingService {
@@ -537,11 +548,80 @@ export class BookingService {
     };
   }
 
+  // GAP FIX: companion to the server-side pricing move above — any caller
+  // (the real frontend, the Agent Layer, anyone else) needs a way to
+  // discover the real size/type_option/add_on_keys values and their
+  // prices without hardcoding its own copy, same reasoning that made
+  // total_price server-computed in the first place.
+  async getPricingCatalog() {
+    return {
+      success: true,
+      data: {
+        grooming: { sizes: GROOMING_SIZES, type_options: GROOMING_TYPES, pricing_table: GROOMING_PRICING },
+        boarding: { sizes: GROOMING_SIZES, type_options: HOTEL_STAY_TYPES, pricing_table: HOTEL_PRICING },
+        training: { training_types: TRAINING_PRICING },
+        daycare: { base_price: DAYCARE_BASE_PRICE },
+        add_ons: ADDON_PRICES,
+      },
+    };
+  }
+
   async createPendingBooking(payload: any) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    
+
     // 1. Destructure the mismatched fields out of the frontend payload
-    const { token, ownerId, service_type, time_slot, ...bookingData } = payload;
+    const { token, ownerId, service_type, time_slot, size, type_option, hourly_duration, training_type, add_on_keys, total_price: clientTotalPrice, ...bookingData } = payload;
+
+    // GAP FIX: total_price used to be trusted from the client, computed by
+    // ServiceBookingPage.jsx's own hardcoded pricing config — any caller
+    // without that exact frontend (confirmed live: the Capstone-AI Agent
+    // Layer has no frontend and no pricing config of its own) had no way
+    // to submit a priced booking at all. Pricing now lives in exactly one
+    // place (booking-pricing.ts, a verified 1:1 port of the frontend's own
+    // config) and the backend computes it itself — a client-sent
+    // total_price is now ignored for every catalog-priced type, never
+    // trusted, same posture as amount_due_now already had.
+    const pricing = computeBookingPrice({
+      serviceType: service_type,
+      size,
+      typeOption: type_option,
+      hourlyDuration: hourly_duration,
+      trainingType: training_type,
+      addOnKeys: add_on_keys,
+    });
+
+    // GAP FIX (found live, not a stale-test issue): 'essentials' was never
+    // part of the frontend's pricing config in the first place — confirmed
+    // live via DB query, 0 real (non-test) accounts have ever used it, and
+    // ServiceBookingPage.jsx's serviceConfig has no entry for it at all. It
+    // genuinely has no catalog to compute from, so computeBookingPrice
+    // correctly returns 0 for it — which the DB's own
+    // bookings_total_price_check constraint (total_price must be > 0)
+    // then rejects. Unlike the 5 real catalog-priced types, this one
+    // still accepts an explicit client-sent total_price — it was always
+    // a manually-priced/miscellaneous booking type, not a gap this
+    // migration is meant to close.
+    if (service_type === 'essentials') {
+      const essentialsPrice = Number(clientTotalPrice);
+      if (!clientTotalPrice || Number.isNaN(essentialsPrice) || essentialsPrice <= 0) {
+        throw new RpcException({ statusCode: 400, message: 'total_price (a positive number) is required for an essentials booking — it has no fixed pricing catalog.' });
+      }
+      pricing.total_price = essentialsPrice;
+    }
+
+    // Same required-selection rules ServiceBookingPage.jsx's own
+    // `pricingComplete` already enforces client-side, now also enforced
+    // here so a caller without that frontend can't submit an incomplete,
+    // ambiguously-priced booking either.
+    if (service_type === 'training' && !training_type) {
+      throw new RpcException({ statusCode: 400, message: 'training_type is required for a training booking (one of: basic, advanced, bundle).' });
+    }
+    if ((service_type === 'grooming' || service_type === 'boarding') && (!size || !type_option)) {
+      throw new RpcException({ statusCode: 400, message: 'size and type_option are both required for a grooming or boarding booking.' });
+    }
+    if (service_type === 'vet_consultations' && (!add_on_keys || add_on_keys.length === 0)) {
+      throw new RpcException({ statusCode: 400, message: 'At least one add_on_keys entry is required for a vet consultation booking.' });
+    }
 
     // GAP FIX: a booking may only be made for a pet registered to the caller.
     // Previously any authenticated caller could submit a booking against any
@@ -583,9 +663,10 @@ export class BookingService {
         service_type_id: resolvedServiceTypeId,
         appointment_time: time_slot, // Maps 'time_slot' to 'appointment_time'
         ...bookingData,
-        // Spread after bookingData so this fixed value always wins,
-        // even if a stray client-sent field somehow collided with it.
+        // Spread after bookingData so these fixed/computed values always
+        // win, even if a stray client-sent field somehow collided with them.
         amount_due_now: BookingService.RESERVATION_FEE,
+        total_price: pricing.total_price,
       })
       .select()
       .single();
@@ -632,6 +713,13 @@ export class BookingService {
       booking_id: data.booking_id,
       status: 'Pending',
       message: 'Booking request submitted.',
+      total_price: pricing.total_price,
+      // GAP FIX: surfaces any selected add-on that has no fixed price
+      // (e.g. detangle_extreme, dye_creative) so the caller knows those
+      // weren't actually priced into total_price and still need a staff
+      // follow-up — same "consult staff" convention the frontend's own
+      // config already uses, not a new rule.
+      ...(pricing.unpriced_addons.length > 0 ? { unpriced_addons: pricing.unpriced_addons } : {}),
       ...(inventoryWarning ? { inventory_warning: inventoryWarning } : {}),
     };
   }
