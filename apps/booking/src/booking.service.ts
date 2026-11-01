@@ -663,6 +663,20 @@ export class BookingService {
         service_type_id: resolvedServiceTypeId,
         appointment_time: time_slot, // Maps 'time_slot' to 'appointment_time'
         ...bookingData,
+        // GAP FIX: these 5 were destructured out above only to compute
+        // pricing, then silently discarded -- no booking's actual
+        // selections (size/type_option/training_type/hourly_duration/
+        // add_on_keys) were ever recoverable after creation. Confirmed via
+        // schema check: no junction table exists either, so this was a
+        // total, permanent data loss, not just an unexposed field. Now
+        // persisted -- real callers (ServiceBookingPage.jsx, the AI agent
+        // layer's submit_booking tool) already send all 5 today, so this
+        // is pure backend catch-up, not a new contract for either caller.
+        size: size ?? null,
+        type_option: type_option ?? null,
+        training_type: training_type ?? null,
+        hourly_duration: hourly_duration ?? null,
+        add_on_keys: add_on_keys ?? null,
         // Spread after bookingData so these fixed/computed values always
         // win, even if a stray client-sent field somehow collided with them.
         amount_due_now: BookingService.RESERVATION_FEE,
@@ -815,7 +829,7 @@ export class BookingService {
     const { data, error } = await client
       .schema('booking')
       .from('bookings')
-      .select('booking_id, pet_id, service_type_id, appointment_time, booking_date, status')
+      .select('booking_id, pet_id, service_type_id, appointment_time, booking_date, status, size, type_option, training_type, hourly_duration, add_on_keys')
       .eq('booking_id', payload.bookingId)
       .maybeSingle();
     if (error) throw new RpcException(error.message);
@@ -830,6 +844,11 @@ export class BookingService {
         appointment_time: data.appointment_time,
         booking_date: data.booking_date,
         status: data.status,
+        size: data.size,
+        type_option: data.type_option,
+        training_type: data.training_type,
+        hourly_duration: data.hourly_duration,
+        add_on_keys: data.add_on_keys || [],
       },
     };
   }

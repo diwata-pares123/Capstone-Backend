@@ -162,7 +162,7 @@ export class QrTrackingController {
   }
 
   @MessagePattern({ cmd: 'get_routine_taxonomy' })
-  async getRoutineTaxonomy(@Payload() data: { bookingId: string; serviceType: string; appointmentTime: string; petId: string | null }) {
+  async getRoutineTaxonomy(@Payload() data: { bookingId: string; serviceType: string; appointmentTime: string; petId: string | null; typeOption?: string | null; hourlyDuration?: number | null; addOnKeys?: string[] | null }) {
     return this.qrTrackingService.getRoutineTaxonomy(data);
   }
 

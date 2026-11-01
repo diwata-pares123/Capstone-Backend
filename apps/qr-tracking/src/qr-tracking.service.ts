@@ -1759,15 +1759,23 @@ export class QrTrackingService {
   // reimplementing FE business logic, so without this it could never learn
   // a valid step_key to send to set_routine_completion above.
   //
-  // BASE ROUTINE ONLY, deliberately: add_on_keys and hourly_duration are
-  // both destructured out of the booking payload in createPendingBooking
-  // and used once for pricing, never persisted (confirmed: `booking` schema
-  // has only bookings/availability_blocks/waivers, no line-items table
-  // either) -- so a booking's add-ons and hourly-vs-full-day choice are not
-  // recoverable from the database at all, for any booking, after creation.
-  // This always returns the plain base timeline; full-shave/group-play/
-  // reheat/hourly variants can never be computed here until that's fixed
-  // (tracked separately in CLAUDE.md's backlog, not this endpoint's job).
+  // GAP FIX: size/type_option/training_type/hourly_duration/add_on_keys
+  // used to be destructured out of the booking payload in
+  // createPendingBooking, used once for pricing, then discarded -- no
+  // booking's actual selections were recoverable after creation, so this
+  // could only ever return the plain base timeline. Now that
+  // booking.service.ts persists all 5 (migration
+  // add_booking_variant_selection_columns), full-shave/group-play/reheat/
+  // hourly variants are computed for real, same triggers
+  // ScheduleView.jsx's own builders use -- type_option/add_on_keys are the
+  // actual real-data equivalents of the FE's text-label regex checks
+  // (fullCut/groupPlay/reheat/hourly), not an approximation of them.
+  //
+  // Add-on step titles use the raw catalog key (e.g. "nail_trim_file"), not
+  // a prettified label -- no key->label mapping exists server-side (FE's
+  // labels only ever lived in ServiceBookingPage.jsx's own form config),
+  // and inventing label text here risked silently drifting from the FE's
+  // real wording. Legible as-is; a label map can be added later if needed.
   //
   // pet?.disability is also FE-demo-only -- core.pets has no such column --
   // so the hotel intake note always reads the real/plain branch.
@@ -1794,9 +1802,12 @@ export class QrTrackingService {
       asNeeded ? `${pet.medications} — only if symptoms appear` : pet.medications);
   }
 
-  // Base-only: no fullCut branch, no add-ons loop (addOns is always [] for
-  // every real booking -- see header above).
-  private static buildGroomingRoutine(startMinutes: number, pet: any) {
+  // fullCut = type_option === 'Full Grooming' is the real equivalent of
+  // ScheduleView.jsx's `/full (shave|grooming)/i.test(booking.service)` --
+  // type_option is the actual field that drives that distinction (see
+  // booking-pricing.ts's GROOMING_TYPES), not an approximation of it.
+  private static buildGroomingRoutine(startMinutes: number, pet: any, typeOption?: string | null, addOnKeys?: string[] | null) {
+    const fullCut = typeOption === 'Full Grooming';
     const shampooNote = QrTrackingService.hasRoutineValue(pet?.allergies)
       ? `Use hypoallergenic shampoo — allergic to ${pet.allergies}`
       : 'Use regular coat shampoo & conditioner';
@@ -1807,20 +1818,32 @@ export class QrTrackingService {
       QrTrackingService.routineStep(20, 10, 'potty', 'Potty break', 'Short walk before bath'),
       QrTrackingService.routineStep(30, 25, 'grooming', 'Bath & shampoo', shampooNote),
       QrTrackingService.routineStep(55, 20, 'grooming', 'Blow-dry & brush-out', 'Low heat setting'),
-      QrTrackingService.routineStep(75, 10, 'feeding', 'Water & treat', QrTrackingService.routineFeedingNote(pet, 'Fresh water, small reward treat')),
-      QrTrackingService.routineStep(85, 5, 'update', 'Send "after" photo to owner', 'Upload finished look'),
-      QrTrackingService.routineStep(90, 15, 'arrival', 'Ready for pick-up', 'Hand over to front desk'),
     ];
+    let t = 75;
+    if (fullCut) {
+      routine.push(QrTrackingService.routineStep(t, 30, 'grooming', 'Haircut / full shave', typeOption || ''));
+      t += 30;
+    }
+    (addOnKeys || []).forEach((key) => {
+      routine.push(QrTrackingService.routineStep(t, 10, 'grooming', key, 'Add-on service'));
+      t += 10;
+    });
+    routine.push(QrTrackingService.routineStep(t, 10, 'feeding', 'Water & treat', QrTrackingService.routineFeedingNote(pet, 'Fresh water, small reward treat')));
+    routine.push(QrTrackingService.routineStep(t + 10, 5, 'update', 'Send "after" photo to owner', 'Upload finished look'));
+    routine.push(QrTrackingService.routineStep(t + 15, 15, 'arrival', 'Ready for pick-up', 'Hand over to front desk'));
     return routine.map((s) => ({ ...s, start: startMinutes + s.start }));
   }
 
-  // Base-only: no groupPlay branch (addOns is always []).
-  private static buildDaycareRoutine(startMinutes: number, pet: any) {
+  // groupPlay = addOnKeys.includes('group_play') -- real equivalent of
+  // ScheduleView.jsx's `booking.addOns.some(a => /group play/i.test(a))`.
+  private static buildDaycareRoutine(startMinutes: number, pet: any, addOnKeys?: string[] | null) {
+    const groupPlay = (addOnKeys || []).includes('group_play');
     const day = [
       QrTrackingService.routineStep(startMinutes, 15, 'arrival', 'Arrival & check-in', 'Scan QR tag, receive belongings'),
       QrTrackingService.routineStep(startMinutes + 15, 15, 'health', 'Morning health check', 'Check energy, appetite, eyes & coat'),
       QrTrackingService.routineStep(startMinutes + 30, 15, 'potty', 'Potty break', 'Outdoor potty area'),
-      QrTrackingService.routineStep(startMinutes + 45, 45, 'play', 'Free play & enrichment', 'Toys & puzzle feeders'),
+      QrTrackingService.routineStep(startMinutes + 45, 45, 'play', groupPlay ? 'Group play session' : 'Free play & enrichment',
+        groupPlay ? 'Add-on: supervised group play' : 'Toys & puzzle feeders'),
       QrTrackingService.routineMedsStep(pet, 11 * 60 + 30),
       QrTrackingService.routineStep(12 * 60, 30, 'feeding', 'Lunch', QrTrackingService.routineFeedingNote(pet, 'Owner-provided food')),
       QrTrackingService.routineStep(12 * 60 + 30, 15, 'potty', 'Potty break', ''),
@@ -1834,11 +1857,28 @@ export class QrTrackingService {
     return day.filter(Boolean).filter((s: any) => s.start >= startMinutes).sort((a: any, b: any) => a.start - b.start);
   }
 
-  // Base-only (full-day stay): no hourly branch -- hourly_duration is never
-  // persisted (see header above), so there's no way to tell an hourly stay
-  // from a full-day one after creation. Also catches training/vet
-  // bookings, same fallback ScheduleView.jsx's own buildRoutine uses.
-  private static buildHotelRoutine(startMinutes: number, pet: any) {
+  // hourly = typeOption === 'Hourly' / reheat = addOnKeys.includes
+  // ('food_reheating') -- real equivalents of ScheduleView.jsx's
+  // `/hourly/i.test(booking.service)` and `.some(a => /reheat/i.test(a))`.
+  // Also catches training/vet bookings, same fallback
+  // ScheduleView.jsx's own buildRoutine uses.
+  private static buildHotelRoutine(startMinutes: number, pet: any, typeOption?: string | null, addOnKeys?: string[] | null) {
+    const hourly = typeOption === 'Hourly';
+    const reheat = (addOnKeys || []).includes('food_reheating');
+
+    if (hourly) {
+      return [
+        QrTrackingService.routineStep(startMinutes, 15, 'arrival', 'Check-in', 'Scan QR tag, store owner-provided food'),
+        QrTrackingService.routineStep(startMinutes + 15, 15, 'potty', 'Potty break', ''),
+        QrTrackingService.routineStep(startMinutes + 30, 30, 'feeding', 'Breakfast', QrTrackingService.routineFeedingNote(pet, reheat ? 'Reheat refrigerated wet food (add-on)' : 'Owner-provided food')),
+        QrTrackingService.routineStep(startMinutes + 60, 45, 'play', 'Playtime & enrichment', QrTrackingService.hasRoutineValue(pet?.triggers) ? `Watch out: ${pet.triggers}` : ''),
+        QrTrackingService.routineStep(startMinutes + 105, 60, 'rest', 'Rest in suite', 'Fresh water available'),
+        QrTrackingService.routineStep(startMinutes + 165, 15, 'potty', 'Potty break', ''),
+        QrTrackingService.routineStep(startMinutes + 180, 10, 'update', 'Photo update to owner', ''),
+        QrTrackingService.routineStep(startMinutes + 210, 15, 'arrival', 'Check-out', 'Hand over to front desk'),
+      ];
+    }
+
     const day = [
       QrTrackingService.routineStep(startMinutes, 20, 'arrival', 'Check-in & suite setup', 'Scan QR tag, set up bed and bowls'),
       QrTrackingService.routineStep(startMinutes + 20, 15, 'health', 'Intake health check', 'Check coat, eyes & energy'),
@@ -1847,7 +1887,7 @@ export class QrTrackingService {
       QrTrackingService.routineStep(15 * 60 + 30, 30, 'potty', 'Suite sanitation', 'UV & ozone sterilization cycle'),
       QrTrackingService.routineStep(16 * 60, 60, 'rest', 'Afternoon rest', ''),
       QrTrackingService.routineStep(17 * 60, 10, 'update', 'Photo update to owner', ''),
-      QrTrackingService.routineStep(18 * 60, 30, 'feeding', 'Dinner', QrTrackingService.routineFeedingNote(pet, 'Owner-provided food')),
+      QrTrackingService.routineStep(18 * 60, 30, 'feeding', 'Dinner', QrTrackingService.routineFeedingNote(pet, reheat ? 'Reheat refrigerated wet food (add-on)' : 'Owner-provided food')),
       QrTrackingService.routineMedsStep(pet, 18 * 60 + 30),
       QrTrackingService.routineStep(19 * 60, 30, 'play', 'Evening walk & potty', QrTrackingService.hasRoutineValue(pet?.triggers) ? `Watch out: ${pet.triggers}` : 'Leashed walk'),
       QrTrackingService.routineStep(20 * 60, 15, 'potty', 'Bedtime potty break', ''),
@@ -1860,10 +1900,10 @@ export class QrTrackingService {
   // only 'grooming'/'daycare' get their own builder, everything else
   // (boarding, training, vet_consultations, essentials) falls through to
   // the hotel builder, matching the FE's own fallback exactly.
-  private static buildRoutineSteps(serviceType: string, startMinutes: number, pet: any) {
-    const raw = serviceType === 'grooming' ? QrTrackingService.buildGroomingRoutine(startMinutes, pet)
-      : serviceType === 'daycare' ? QrTrackingService.buildDaycareRoutine(startMinutes, pet)
-      : QrTrackingService.buildHotelRoutine(startMinutes, pet);
+  private static buildRoutineSteps(serviceType: string, startMinutes: number, pet: any, typeOption?: string | null, addOnKeys?: string[] | null) {
+    const raw = serviceType === 'grooming' ? QrTrackingService.buildGroomingRoutine(startMinutes, pet, typeOption, addOnKeys)
+      : serviceType === 'daycare' ? QrTrackingService.buildDaycareRoutine(startMinutes, pet, addOnKeys)
+      : QrTrackingService.buildHotelRoutine(startMinutes, pet, typeOption, addOnKeys);
     const seen: Record<string, number> = {};
     return raw.map((s: any) => {
       seen[s.category] = (seen[s.category] || 0) + 1;
@@ -1877,7 +1917,7 @@ export class QrTrackingService {
     return `${String(h24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
 
-  async getRoutineTaxonomy(payload: { bookingId: string; serviceType: string; appointmentTime: string; petId: string | null }) {
+  async getRoutineTaxonomy(payload: { bookingId: string; serviceType: string; appointmentTime: string; petId: string | null; typeOption?: string | null; hourlyDuration?: number | null; addOnKeys?: string[] | null }) {
     let pet: any = null;
     if (payload.petId) {
       const adminClient = SupabaseFactory.createAdminClient();
@@ -1899,13 +1939,15 @@ export class QrTrackingService {
     const match = /^(\d{1,2}):(\d{2})/.exec(String(payload.appointmentTime || ''));
     const startMinutes = match ? Number(match[1]) * 60 + Number(match[2]) : 0;
 
-    const steps = QrTrackingService.buildRoutineSteps(payload.serviceType, startMinutes, pet);
+    const steps = QrTrackingService.buildRoutineSteps(payload.serviceType, startMinutes, pet, payload.typeOption, payload.addOnKeys);
 
     return {
       success: true,
       data: {
         booking_id: payload.bookingId,
         service_type: payload.serviceType,
+        type_option: payload.typeOption || null,
+        add_on_keys: payload.addOnKeys || [],
         steps: steps.map((s: any) => ({
           step_key: s.step_key,
           category: s.category,

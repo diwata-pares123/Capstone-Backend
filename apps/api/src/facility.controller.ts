@@ -139,7 +139,15 @@ export class FacilityGatewayController {
     );
     return this.qrClient.send(
       { cmd: 'get_routine_taxonomy' },
-      { bookingId, serviceType: booking.data.service_type, appointmentTime: booking.data.appointment_time, petId: booking.data.pet_id },
+      {
+        bookingId,
+        serviceType: booking.data.service_type,
+        appointmentTime: booking.data.appointment_time,
+        petId: booking.data.pet_id,
+        typeOption: booking.data.type_option,
+        hourlyDuration: booking.data.hourly_duration,
+        addOnKeys: booking.data.add_on_keys,
+      },
     );
   }
 

@@ -81,7 +81,9 @@ export class RoutineTaxonomyStepDto {
 export class RoutineTaxonomyDto {
   @ApiProperty() booking_id!: string;
   @ApiProperty() service_type!: string;
-  @ApiProperty({ type: [RoutineTaxonomyStepDto], description: 'Base routine only -- no add-on/hourly variants (not persisted on any booking).' }) steps!: RoutineTaxonomyStepDto[];
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Real selection for this booking, e.g. "Full Grooming" or "Hourly" -- drives which variant steps appear below.' }) type_option?: string | null;
+  @ApiProperty({ type: [String] }) add_on_keys!: string[];
+  @ApiProperty({ type: [RoutineTaxonomyStepDto], description: 'Full variant-aware routine -- includes full-shave/group-play/reheat/hourly steps when the real booking selected them.' }) steps!: RoutineTaxonomyStepDto[];
 }
 
 export class GetRoutineTaxonomyResponseDto {
