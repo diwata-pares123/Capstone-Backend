@@ -1,9 +1,11 @@
 import { Controller, Post, Patch, Delete, Get, Put, Param, Body, Query, UseGuards, Request, Inject, HttpCode } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
+import { firstValueFrom } from 'rxjs';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { RolesGuard, Roles } from '@app/common';
 import { CareTaskDto } from './dto/facility/care-task.dto';
 import { CareCompletionDto } from './dto/facility/care-completion.dto';
+import { RoutineCompletionDto } from './dto/facility/routine-completion.dto';
 import { SaveBelongingsDto } from './dto/facility/belongings.dto';
 import {
   ListCareTasksResponseDto,
@@ -11,6 +13,9 @@ import {
   DeleteCareTaskResponseDto,
   ListCareCompletionsResponseDto,
   SetCareCompletionResponseDto,
+  ListRoutineCompletionsResponseDto,
+  SetRoutineCompletionResponseDto,
+  GetRoutineTaxonomyResponseDto,
   GetBelongingsResponseDto,
   GetBelongingsBulkResponseDto,
   SaveBelongingsResponseDto,
@@ -28,7 +33,10 @@ import {
 @Controller('facility')
 @UseGuards(RolesGuard)
 export class FacilityGatewayController {
-  constructor(@Inject('QR_SERVICE') private readonly qrClient: ClientProxy) {}
+  constructor(
+    @Inject('QR_SERVICE') private readonly qrClient: ClientProxy,
+    @Inject('BOOKING_SERVICE') private readonly bookingClient: ClientProxy,
+  ) {}
 
   // =====================================
   // FACILITY CARE SCHEDULE
@@ -86,6 +94,53 @@ export class FacilityGatewayController {
   @ApiResponse({ status: 200, type: SetCareCompletionResponseDto })
   async setCareCompletion(@Request() req: any, @Body() body: CareCompletionDto) {
     return this.qrClient.send({ cmd: 'set_care_completion' }, { token: req.user.access_token, completion: body });
+  }
+
+  // =====================================
+  // ROUTINE STEP COMPLETIONS
+  // Attendant/Groomer-only: this matches ScheduleView.jsx's actual usage
+  // today (only that view renders this timeline) -- narrower than
+  // care-completions' [2,3,5] since Front Desk/Manager don't need it yet.
+  // =====================================
+
+  @Get('routine-completions')
+  @Roles(3) // Attendant/Groomer
+  @ApiOperation({ summary: 'Fetch routine step completions for a set of bookings' })
+  @ApiQuery({ name: 'booking_ids', required: true, description: 'Comma-separated booking_ids' })
+  @ApiResponse({ status: 200, type: ListRoutineCompletionsResponseDto })
+  async listRoutineCompletions(@Request() req: any, @Query('booking_ids') bookingIdsParam: string) {
+    const bookingIds = (bookingIdsParam || '').split(',').map((s) => s.trim()).filter(Boolean);
+    return this.qrClient.send({ cmd: 'list_routine_completions' }, { token: req.user.access_token, bookingIds });
+  }
+
+  @Post('routine-completions')
+  @HttpCode(200) // state-set, not resource-creation — done:false actually deletes a row, same as care-completions
+  @Roles(3) // Attendant/Groomer
+  @ApiOperation({ summary: "Mark one routine step done or undone (done:false removes the completion record)" })
+  @ApiResponse({ status: 200, type: SetRoutineCompletionResponseDto })
+  async setRoutineCompletion(@Request() req: any, @Body() body: RoutineCompletionDto) {
+    return this.qrClient.send({ cmd: 'set_routine_completion' }, { token: req.user.access_token, completion: body });
+  }
+
+  // Read-only "menu" of valid step_keys for a booking -- not for the FE
+  // (it already computes this locally, see ScheduleView.jsx's buildRoutine).
+  // This exists for callers that can't run that JS, e.g. the AI agent
+  // layer, which otherwise has no way to learn a real step_key to send to
+  // POST routine-completions above. Base routine only -- see
+  // qr-tracking.service.ts's getRoutineTaxonomy header comment for why
+  // add-on/hourly variants can't be included (not persisted anywhere).
+  @Get('routines/:booking_id')
+  @Roles(3) // Attendant/Groomer
+  @ApiOperation({ summary: "Read-only taxonomy of valid step_keys for a booking's base routine (no add-on/hourly variants -- that data isn't persisted on any booking). For callers that can't compute step_key themselves, e.g. the AI agent layer." })
+  @ApiResponse({ status: 200, type: GetRoutineTaxonomyResponseDto })
+  async getRoutineTaxonomy(@Request() req: any, @Param('booking_id') bookingId: string) {
+    const booking: any = await firstValueFrom(
+      this.bookingClient.send({ cmd: 'get_booking_detail' }, { token: req.user.access_token, bookingId }),
+    );
+    return this.qrClient.send(
+      { cmd: 'get_routine_taxonomy' },
+      { bookingId, serviceType: booking.data.service_type, appointmentTime: booking.data.appointment_time, petId: booking.data.pet_id },
+    );
   }
 
   // =====================================

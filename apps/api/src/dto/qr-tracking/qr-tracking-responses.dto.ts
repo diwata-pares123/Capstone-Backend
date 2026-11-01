@@ -186,6 +186,27 @@ export class GetActivityFeedResponseDto {
   @ApiProperty({ type: [ActivityFeedItemDto] }) activity_feed!: ActivityFeedItemDto[];
 }
 
+export class LiveUpdateRecordDto {
+  @ApiProperty() update_id!: string;
+  @ApiProperty() booking_id!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) pet_id?: string | null;
+  @ApiProperty() title!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) caption?: string | null;
+  @ApiProperty() sent_by!: string;
+  @ApiProperty() created_at!: string;
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'Signed URL to the photo, valid 10 minutes.' }) media_url?: string | null;
+}
+
+export class CreateLiveUpdateResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: LiveUpdateRecordDto }) data!: LiveUpdateRecordDto;
+}
+
+export class ListLiveUpdatesResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: [LiveUpdateRecordDto] }) data!: LiveUpdateRecordDto[];
+}
+
 export class SubmitFeedbackResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() feedback_id!: string;

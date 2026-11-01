@@ -72,6 +72,11 @@ export class BookingController {
     return this.bookingService.getMyBookings(data);
   }
 
+  @MessagePattern({ cmd: 'get_booking_detail' })
+  async handleGetBookingDetail(@Payload() data: { token: string; bookingId: string }) {
+    return this.bookingService.getBookingDetail(data);
+  }
+
   @MessagePattern({ cmd: 'confirm_booking' })
   async handleConfirmBooking(@Payload() data: { token: string; bookingId: string }) {
     return this.bookingService.executeConfirmationWorkflow(data.token, data.bookingId);

@@ -745,7 +745,132 @@ export class QrTrackingService {
   }
 
   // =====================================
-  // SPRINT 6: FEEDBACK & REPORTS 
+  // LIVE UPDATES
+  // Replaces Capstone-Frontend's utils/trackingUpdateStore.js (local-only,
+  // by its own header comment -- "the backend activity log has no media
+  // field yet"). Image-only (confirmed business decision) -- real photo
+  // bytes live in a private Storage bucket, same pattern as waiver scans,
+  // not a base64 blob in the row. Media is ephemeral by design: purged a
+  // fixed grace period after the booking's own checkout, lazily on read
+  // (no scheduler anywhere else in this codebase, so this doesn't add one).
+  // =====================================
+  private static readonly LIVE_UPDATE_MEDIA_BUCKET = 'live-update-media';
+  private static readonly LIVE_UPDATE_ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
+  private static readonly LIVE_UPDATE_GRACE_PERIOD_DAYS = 7;
+
+  async createLiveUpdate(payload: {
+    token: string;
+    bookingId: string;
+    petId?: string;
+    title: string;
+    caption?: string;
+    mediaBase64: string;
+    mime: string;
+  }) {
+    if (!QrTrackingService.LIVE_UPDATE_ALLOWED_MIME.includes(payload.mime)) {
+      throw new RpcException({ statusCode: 400, message: 'Live updates accept photos only (image/jpeg, image/png, image/webp) -- not video.' });
+    }
+
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+
+    const buffer = Buffer.from(payload.mediaBase64.replace(/^data:.*;base64,/, ''), 'base64');
+    const ext = payload.mime.split('/')[1];
+    const path = `${payload.bookingId}/${Date.now()}.${ext}`;
+
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { error: uploadError } = await adminClient.storage
+      .from(QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET)
+      .upload(path, buffer, { contentType: payload.mime });
+    if (uploadError) throw new RpcException(`Live update photo upload failed: ${uploadError.message}`);
+
+    const { data, error } = await client
+      .schema('qr_tracking')
+      .from('live_updates')
+      .insert({
+        booking_id: payload.bookingId,
+        pet_id: payload.petId ?? null,
+        title: payload.title,
+        caption: payload.caption ?? null,
+        media_path: path,
+        mime: payload.mime,
+        sent_by: authUser.id,
+      })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+
+    const { data: signed } = await adminClient.storage
+      .from(QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET)
+      .createSignedUrl(path, 600);
+
+    return {
+      success: true,
+      data: { ...this.formatLiveUpdate(data), media_url: signed?.signedUrl || null },
+    };
+  }
+
+  async listLiveUpdatesForPet(payload: { token: string; petId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    const { data: rows, error } = await client
+      .schema('qr_tracking')
+      .from('live_updates')
+      .select('*')
+      .eq('pet_id', payload.petId)
+      .order('created_at', { ascending: false });
+    if (error) throw new RpcException(error.message);
+
+    const candidates = rows || [];
+    if (candidates.length === 0) return { success: true, data: [] };
+
+    const bookingIds = [...new Set(candidates.map((r: any) => r.booking_id))];
+    const { data: checkouts } = await adminClient
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('booking_id, check_out_timestamp')
+      .in('booking_id', bookingIds);
+    const checkoutMap = new Map((checkouts || []).map((r: any) => [r.booking_id, r.check_out_timestamp]));
+
+    const cutoff = Date.now() - QrTrackingService.LIVE_UPDATE_GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000;
+    const expired: any[] = [];
+    const live: any[] = [];
+    for (const row of candidates) {
+      const checkoutAt = checkoutMap.get(row.booking_id);
+      if (checkoutAt && new Date(checkoutAt).getTime() < cutoff) expired.push(row);
+      else live.push(row);
+    }
+
+    if (expired.length > 0) {
+      await adminClient.storage.from(QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET).remove(expired.map((r) => r.media_path));
+      await adminClient.schema('qr_tracking').from('live_updates').delete().in('update_id', expired.map((r) => r.update_id));
+    }
+
+    const enriched = await Promise.all(live.map(async (row) => {
+      const { data: signed } = await adminClient.storage
+        .from(QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET)
+        .createSignedUrl(row.media_path, 600);
+      return { ...this.formatLiveUpdate(row), media_url: signed?.signedUrl || null };
+    }));
+
+    return { success: true, data: enriched };
+  }
+
+  private formatLiveUpdate(row: any) {
+    return {
+      update_id: row.update_id,
+      booking_id: row.booking_id,
+      pet_id: row.pet_id,
+      title: row.title,
+      caption: row.caption,
+      sent_by: row.sent_by,
+      created_at: row.created_at,
+    };
+  }
+
+  // =====================================
+  // SPRINT 6: FEEDBACK & REPORTS
   // =====================================
   
   // GAP FIX: this never verified the caller actually owned the booking
@@ -1549,6 +1674,246 @@ export class QrTrackingService {
     return {
       success: true,
       data: { task_id: data.task_id, date: data.occurrence_date, by: staff?.name || 'Staff Member', at: data.completed_at },
+    };
+  }
+
+  // =====================================
+  // ROUTINE STEP COMPLETIONS
+  // Replaces ScheduleView.jsx's local-only doneMap (pure React state, no
+  // API call, lost on reload). Keyed by (booking_id, step_key) -- step_key
+  // is a content-derived string the FE computes (not array position), so
+  // a future change to a booking's routine composition can't silently
+  // point an old completion at the wrong step.
+  // =====================================
+  async listRoutineCompletions(payload: { token: string; bookingIds: string[] }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { data, error } = await client
+      .schema('qr_tracking')
+      .from('routine_completions')
+      .select('booking_id, step_key, completed_by, completed_at')
+      .in('booking_id', payload.bookingIds);
+    if (error) throw new RpcException(error.message);
+
+    const rows = data || [];
+    const staffIds = [...new Set(rows.map((r: any) => r.completed_by).filter(Boolean))];
+    let staffMap = new Map<string, string>();
+    if (staffIds.length > 0) {
+      const adminClient = SupabaseFactory.createAdminClient();
+      const { data: staff, error: staffError } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', staffIds);
+      if (staffError) throw new RpcException(staffError.message);
+      staffMap = new Map((staff || []).map((s: any) => [s.user_id, s.name]));
+    }
+
+    return {
+      success: true,
+      data: rows.map((r: any) => ({
+        booking_id: r.booking_id,
+        step_key: r.step_key,
+        by: staffMap.get(r.completed_by) || 'Staff Member',
+        at: r.completed_at,
+      })),
+    };
+  }
+
+  async setRoutineCompletion(payload: { token: string; completion: { booking_id: string; step_key: string; done: boolean } }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    const { booking_id, step_key, done } = payload.completion;
+
+    if (!done) {
+      const { error } = await client
+        .schema('qr_tracking')
+        .from('routine_completions')
+        .delete()
+        .eq('booking_id', booking_id)
+        .eq('step_key', step_key);
+      if (error) throw new RpcException(error.message);
+      return { success: true, data: null };
+    }
+
+    const { data, error } = await client
+      .schema('qr_tracking')
+      .from('routine_completions')
+      .upsert(
+        { booking_id, step_key, completed_by: authUser.id, completed_at: new Date().toISOString() },
+        { onConflict: 'booking_id,step_key' }
+      )
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    const { data: staff } = await client.schema('core').from('users').select('name').eq('user_id', authUser.id).maybeSingle();
+    return {
+      success: true,
+      data: { booking_id: data.booking_id, step_key: data.step_key, by: staff?.name || 'Staff Member', at: data.completed_at },
+    };
+  }
+
+  // =====================================
+  // ROUTINE TAXONOMY (read-only "menu" of valid step_keys for a booking)
+  // Server-side port of Capstone-Frontend's ScheduleView.jsx buildRoutine/
+  // buildGroomingRoutine/buildDaycareRoutine/buildHotelRoutine/medsStep/
+  // feedingNote -- the FE itself never needs this (it already computes the
+  // identical step_key locally from data it already holds). This exists
+  // for callers that AREN'T that file -- the Capstone-AI agent layer has no
+  // way to run FE JavaScript and is explicitly barred by its own rules from
+  // reimplementing FE business logic, so without this it could never learn
+  // a valid step_key to send to set_routine_completion above.
+  //
+  // BASE ROUTINE ONLY, deliberately: add_on_keys and hourly_duration are
+  // both destructured out of the booking payload in createPendingBooking
+  // and used once for pricing, never persisted (confirmed: `booking` schema
+  // has only bookings/availability_blocks/waivers, no line-items table
+  // either) -- so a booking's add-ons and hourly-vs-full-day choice are not
+  // recoverable from the database at all, for any booking, after creation.
+  // This always returns the plain base timeline; full-shave/group-play/
+  // reheat/hourly variants can never be computed here until that's fixed
+  // (tracked separately in CLAUDE.md's backlog, not this endpoint's job).
+  //
+  // pet?.disability is also FE-demo-only -- core.pets has no such column --
+  // so the hotel intake note always reads the real/plain branch.
+  // =====================================
+  private static hasRoutineValue(v?: string | null): boolean {
+    return !!v && !/^none/i.test(v.trim());
+  }
+
+  private static routineStep(start: number, duration: number, category: string, title: string, note = '') {
+    return { start, duration, category, title, note };
+  }
+
+  private static routineFeedingNote(pet: any, base: string): string {
+    const notes = [base];
+    if (QrTrackingService.hasRoutineValue(pet?.dietary_restrictions)) notes.push(`Diet: ${pet.dietary_restrictions}`);
+    if (QrTrackingService.hasRoutineValue(pet?.allergies)) notes.push(`Avoid: ${pet.allergies}`);
+    return notes.filter(Boolean).join(' · ');
+  }
+
+  private static routineMedsStep(pet: any, start: number) {
+    if (!QrTrackingService.hasRoutineValue(pet?.medications)) return null;
+    const asNeeded = /as needed/i.test(pet.medications);
+    return QrTrackingService.routineStep(start, 10, 'health', asNeeded ? 'Medication check' : 'Give medication',
+      asNeeded ? `${pet.medications} — only if symptoms appear` : pet.medications);
+  }
+
+  // Base-only: no fullCut branch, no add-ons loop (addOns is always [] for
+  // every real booking -- see header above).
+  private static buildGroomingRoutine(startMinutes: number, pet: any) {
+    const shampooNote = QrTrackingService.hasRoutineValue(pet?.allergies)
+      ? `Use hypoallergenic shampoo — allergic to ${pet.allergies}`
+      : 'Use regular coat shampoo & conditioner';
+    const routine = [
+      QrTrackingService.routineStep(0, 10, 'arrival', 'Check-in & handover', 'Verify QR tag and confirm owner instructions'),
+      QrTrackingService.routineStep(10, 10, 'health', 'Pre-groom assessment',
+        ['Check skin, coat, ears & matting', QrTrackingService.hasRoutineValue(pet?.triggers) && `Trigger: ${pet.triggers}`].filter(Boolean).join(' · ')),
+      QrTrackingService.routineStep(20, 10, 'potty', 'Potty break', 'Short walk before bath'),
+      QrTrackingService.routineStep(30, 25, 'grooming', 'Bath & shampoo', shampooNote),
+      QrTrackingService.routineStep(55, 20, 'grooming', 'Blow-dry & brush-out', 'Low heat setting'),
+      QrTrackingService.routineStep(75, 10, 'feeding', 'Water & treat', QrTrackingService.routineFeedingNote(pet, 'Fresh water, small reward treat')),
+      QrTrackingService.routineStep(85, 5, 'update', 'Send "after" photo to owner', 'Upload finished look'),
+      QrTrackingService.routineStep(90, 15, 'arrival', 'Ready for pick-up', 'Hand over to front desk'),
+    ];
+    return routine.map((s) => ({ ...s, start: startMinutes + s.start }));
+  }
+
+  // Base-only: no groupPlay branch (addOns is always []).
+  private static buildDaycareRoutine(startMinutes: number, pet: any) {
+    const day = [
+      QrTrackingService.routineStep(startMinutes, 15, 'arrival', 'Arrival & check-in', 'Scan QR tag, receive belongings'),
+      QrTrackingService.routineStep(startMinutes + 15, 15, 'health', 'Morning health check', 'Check energy, appetite, eyes & coat'),
+      QrTrackingService.routineStep(startMinutes + 30, 15, 'potty', 'Potty break', 'Outdoor potty area'),
+      QrTrackingService.routineStep(startMinutes + 45, 45, 'play', 'Free play & enrichment', 'Toys & puzzle feeders'),
+      QrTrackingService.routineMedsStep(pet, 11 * 60 + 30),
+      QrTrackingService.routineStep(12 * 60, 30, 'feeding', 'Lunch', QrTrackingService.routineFeedingNote(pet, 'Owner-provided food')),
+      QrTrackingService.routineStep(12 * 60 + 30, 15, 'potty', 'Potty break', ''),
+      QrTrackingService.routineStep(13 * 60, 90, 'rest', 'Nap time', 'Quiet room, lights dimmed'),
+      QrTrackingService.routineStep(14 * 60 + 30, 30, 'play', 'Outdoor walk', QrTrackingService.hasRoutineValue(pet?.triggers) ? `Watch out: ${pet.triggers}` : 'Leashed walk'),
+      QrTrackingService.routineStep(15 * 60, 15, 'feeding', 'Afternoon snack & water', QrTrackingService.routineFeedingNote(pet, '')),
+      QrTrackingService.routineStep(15 * 60 + 30, 15, 'potty', 'Potty break & wipe-down', ''),
+      QrTrackingService.routineStep(16 * 60, 10, 'update', 'Photo update to owner', 'Share highlights of the day'),
+      QrTrackingService.routineStep(17 * 60, 15, 'arrival', 'Ready for pick-up', 'Return belongings, give day report'),
+    ];
+    return day.filter(Boolean).filter((s: any) => s.start >= startMinutes).sort((a: any, b: any) => a.start - b.start);
+  }
+
+  // Base-only (full-day stay): no hourly branch -- hourly_duration is never
+  // persisted (see header above), so there's no way to tell an hourly stay
+  // from a full-day one after creation. Also catches training/vet
+  // bookings, same fallback ScheduleView.jsx's own buildRoutine uses.
+  private static buildHotelRoutine(startMinutes: number, pet: any) {
+    const day = [
+      QrTrackingService.routineStep(startMinutes, 20, 'arrival', 'Check-in & suite setup', 'Scan QR tag, set up bed and bowls'),
+      QrTrackingService.routineStep(startMinutes + 20, 15, 'health', 'Intake health check', 'Check coat, eyes & energy'),
+      QrTrackingService.routineStep(startMinutes + 35, 15, 'potty', 'Potty break', ''),
+      QrTrackingService.routineStep(14 * 60 + 30, 30, 'play', 'Playtime & enrichment', 'Toys and socialization'),
+      QrTrackingService.routineStep(15 * 60 + 30, 30, 'potty', 'Suite sanitation', 'UV & ozone sterilization cycle'),
+      QrTrackingService.routineStep(16 * 60, 60, 'rest', 'Afternoon rest', ''),
+      QrTrackingService.routineStep(17 * 60, 10, 'update', 'Photo update to owner', ''),
+      QrTrackingService.routineStep(18 * 60, 30, 'feeding', 'Dinner', QrTrackingService.routineFeedingNote(pet, 'Owner-provided food')),
+      QrTrackingService.routineMedsStep(pet, 18 * 60 + 30),
+      QrTrackingService.routineStep(19 * 60, 30, 'play', 'Evening walk & potty', QrTrackingService.hasRoutineValue(pet?.triggers) ? `Watch out: ${pet.triggers}` : 'Leashed walk'),
+      QrTrackingService.routineStep(20 * 60, 15, 'potty', 'Bedtime potty break', ''),
+      QrTrackingService.routineStep(21 * 60, 600, 'rest', 'Lights out', 'Night-shift attendant on duty'),
+    ];
+    return day.filter(Boolean).filter((s: any) => s.start >= startMinutes).sort((a: any, b: any) => a.start - b.start);
+  }
+
+  // Same dispatch + stepKey derivation as ScheduleView.jsx's buildRoutine --
+  // only 'grooming'/'daycare' get their own builder, everything else
+  // (boarding, training, vet_consultations, essentials) falls through to
+  // the hotel builder, matching the FE's own fallback exactly.
+  private static buildRoutineSteps(serviceType: string, startMinutes: number, pet: any) {
+    const raw = serviceType === 'grooming' ? QrTrackingService.buildGroomingRoutine(startMinutes, pet)
+      : serviceType === 'daycare' ? QrTrackingService.buildDaycareRoutine(startMinutes, pet)
+      : QrTrackingService.buildHotelRoutine(startMinutes, pet);
+    const seen: Record<string, number> = {};
+    return raw.map((s: any) => {
+      seen[s.category] = (seen[s.category] || 0) + 1;
+      return { ...s, step_key: `${s.category}-${seen[s.category]}` };
+    });
+  }
+
+  private static formatRoutineClock(totalMinutes: number): string {
+    const h24 = Math.floor(totalMinutes / 60) % 24;
+    const m = ((totalMinutes % 60) + 60) % 60;
+    return `${String(h24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+
+  async getRoutineTaxonomy(payload: { bookingId: string; serviceType: string; appointmentTime: string; petId: string | null }) {
+    let pet: any = null;
+    if (payload.petId) {
+      const adminClient = SupabaseFactory.createAdminClient();
+      const { data } = await adminClient
+        .schema('core')
+        .from('pets')
+        .select('allergies, medications, dietary_restrictions, triggers')
+        .eq('pet_id', payload.petId)
+        .maybeSingle();
+      if (data) {
+        pet = data;
+        if (pet.allergies) pet.allergies = EncryptionUtil.decrypt(pet.allergies);
+        if (pet.medications) pet.medications = EncryptionUtil.decrypt(pet.medications);
+        if (pet.dietary_restrictions) pet.dietary_restrictions = EncryptionUtil.decrypt(pet.dietary_restrictions);
+        if (pet.triggers) pet.triggers = EncryptionUtil.decrypt(pet.triggers);
+      }
+    }
+
+    const match = /^(\d{1,2}):(\d{2})/.exec(String(payload.appointmentTime || ''));
+    const startMinutes = match ? Number(match[1]) * 60 + Number(match[2]) : 0;
+
+    const steps = QrTrackingService.buildRoutineSteps(payload.serviceType, startMinutes, pet);
+
+    return {
+      success: true,
+      data: {
+        booking_id: payload.bookingId,
+        service_type: payload.serviceType,
+        steps: steps.map((s: any) => ({
+          step_key: s.step_key,
+          category: s.category,
+          title: s.title,
+          note: s.note,
+          scheduled_time: QrTrackingService.formatRoutineClock(s.start),
+        })),
+      },
     };
   }
 

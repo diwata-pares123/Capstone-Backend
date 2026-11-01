@@ -13,6 +13,7 @@ import { CreatePetDto } from './dto/qr-tracking/create-pet.dto';
 import { UpdatePetDto } from './dto/qr-tracking/update-pet.dto';
 import { GenerateQrDto } from './dto/qr-tracking/generate-qr.dto';
 import { CheckInDto } from './dto/qr-tracking/check-in.dto';
+import { CreateLiveUpdateDto } from './dto/qr-tracking/live-update.dto';
 import {
   SubmitFeedbackResponseDto,
   GetFeedbackResponseDto,
@@ -33,6 +34,8 @@ import {
   GetAllPetsResponseDto,
   DeactivatePetResponseDto,
   UpdatePetResponseDto,
+  CreateLiveUpdateResponseDto,
+  ListLiveUpdatesResponseDto,
 } from './dto/qr-tracking/qr-tracking-responses.dto';
 
 @ApiTags('QR Tracking')
@@ -122,6 +125,31 @@ export class QrGatewayController {
   @ApiResponse({ status: 200, type: GetActivityFeedResponseDto })
   async getActivityFeed(@Request() req: any, @Param('pet_id') petId: string) {
     return this.qrClient.send({ cmd: 'get_activity_feed' }, { token: req.user.access_token, pet_id: petId });
+  }
+
+  // =====================================
+  // LIVE UPDATES
+  // Image-only (confirmed business decision) -- "media" is a base64 data
+  // URL, same shape LiveCameraCapture.jsx already produces for a photo.
+  // =====================================
+
+  @Post('tracking/live-updates')
+  @Roles(3) // Attendant/Groomer
+  @ApiOperation({ summary: 'Send a live photo update to the owner for a checked-in pet' })
+  @ApiResponse({ status: 201, type: CreateLiveUpdateResponseDto })
+  async createLiveUpdate(@Request() req: any, @Body() body: CreateLiveUpdateDto) {
+    return this.qrClient.send(
+      { cmd: 'create_live_update' },
+      { token: req.user.access_token, bookingId: body.booking_id, petId: body.pet_id, title: body.title, caption: body.caption, mediaBase64: body.media, mime: body.mime }
+    );
+  }
+
+  @Get('tracking/live-updates/:pet_id')
+  @Roles(1, 2, 3, 4) // Business Owner, Front Desk, Attendant/Groomer, Pet Owner (own pet)
+  @ApiOperation({ summary: "Fetch a pet's live photo updates" })
+  @ApiResponse({ status: 200, type: ListLiveUpdatesResponseDto })
+  async listLiveUpdatesForPet(@Request() req: any, @Param('pet_id') petId: string) {
+    return this.qrClient.send({ cmd: 'list_live_updates_for_pet' }, { token: req.user.access_token, petId });
   }
 
   @Post('qr-tracking/core/pets') // Preserving your exact gap-fix path from earlier

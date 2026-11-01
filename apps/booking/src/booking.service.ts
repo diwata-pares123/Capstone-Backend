@@ -804,6 +804,36 @@ export class BookingService {
     };
   }
 
+  // New: single-booking read, added for GET /facility/routines/:booking_id
+  // (see qr-tracking.service.ts's getRoutineTaxonomy) -- every existing read
+  // here was list-shaped; nothing previously exposed one booking's own
+  // service_type/appointment_time/pet_id in isolation. Same RLS-only
+  // scoping posture as getBookingList above -- no separate ownership check
+  // needed, the caller's own token already determines what they can see.
+  async getBookingDetail(payload: { token: string; bookingId: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { data, error } = await client
+      .schema('booking')
+      .from('bookings')
+      .select('booking_id, pet_id, service_type_id, appointment_time, booking_date, status')
+      .eq('booking_id', payload.bookingId)
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+
+    return {
+      success: true,
+      data: {
+        booking_id: data.booking_id,
+        pet_id: data.pet_id,
+        service_type: BookingService.SERVICE_TYPE_NAMES[data.service_type_id] || String(data.service_type_id),
+        appointment_time: data.appointment_time,
+        booking_date: data.booking_date,
+        status: data.status,
+      },
+    };
+  }
+
   // GAP FIX: Pet Owner's own bookings (getBookingList above is staff-only,
   // no owner_id filter). Real status values only ('pending'/'confirmed'/
   // 'cancelled') — no invented FE labels like "Upcoming"/"Checked Out".

@@ -53,6 +53,42 @@ export class SetCareCompletionResponseDto {
   @ApiPropertyOptional({ type: CareCompletionRecordDto, nullable: true }) data?: CareCompletionRecordDto | null;
 }
 
+export class RoutineCompletionRecordDto {
+  @ApiProperty() booking_id!: string;
+  @ApiProperty() step_key!: string;
+  @ApiProperty() by!: string;
+  @ApiProperty() at!: string;
+}
+
+export class ListRoutineCompletionsResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: [RoutineCompletionRecordDto] }) data!: RoutineCompletionRecordDto[];
+}
+
+export class SetRoutineCompletionResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiPropertyOptional({ type: RoutineCompletionRecordDto, nullable: true }) data?: RoutineCompletionRecordDto | null;
+}
+
+export class RoutineTaxonomyStepDto {
+  @ApiProperty({ description: 'Stable, content-derived key -- the exact value set_routine_completion expects.' }) step_key!: string;
+  @ApiProperty() category!: string;
+  @ApiProperty() title!: string;
+  @ApiProperty() note!: string;
+  @ApiProperty({ description: '24h HH:MM, may roll past midnight for an overnight hotel stay.' }) scheduled_time!: string;
+}
+
+export class RoutineTaxonomyDto {
+  @ApiProperty() booking_id!: string;
+  @ApiProperty() service_type!: string;
+  @ApiProperty({ type: [RoutineTaxonomyStepDto], description: 'Base routine only -- no add-on/hourly variants (not persisted on any booking).' }) steps!: RoutineTaxonomyStepDto[];
+}
+
+export class GetRoutineTaxonomyResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: RoutineTaxonomyDto }) data!: RoutineTaxonomyDto;
+}
+
 export class BelongingsRecordDto {
   @ApiProperty() booking_id!: string;
   @ApiPropertyOptional({ type: String, nullable: true }) basket?: string | null;

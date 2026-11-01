@@ -108,6 +108,16 @@ export class QrTrackingController {
     return this.qrTrackingService.getActivityFeed(data);
   }
 
+  @MessagePattern({ cmd: 'create_live_update' })
+  async createLiveUpdate(@Payload() data: { token: string; bookingId: string; petId?: string; title: string; caption?: string; mediaBase64: string; mime: string }) {
+    return this.qrTrackingService.createLiveUpdate(data);
+  }
+
+  @MessagePattern({ cmd: 'list_live_updates_for_pet' })
+  async listLiveUpdatesForPet(@Payload() data: { token: string; petId: string }) {
+    return this.qrTrackingService.listLiveUpdatesForPet(data);
+  }
+
   // =====================================
   // FACILITY CARE SCHEDULE
   // =====================================
@@ -139,6 +149,21 @@ export class QrTrackingController {
   @MessagePattern({ cmd: 'set_care_completion' })
   async setCareCompletion(@Payload() data: { token: string; completion: { task_id: string; date: string; done: boolean } }) {
     return this.qrTrackingService.setCareCompletion(data);
+  }
+
+  @MessagePattern({ cmd: 'list_routine_completions' })
+  async listRoutineCompletions(@Payload() data: { token: string; bookingIds: string[] }) {
+    return this.qrTrackingService.listRoutineCompletions(data);
+  }
+
+  @MessagePattern({ cmd: 'set_routine_completion' })
+  async setRoutineCompletion(@Payload() data: { token: string; completion: { booking_id: string; step_key: string; done: boolean } }) {
+    return this.qrTrackingService.setRoutineCompletion(data);
+  }
+
+  @MessagePattern({ cmd: 'get_routine_taxonomy' })
+  async getRoutineTaxonomy(@Payload() data: { bookingId: string; serviceType: string; appointmentTime: string; petId: string | null }) {
+    return this.qrTrackingService.getRoutineTaxonomy(data);
   }
 
   // =====================================
