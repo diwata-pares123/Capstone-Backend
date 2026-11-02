@@ -104,10 +104,14 @@ export class InventoryServiceService {
     return { success: true, data };
   }
 
+  // GAP FIX: silent-success-on-0-rows -- a wrong/already-cleared itemId
+  // returned {success:true} with no indication nothing matched, same bug
+  // class as cart CRUD elsewhere in this project.
   async clearPurchaseRequest(payload: { token: string; itemId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { error } = await client.schema('inventory').from('purchase_requests').delete().eq('item_id', payload.itemId);
+    const { data, error } = await client.schema('inventory').from('purchase_requests').delete().eq('item_id', payload.itemId).select().maybeSingle();
     if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Purchase request not found.' });
     return { success: true };
   }
 
@@ -202,10 +206,12 @@ export class InventoryServiceService {
     return { success: true, data: delivery, fulfilled_request: fulfilledRequest };
   }
 
+  // GAP FIX: silent-success-on-0-rows (same bug class as clearPurchaseRequest above).
   async clearDeliverySlip(payload: { token: string; itemId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { error } = await client.schema('inventory').from('delivery_slips').delete().eq('item_id', payload.itemId);
+    const { data, error } = await client.schema('inventory').from('delivery_slips').delete().eq('item_id', payload.itemId).select().maybeSingle();
     if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Delivery slip not found.' });
     return { success: true };
   }
 

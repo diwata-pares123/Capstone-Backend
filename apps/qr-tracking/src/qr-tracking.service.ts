@@ -1599,10 +1599,15 @@ export class QrTrackingService {
     return { success: true, data: this.formatCareTask(data) };
   }
 
+  // GAP FIX: silent-success-on-0-rows -- a wrong/already-deleted taskId
+  // returned {success:true} with no indication nothing matched, same bug
+  // class as cart CRUD elsewhere in this project. .select().maybeSingle()
+  // turns "0 rows matched" into an honest 404 instead.
   async deleteCareTask(payload: { token: string; taskId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { error } = await client.schema('facility').from('care_tasks').delete().eq('task_id', payload.taskId);
+    const { data, error } = await client.schema('facility').from('care_tasks').delete().eq('task_id', payload.taskId).select().maybeSingle();
     if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Care task not found.' });
     return { success: true };
   }
 
@@ -2298,10 +2303,12 @@ export class QrTrackingService {
     return { success: true, data: this.formatPromotion(data) };
   }
 
+  // GAP FIX: silent-success-on-0-rows (same bug class as deleteCareTask above).
   async deletePromotion(payload: { token: string; promotionId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { error } = await client.schema('marketing').from('promotions').delete().eq('promotion_id', payload.promotionId);
+    const { data, error } = await client.schema('marketing').from('promotions').delete().eq('promotion_id', payload.promotionId).select().maybeSingle();
     if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Promotion not found.' });
     return { success: true };
   }
 
@@ -2570,10 +2577,12 @@ export class QrTrackingService {
     return { success: true, data };
   }
 
+  // GAP FIX: silent-success-on-0-rows (same bug class as deleteCareTask above).
   async deleteMarketingEntry(payload: { entryId: string }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { error } = await adminClient.schema('marketing').from('content_calendar').delete().eq('entry_id', payload.entryId);
+    const { data, error } = await adminClient.schema('marketing').from('content_calendar').delete().eq('entry_id', payload.entryId).select().maybeSingle();
     if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Calendar entry not found.' });
     return { success: true };
   }
 
