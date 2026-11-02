@@ -11,7 +11,23 @@ import {
   TRAINING_PRICING,
   DAYCARE_BASE_PRICE,
   ADDON_PRICES,
+  GROOMING_ADDON_KEYS,
+  BOARDING_ADDON_KEYS,
+  VET_ADDON_KEYS,
+  DAYCARE_ADDON_KEYS,
+  VET_MEDICATION_PRICE,
 } from './booking-pricing';
+
+// GAP FIX: companion to the per-service-type add_ons nesting below --
+// builds a {key: price} slice of ADDON_PRICES for one service type's key
+// list, with an optional override map for keys that collide across
+// service types (currently only vet's "medication").
+function addOnsForKeys(keys: string[], overrides: Record<string, number | null> = {}): Record<string, number | null> {
+  return keys.reduce((acc, key) => {
+    acc[key] = (key in overrides ? overrides[key] : ADDON_PRICES[key]) ?? null;
+    return acc;
+  }, {} as Record<string, number | null>);
+}
 
 @Injectable()
 export class BookingService {
@@ -553,14 +569,29 @@ export class BookingService {
   // discover the real size/type_option/add_on_keys values and their
   // prices without hardcoding its own copy, same reasoning that made
   // total_price server-computed in the first place.
+  // GAP FIX: add_ons used to be one flat ADDON_PRICES map -- a caller
+  // looking up add_ons.medication always got boarding's null, with no way
+  // to learn vet_consultations' real ₱300 override (only existed privately
+  // inside computeBookingPrice). Confirmed live by the FE AI dev after
+  // wiring ServiceBookingPage.jsx to this endpoint -- they held a
+  // hardcoded ₱300 exception for vet medication pending this fix. Now
+  // nested per service_type, same shape pricing_table already uses, so
+  // each service type's add_ons are unambiguous on their own.
   async getPricingCatalog() {
     return {
       success: true,
       data: {
-        grooming: { sizes: GROOMING_SIZES, type_options: GROOMING_TYPES, pricing_table: GROOMING_PRICING },
-        boarding: { sizes: GROOMING_SIZES, type_options: HOTEL_STAY_TYPES, pricing_table: HOTEL_PRICING },
+        grooming: { sizes: GROOMING_SIZES, type_options: GROOMING_TYPES, pricing_table: GROOMING_PRICING, add_ons: addOnsForKeys(GROOMING_ADDON_KEYS) },
+        boarding: { sizes: GROOMING_SIZES, type_options: HOTEL_STAY_TYPES, pricing_table: HOTEL_PRICING, add_ons: addOnsForKeys(BOARDING_ADDON_KEYS) },
         training: { training_types: TRAINING_PRICING },
-        daycare: { base_price: DAYCARE_BASE_PRICE },
+        daycare: { base_price: DAYCARE_BASE_PRICE, add_ons: addOnsForKeys(DAYCARE_ADDON_KEYS) },
+        vet_consultations: { add_ons: addOnsForKeys(VET_ADDON_KEYS, { medication: VET_MEDICATION_PRICE }) },
+        // Deprecated: flat, pre-disambiguation shape -- kept only so an
+        // existing caller reading add_ons.<key> directly (anything except
+        // "medication") doesn't break outright while it migrates to the
+        // per-service-type add_ons above. Never trust add_ons.medication
+        // from here -- it's ambiguous by construction, same bug this fix
+        // closes everywhere else.
         add_ons: ADDON_PRICES,
       },
     };

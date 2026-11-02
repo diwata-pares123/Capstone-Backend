@@ -121,7 +121,27 @@ export interface PriceBreakdown {
 // "Medication"). Harmless there since each page only ever renders its own
 // config object. Resolved here by giving vet its own distinct key so this
 // single flat lookup never collides.
-const VET_MEDICATION_PRICE = 300;
+export const VET_MEDICATION_PRICE = 300;
+
+// GAP FIX: get_pricing_catalog used to return ADDON_PRICES as one flat map,
+// so a consumer looking up add_ons.medication always got boarding's null,
+// with no way to learn vet_consultations' real ₱300 override above --
+// confirmed live by the FE AI dev after wiring the real booking form to
+// this endpoint. These 4 groupings are what the catalog response nests
+// add_ons under per service_type (see getPricingCatalog in
+// booking.service.ts), same shape pricing_table already uses. Boundaries
+// match ADDON_PRICES' own comment sections above exactly.
+export const GROOMING_ADDON_KEYS = [
+  'styled_cut', 'creative_cut', 'nail_trim_file', 'ear_cleaning', 'paw_pads_trim',
+  'face_head_trim', 'sanitary_trim', 'anal_sac', 'toothbrush_service', 'toothbrush',
+  'detangle_light', 'detangle_moderate', 'detangle_heavy', 'detangle_extreme',
+  'keratin', 'volumizing', 'detox_mud', 'whitening', 'medicated_bath',
+  'aromatherapy', 'hand_massage', 'cozy_dryer', 'hydro_spa',
+  'dye_one_partial', 'dye_one_full', 'dye_ombre_partial', 'dye_ombre_full', 'dye_creative',
+];
+export const BOARDING_ADDON_KEYS = ['wet_food_refrigeration', 'food_reheating', 'vitamins', 'medication', 'inhouse_food'];
+export const VET_ADDON_KEYS = ['general_consult', 'routine_exam', 'vaccination', 'health_certificate', 'lab_tests', 'xray', 'dental_cleaning', 'minor_procedures', 'medication'];
+export const DAYCARE_ADDON_KEYS = ['extended_hours', 'lunch_meal', 'group_play', 'nap_time'];
 
 export function computeBookingPrice(payload: {
   serviceType: string;
