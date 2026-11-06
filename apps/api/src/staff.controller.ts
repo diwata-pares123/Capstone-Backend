@@ -27,8 +27,16 @@ import {
 export class StaffController {
   constructor(@Inject('QR_SERVICE') private readonly qrClient: ClientProxy) {}
 
+  // GAP FIX: same bug class as getAssignments below, found later (AI-layer
+  // dev audit) -- Front Desk's own Staff Profile/roster views
+  // (ManagerStaffProfilePage.jsx/ManagerStaffPage.jsx, shared components
+  // also rendered by FrontdeskView.jsx) call this unconditionally with a
+  // bare .catch(() => {}), so it 403'd silently and just rendered empty.
+  // No stated reason existed to exclude Front Desk here specifically, and
+  // getAssignments' own precedent (RLS already covers Front Desk on every
+  // table these read) applies identically.
   @Get('schedule/:staff_id')
-  @Roles(1, 5) // Business Owner, Manager
+  @Roles(1, 2, 5) // Business Owner, Front Desk, Manager
   @ApiOperation({ summary: "Fetch a staff member's weekly shift schedule" })
   @ApiResponse({ status: 200, type: ListScheduleResponseDto })
   async getSchedule(@Request() req: any, @Param('staff_id') staffId: string) {
@@ -42,7 +50,7 @@ export class StaffController {
   // the hood. No path-segment collision with schedule/:staff_id above
   // since this route has no path segment at all.
   @Get('schedule')
-  @Roles(1, 5) // Business Owner, Manager
+  @Roles(1, 2, 5) // Business Owner, Front Desk, Manager
   @ApiOperation({ summary: "Bulk-fetch weekly shift schedules for multiple staff members in one call" })
   @ApiQuery({ name: 'staff_ids', required: true, description: 'Comma-separated staff user_ids', example: 'uuid-1,uuid-2,uuid-3' })
   @ApiResponse({ status: 200, type: ListScheduleBulkResponseDto })
@@ -62,7 +70,7 @@ export class StaffController {
   // GAP FIX: N+1 pattern — same as schedule bulk above, one call for the
   // whole roster instead of one per staff member.
   @Get('attendance')
-  @Roles(1, 5) // Business Owner, Manager
+  @Roles(1, 2, 5) // Business Owner, Front Desk, Manager
   @ApiOperation({ summary: "Bulk-fetch attendance history for multiple staff members in one call" })
   @ApiQuery({ name: 'staff_ids', required: true, description: 'Comma-separated staff user_ids', example: 'uuid-1,uuid-2,uuid-3' })
   @ApiResponse({ status: 200, type: ListAttendanceBulkResponseDto })
@@ -72,7 +80,7 @@ export class StaffController {
   }
 
   @Get('attendance/:staff_id')
-  @Roles(1, 5) // Business Owner, Manager
+  @Roles(1, 2, 5) // Business Owner, Front Desk, Manager
   @ApiOperation({ summary: "Fetch a staff member's attendance history, newest first" })
   @ApiResponse({ status: 200, type: ListAttendanceResponseDto })
   async getAttendance(@Request() req: any, @Param('staff_id') staffId: string) {

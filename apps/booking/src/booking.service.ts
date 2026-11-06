@@ -217,11 +217,19 @@ export class BookingService {
     const specialization = BookingService.SPECIALIZATION_BY_SERVICE_TYPE[serviceTypeId];
     if (!specialization) return null;
 
+    // GAP FIX: this candidate pool had no is_active filter at all, so a
+    // deactivated groomer/attendant could still be auto-assigned real
+    // bookings going forward -- confirmed live (AI-layer dev's own test
+    // account, deactivated, got auto-assigned a brand-new booking).
+    // reassignStaff's manual path already checks is_active (its own
+    // "staff_id must be a real, active Attendant/Groomer account" 400) --
+    // this was the one path that didn't.
     const { data: eligibleStaff, error: staffError } = await adminClient
       .schema('core')
       .from('users')
       .select('user_id')
       .eq('role_id', 3)
+      .eq('is_active', true)
       .eq('specialization', specialization);
 
     if (staffError || !eligibleStaff || eligibleStaff.length === 0) return null;
@@ -820,9 +828,17 @@ export class BookingService {
   // GAP FIX: paginated, page 1/20 by default — total_bookings now reflects
   // the grand total across all pages (matches pagination.total), and
   // "bookings" keeps its existing field name rather than renaming to "data".
+  // GAP FIX: no maxPageSize cap here at all (unlike getMyBookings' own 500
+  // cap below) -- confirmed live by the AI-layer dev: resolveNames fires
+  // up to 5 separate chunked .in() lookups (pets/owners/staff/service_
+  // requests/waivers), each chunked at 150 ids, so an uncapped page_size
+  // scales into 40-60+ concurrent round-trips to Supabase for one
+  // request -- 20+ second waits and intermittent 500s at page_size >=
+  // 1000 against the real, 3400+-row table. Same cap as getMyBookings,
+  // for the same reason.
   async getBookingList(token: string, date?: string, page?: string | number, pageSize?: string | number) {
     const client = SupabaseFactory.createUserClient(token);
-    const { page: p, pageSize: ps, from, to } = parsePagination(page, pageSize);
+    const { page: p, pageSize: ps, from, to } = parsePagination(page, pageSize, 500);
 
     let query = client.schema('booking').from('bookings').select('*', { count: 'exact' });
     if (date) query = query.eq('booking_date', date);
@@ -1067,10 +1083,14 @@ export class BookingService {
   // parallel "manual override" field. No specialization check against the
   // service type (Front Desk's manual judgment is trusted, same as the
   // FE's own unfiltered staff picker) — only that the target is a real,
-  // active Attendant/Groomer account, not garbage data. Front Desk only
-  // (gated in the controller) — Manager/BO stay read-only, per the FE's
-  // own design ("assignments are Front Desk's job"). Locked once the
-  // booking's real service request has completed — matches the FE's own
+  // active Attendant/Groomer account, not garbage data. Front Desk and
+  // Manager both have write access here (gated in the controller) —
+  // Business Owner stays excluded. (Corrected: this comment used to say
+  // "Front Desk only... Manager/BO stay read-only," which turned out to
+  // contradict the FE's own actual design — ManagerView.jsx was already
+  // deliberately wiring Manager into this same action. Confirmed live via
+  // a real 403, then widened to match the FE's real, intended behavior.)
+  // Locked once the booking's real service request has completed — matches the FE's own
   // lock-on-Completed behavior, keyed off the real completion signal
   // (qr_tracking.service_requests.status), not the booking's own status.
   async reassignStaff(payload: { bookingId: string; staffId?: string | null }) {
