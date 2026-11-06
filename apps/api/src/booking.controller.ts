@@ -156,19 +156,6 @@ export class BookingGatewayController {
     return this.bookingClient.send({ cmd: 'remove_availability_block' }, { blockId });
   }
 
-  // GAP FIX: companion to total_price now being server-computed — any
-  // caller (the real frontend, the Agent Layer, anyone else) needs a way
-  // to discover the real size/type_option/add_on_keys values and their
-  // prices instead of hardcoding its own copy. No @Roles() restriction —
-  // any authenticated role (1-5) can read it — but RolesGuard still
-  // requires a valid token regardless (confirmed in rbac.guard.ts: it
-  // checks for a token before ever consulting @Roles()), so this is not
-  // truly public/unauthenticated, just not role-restricted.
-  @Get('pricing-catalog')
-  @ApiOperation({ summary: 'Get the real pricing catalog (sizes, type options, training types, add-ons) used to compute total_price server-side' })
-  async getPricingCatalog() {
-    return this.bookingClient.send({ cmd: 'get_pricing_catalog' }, {});
-  }
 
   @Post('submit')
   @Roles(1, 2, 4)
@@ -219,10 +206,16 @@ export class BookingGatewayController {
 
   // GAP FIX: Front Desk's Staff Assignments tab was writing to a
   // local-only store, never reconciled with the real auto-balanced
-  // assigned_staff_id. Front Desk only, matching the FE's own design —
-  // Manager/BO stay read-only ("assignments are Front Desk's job").
+  // assigned_staff_id. Originally scoped Front Desk-only on the belief
+  // that "assignments are Front Desk's job" matched the FE's design --
+  // confirmed wrong (found by the AI-layer dev auditing this against
+  // real FE usage): ManagerView.jsx:761-769 already wires Manager into
+  // this exact action ("Manager assigns staff too (role matrix: Task
+  // Assignation)"), live-confirmed to 403 for a real Manager token
+  // before this fix. Widened to match the FE's actual, deliberate
+  // design -- Business Owner (role 1) stays excluded, unchanged.
   @Patch('manage/:booking_id/assign-staff')
-  @Roles(2)
+  @Roles(2, 5)
   @ApiOperation({ summary: 'Manually assign/reassign/unassign the Attendant or Groomer handling this booking, overriding the auto-balanced pick. Locked once the booking is completed.' })
   @ApiResponse({ status: 200, type: ReassignStaffResponseDto })
   async reassignStaff(@Param('booking_id') bookingId: string, @Body() body: ReassignStaffDto) {
@@ -295,5 +288,28 @@ export class BookingGatewayController {
     );
     this.notify('frontdesk', body.decision === 'approved' ? 'Discount approved' : 'Discount rejected', `Booking ${bookingId}'s discount request was ${body.decision}.`);
     return result;
+  }
+}
+
+// Genuinely public, same mechanism as ShopGatewayController's GET
+// /shop/products -- no @UseGuards anywhere on this class or its one
+// method, not a token-required-but-role-open route like the rest of
+// BookingGatewayController above. Moved out of that class specifically
+// so it doesn't inherit its class-level @UseGuards(RolesGuard); same
+// 'booking' path prefix and same /pricing-catalog route, so no existing
+// caller's URL changes. Confirmed live: the 4 public marketing pages
+// (Pawlor/Pawtel/Pawcademy/Vet Consultations) already show this same
+// pricing data to fully anonymous visitors with zero account -- gating
+// the API while the FE already shows the numbers unauthenticated
+// protected nothing real.
+@ApiTags('Booking')
+@Controller('booking')
+export class BookingPublicGatewayController {
+  constructor(@Inject('BOOKING_SERVICE') private readonly bookingClient: ClientProxy) {}
+
+  @Get('pricing-catalog')
+  @ApiOperation({ summary: 'Get the real pricing catalog (sizes, type options, training types, add-ons) used to compute total_price server-side. Public -- no auth required.' })
+  async getPricingCatalog() {
+    return this.bookingClient.send({ cmd: 'get_pricing_catalog' }, {});
   }
 }

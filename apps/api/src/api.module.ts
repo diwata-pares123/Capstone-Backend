@@ -8,7 +8,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { CustomThrottlerGuard } from './guards/custom-throttler.guard';
 import { ApiController } from './api.controller';
 import { QrGatewayController } from './qr-tracking.controller';
-import { BookingGatewayController } from './booking.controller';
+import { BookingGatewayController, BookingPublicGatewayController } from './booking.controller';
 import { FacilityGatewayController } from './facility.controller';
 import { PromotionsGatewayController } from './promotions.controller';
 import { AuditLogController } from './audit-log.controller';
@@ -68,6 +68,7 @@ import { SettingsGatewayController } from './settings.controller';
     ApiController,
     QrGatewayController,
     BookingGatewayController,
+    BookingPublicGatewayController,
     FacilityGatewayController,
     PromotionsGatewayController,
     AuditLogController,
