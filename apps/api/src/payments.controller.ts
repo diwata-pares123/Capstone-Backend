@@ -37,7 +37,16 @@ export class PaymentsGatewayController {
   @Roles(4) // Pet Owner only — their own booking/order, verified server-side.
   @ApiOperation({ summary: 'Upload (or re-upload) a manual payment proof screenshot for a booking or shop order' })
   @ApiResponse({ status: 201, type: UploadPaymentProofResponseDto })
-  uploadProof(@Request() req: any, @Body() body: UploadPaymentProofDto) {
+  async uploadProof(@Request() req: any, @Body() body: UploadPaymentProofDto) {
+    // GAP FIX: the 15-minute payment-proof-upload window means a
+    // booking's proof can now arrive after its slot already expired.
+    // Checked here, before billing-service ever sees the proof: reinstate
+    // silently if the slot's still unclaimed, reject with a clear message
+    // if someone else already took it (no-op, and never called, for
+    // reference_type 'order' or any booking that never expired).
+    if (body.reference_type === 'booking') {
+      await firstValueFrom(this.bookingClient.send({ cmd: 'check_booking_for_proof_upload' }, { bookingId: body.reference_id }));
+    }
     return this.billingClient.send(
       { cmd: 'upload_payment_proof' },
       {

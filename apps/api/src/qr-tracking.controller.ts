@@ -19,6 +19,7 @@ import {
   GetFeedbackResponseDto,
   GetDailyActivityResponseDto,
   GetSlaComplianceResponseDto,
+  GetPhotoTaskComplianceResponseDto,
   GetExecutiveDashboardResponseDto,
   ScanKennelResponseDto,
   LogActivityResponseDto,
@@ -82,6 +83,19 @@ export class QrGatewayController {
   @ApiResponse({ status: 201, type: GetSlaComplianceResponseDto })
   async getSlaCompliance(@Request() req: any, @Body() body: SlaComplianceDto) {
     return this.qrClient.send({ cmd: 'get_sla_compliance' }, { token: req.user.access_token, month: body.month, year: body.year });
+  }
+
+  // Separate metric, not an extension of the one above -- see
+  // qr-tracking.service.ts's getPhotoTaskCompliance header comment. Same
+  // role scope as the existing SLA report, same request shape (reuses
+  // SlaComplianceDto -- identical month/year fields, no reason for a
+  // second near-identical DTO).
+  @Post('reports/photo-task-compliance')
+  @Roles(1, 2)
+  @ApiOperation({ summary: 'Per-booking compliance: was a real Live Update photo sent for the one "update" routine step every booking generates' })
+  @ApiResponse({ status: 201, type: GetPhotoTaskComplianceResponseDto })
+  async getPhotoTaskCompliance(@Request() req: any, @Body() body: SlaComplianceDto) {
+    return this.qrClient.send({ cmd: 'get_photo_task_compliance' }, { token: req.user.access_token, month: body.month, year: body.year });
   }
 
   @Post('dashboard/executive')

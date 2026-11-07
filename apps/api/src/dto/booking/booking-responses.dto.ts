@@ -99,7 +99,9 @@ export class InventoryWarningDto {
 export class SubmitBookingResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() booking_id!: string;
-  @ApiProperty({ example: 'Pending' }) status!: string;
+  @ApiProperty({ example: 'pending' }) status!: string;
+  @ApiPropertyOptional({ type: String, nullable: true, example: '2026-11-07T09:15:00.000Z', description: '15-minute payment-proof-upload window -- after this, the slot may be auto-released (status flips to "expired") if no proof has been uploaded yet. Uploading proof (even late, if the slot is still unclaimed) clears this automatically.' })
+  payment_deadline?: string | null;
   @ApiProperty() message!: string;
   @ApiProperty({ example: 800, description: 'The real total, computed server-side from size/type_option/hourly_duration/training_type/add_on_keys (or the client-sent value, for service_type "essentials" only).' })
   total_price!: number;
@@ -113,7 +115,10 @@ export class BookingRecordDto {
   @ApiProperty() booking_id!: string;
   @ApiProperty() owner_id!: string;
   @ApiProperty() pet_id!: string;
-  @ApiProperty() status!: string;
+  @ApiProperty({ enum: ['pending', 'confirmed', 'cancelled', 'expired'], example: 'pending', description: '"expired" means the 15-minute payment-proof-upload window passed with no proof uploaded and the slot was auto-released -- distinct from "cancelled" (a deliberate cancel, never silently reinstated). An "expired" booking is reinstated automatically if proof is uploaded late and the slot is still unclaimed.' })
+  status!: string;
+  @ApiPropertyOptional({ type: String, nullable: true, example: '2026-11-07T09:15:00.000Z', description: 'Deadline for uploading payment proof before this booking auto-expires. Null once proof has been uploaded (any outcome) or for bookings made before this field existed.' })
+  payment_deadline?: string | null;
   @ApiProperty() service_type_id!: number;
   @ApiProperty({ example: 'grooming' }) service_type!: string;
   @ApiProperty() pet_name!: string;

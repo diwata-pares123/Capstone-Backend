@@ -213,6 +213,124 @@ export class BookingService {
   // all, the ones that do only cover 1-2 days). So this can only
   // exclude an explicit day-off, never require proof of being
   // scheduled: a missing row means "unknown", not "not working".
+  // 15-minute payment-proof-upload window. GAP FIX: a pending booking used
+  // to block its exact slot forever (no expiry existed at all), which is
+  // real lost revenue -- a non-paying customer's abandoned slot stayed
+  // dead until someone manually cancelled it. Lazy-checked, no cron (same
+  // pattern as live-updates' 7-day purge) -- called right before a slot
+  // is checked/claimed, scoped to exactly that slot, not a sweep of the
+  // whole table. 'expired' is deliberately distinct from 'cancelled': a
+  // customer/staff who genuinely cancels should never be silently
+  // reinstated by a late proof upload, but an 'expired' one should be,
+  // if the slot is still unclaimed (see checkBookingForProofUpload below).
+  private async expireStaleBookingForSlot(adminClient: any, serviceTypeId: number, bookingDate: string, appointmentTime: string): Promise<void> {
+    await adminClient
+      .schema('booking')
+      .from('bookings')
+      .update({ status: 'expired', updated_at: new Date().toISOString() })
+      .eq('service_type_id', serviceTypeId)
+      .eq('booking_date', bookingDate)
+      .eq('appointment_time', appointmentTime)
+      .eq('status', 'pending')
+      .eq('payment_status', 'unpaid')
+      .lt('payment_deadline', new Date().toISOString());
+  }
+
+  // Same lazy-expire, scoped to a whole date+service_type instead of one
+  // exact time -- used by checkSlotAvailability, which checks every slot
+  // on a given day at once rather than one specific time.
+  private async expireStaleBookingsForDate(serviceTypeId: number, bookingDate: string): Promise<void> {
+    const adminClient = SupabaseFactory.createAdminClient();
+    await adminClient
+      .schema('booking')
+      .from('bookings')
+      .update({ status: 'expired', updated_at: new Date().toISOString() })
+      .eq('service_type_id', serviceTypeId)
+      .eq('booking_date', bookingDate)
+      .eq('status', 'pending')
+      .eq('payment_status', 'unpaid')
+      .lt('payment_deadline', new Date().toISOString());
+  }
+
+  // GAP FIX companion: the proof-upload path (see payments.controller.ts's
+  // uploadProof, chained from the gateway before billingClient) needs to
+  // decide what happens when a Pet Owner uploads proof for a booking that
+  // already expired. Three real outcomes, no new FE needed for any of
+  // them -- see CLAUDE.md-style reasoning in the handoff: (1) still
+  // 'pending'/other -- nothing to do, proceed normally; (2) 'expired' and
+  // the slot is still unclaimed -- silently reinstate, the proof upload
+  // then proceeds as if nothing happened; (3) 'expired' (or genuinely
+  // 'cancelled') and the slot was reclaimed by a different active booking
+  // -- reject with a clear message, Pet Owner self-serves a new booking
+  // through the existing booking form, no reschedule feature needed.
+  async checkBookingForProofUpload(payload: { bookingId: string }): Promise<void> {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data: booking, error } = await adminClient
+      .schema('booking')
+      .from('bookings')
+      .select('booking_id, status, service_type_id, booking_date, appointment_time')
+      .eq('booking_id', payload.bookingId)
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!booking) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+
+    if (booking.status === 'cancelled') {
+      throw new RpcException({ statusCode: 409, message: 'This booking has been cancelled and can no longer accept payment proof.' });
+    }
+
+    // GAP FIX (caught live, before shipping -- not a stale-test issue):
+    // originally only cleared payment_deadline inside the 'expired' branch
+    // below. That left a worse, silent bug for the NORMAL on-time case
+    // too: payment_status stays 'unpaid' until staff actually
+    // approves/rejects (flipReferencePaymentStatus only runs then), so a
+    // booking that got real proof uploaded well within the 15 minutes
+    // could still get auto-expired later if staff simply took longer than
+    // the remaining window to review it -- punishing a customer who did
+    // everything right. Clearing the deadline here, unconditionally, the
+    // moment proof is accepted for upload (any status except a hard
+    // reject), closes both paths with one fix: it permanently exempts
+    // this booking from every expire check above and in
+    // checkSlotAvailability/getMyBookings (all three compare
+    // payment_deadline with .lt(), which is never true against NULL).
+    if (booking.status !== 'expired') {
+      const { error: clearError } = await adminClient
+        .schema('booking')
+        .from('bookings')
+        .update({ payment_deadline: null })
+        .eq('booking_id', booking.booking_id);
+      if (clearError) throw new RpcException(clearError.message);
+      return; // pending/confirmed/etc., on time -- nothing else to do
+    }
+
+    const { data: conflict, error: conflictError } = await adminClient
+      .schema('booking')
+      .from('bookings')
+      .select('booking_id')
+      .eq('service_type_id', booking.service_type_id)
+      .eq('booking_date', booking.booking_date)
+      .eq('appointment_time', booking.appointment_time)
+      .in('status', ['pending', 'confirmed', 'in_progress'])
+      .neq('booking_id', booking.booking_id)
+      .maybeSingle();
+    if (conflictError) throw new RpcException(conflictError.message);
+
+    if (conflict) {
+      throw new RpcException({
+        statusCode: 409,
+        message: 'This time slot is no longer available (the reservation window passed and someone else booked it). Please submit a new booking.',
+      });
+    }
+
+    // Slot still unclaimed -- reinstate silently and clear the deadline in
+    // the same write, the proof upload proceeds normally right after this.
+    const { error: reinstateError } = await adminClient
+      .schema('booking')
+      .from('bookings')
+      .update({ status: 'pending', payment_deadline: null, updated_at: new Date().toISOString() })
+      .eq('booking_id', booking.booking_id);
+    if (reinstateError) throw new RpcException(reinstateError.message);
+  }
+
   private async assignBalancedStaff(adminClient: any, serviceTypeId: number, bookingDate: string): Promise<string | null> {
     const specialization = BookingService.SPECIALIZATION_BY_SERVICE_TYPE[serviceTypeId];
     if (!specialization) return null;
@@ -435,6 +553,13 @@ export class BookingService {
 
     const BUSINESS_HOUR_SLOTS = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
     const serviceTypeId = BookingService.SERVICE_TYPE_IDS[payload.serviceType] || 1;
+
+    // GAP FIX: companion to expireStaleBookingForSlot in createPendingBooking
+    // -- without this, a slot this check still shows as blocked (payment
+    // window already passed, status still 'pending') would look taken on
+    // the calendar even though a new booking attempt would actually
+    // succeed. Scoped to this date+service_type only, not a table sweep.
+    await this.expireStaleBookingsForDate(serviceTypeId, payload.date);
 
     const [{ data, error }, { data: blocks, error: blocksError }] = await Promise.all([
       client
@@ -687,6 +812,15 @@ export class BookingService {
     // 3. Insert using Candice's exact column names and strictly lowercase status
     const resolvedServiceTypeId = serviceTypeMap[service_type] || 1; // Maps string to INT
 
+    // Admin client created here (not after the insert, where it used to be
+    // declared) specifically so expireStaleBookingForSlot can run first --
+    // a stale, unpaid, expired-in-all-but-name pending booking for this
+    // exact slot must be flipped to 'expired' before the unique-slot check
+    // below runs, or a genuinely new customer would still hit the same
+    // false 409 the partial-index fix above was meant to close.
+    const adminClient = SupabaseFactory.createAdminClient();
+    await this.expireStaleBookingForSlot(adminClient, resolvedServiceTypeId, bookingData.booking_date, time_slot);
+
     // GAP FIX: every booking now collects a fixed reservation fee
     // upfront, same amount every time — set here, server-side, never
     // trusted from the client (bookingData's total_price is still
@@ -701,6 +835,9 @@ export class BookingService {
         status: 'pending', // DB constraint requires lowercase
         service_type_id: resolvedServiceTypeId,
         appointment_time: time_slot, // Maps 'time_slot' to 'appointment_time'
+        // New: 15-minute payment-proof-upload window (see
+        // expireStaleBookingForSlot/checkBookingForProofUpload).
+        payment_deadline: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
         ...bookingData,
         // GAP FIX: these 5 were destructured out above only to compute
         // pricing, then silently discarded -- no booking's actual
@@ -744,7 +881,7 @@ export class BookingService {
     // submitting Pet Owner's own session has (or should have) RLS rights
     // to do. Never blocks booking creation — a failed/null assignment just
     // leaves assigned_staff_id null, same as if this feature didn't exist.
-    const adminClient = SupabaseFactory.createAdminClient();
+    // (adminClient already created above, before expireStaleBookingForSlot.)
     const assignedStaffId = await this.assignBalancedStaff(adminClient, resolvedServiceTypeId, data.booking_date);
     if (assignedStaffId) {
       await adminClient
@@ -764,7 +901,20 @@ export class BookingService {
     return {
       success: true,
       booking_id: data.booking_id,
-      status: 'Pending',
+      // GAP FIX: was hardcoded 'Pending' (capitalized) -- every other
+      // endpoint (getMyBookings/getBookingList, and the DB itself) uses
+      // lowercase status values. Confirmed no FE caller matches on this
+      // exact string (ServiceBookingPage.jsx only reads success/booking_id/
+      // unpriced_addons/message), so this is a safe consistency fix, not a
+      // contract break.
+      status: 'pending',
+      // GAP FIX: this response never carried payment_deadline at all, so the
+      // FE's planned 15-minute countdown/expired banner (see getMyBookings'
+      // own "countdown/expired-state banner" comment) had no way to start
+      // timing immediately after booking creation without an extra
+      // GET /booking/my-bookings round-trip. data.payment_deadline is the
+      // same column getMyBookings/getBookingList already read back out.
+      payment_deadline: data.payment_deadline,
       message: 'Booking request submitted.',
       total_price: pricing.total_price,
       // GAP FIX: surfaces any selected add-on that has no fixed price
@@ -919,6 +1069,22 @@ export class BookingService {
 
     const authUser = await verifySupabaseUserRpc(client);
     const ownerId = authUser.id || payload.ownerId;
+
+    // GAP FIX: companion to expireStaleBookingForSlot -- without this, My
+    // Bookings could still show "Pending" on a booking whose payment
+    // window already passed, so the countdown/expired-state banner FE
+    // shows here would never reflect reality until something else (a new
+    // booking attempt on that same slot) happened to trigger the expiry
+    // first. Scoped to this one owner's own bookings, not a table sweep.
+    const adminClientForExpiry = SupabaseFactory.createAdminClient();
+    await adminClientForExpiry
+      .schema('booking')
+      .from('bookings')
+      .update({ status: 'expired', updated_at: new Date().toISOString() })
+      .eq('owner_id', ownerId)
+      .eq('status', 'pending')
+      .eq('payment_status', 'unpaid')
+      .lt('payment_deadline', new Date().toISOString());
 
     // "Today" in Asia/Manila (UTC+8) — this business operates there regardless
     // of where the request originates.

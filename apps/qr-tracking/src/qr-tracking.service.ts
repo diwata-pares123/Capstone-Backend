@@ -1094,6 +1094,79 @@ export class QrTrackingService {
     };
   }
 
+  // GAP FIX: companion to getSlaCompliance above, but a different metric,
+  // not an extension of it -- that one measures check-in timeliness
+  // per-service-request. This measures, per booking, whether the one
+  // real "update" (photo) step every routine generates was ever actually
+  // fulfilled with a real Live Update, now that setRoutineCompletion
+  // enforces it going forward. A booking never checked in has no routine
+  // in progress at all, so (same reasoning as getSlaCompliance's "Never
+  // checked in" case) it's excluded here rather than counted as a breach
+  // of a task that was never reachable.
+  async getPhotoTaskCompliance(payload: { token: string; month: string; year: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const yearNum = Number.parseInt(payload.year, 10);
+    const monthNum = Number.parseInt(payload.month, 10);
+    const startDate = new Date(yearNum, monthNum - 1, 1).toISOString();
+    const endDate = new Date(yearNum, monthNum, 0, 23, 59, 59, 999).toISOString();
+
+    const { data: requests, error } = await client
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('request_id, booking_id, pet_id')
+      .gte('created_at', startDate)
+      .lte('created_at', endDate)
+      .not('check_in_timestamp', 'is', null);
+    if (error) throw new RpcException(error.message);
+
+    const checkedInRequests = requests || [];
+    const bookingIds = [...new Set(checkedInRequests.map((r: any) => r.booking_id).filter(Boolean))];
+
+    const liveUpdateBookingIds = new Set<string>();
+    if (bookingIds.length > 0) {
+      const { data: updates, error: updatesError } = await client
+        .schema('qr_tracking')
+        .from('live_updates')
+        .select('booking_id')
+        .in('booking_id', bookingIds);
+      if (updatesError) throw new RpcException(updatesError.message);
+      (updates || []).forEach((u: any) => liveUpdateBookingIds.add(u.booking_id));
+    }
+
+    const petMap = new Map();
+    const allPetIds = [...new Set(checkedInRequests.map((r: any) => r.pet_id))];
+    if (allPetIds.length > 0) {
+      const { data: pets } = await client.schema('core').from('pets').select('pet_id, name').in('pet_id', allPetIds);
+      (pets || []).forEach((p: any) => petMap.set(p.pet_id, p.name));
+    }
+
+    let met = 0;
+    let breached = 0;
+    const breachedData: any[] = [];
+    checkedInRequests.forEach((req: any) => {
+      if (liveUpdateBookingIds.has(req.booking_id)) {
+        met++;
+      } else {
+        breached++;
+        breachedData.push({ booking_id: req.booking_id, pet_name: petMap.get(req.pet_id), breach_reason: 'No Live Update photo sent for this booking' });
+      }
+    });
+
+    const total = met + breached;
+    const complianceRate = total === 0 ? 100 : (met / total) * 100;
+
+    return {
+      success: true,
+      period: `${payload.month}/${payload.year}`,
+      total_bookings: total,
+      photo_task_met_count: met,
+      photo_task_breached_count: breached,
+      compliance_rate_percentage: Number.parseFloat(complianceRate.toFixed(1)),
+      data: breachedData
+    };
+  }
+
   async getExecutiveDashboard(payload: { token: string; roleId?: number; month: string; year: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     // GAP FIX: confirmed live — billing.invoices, inventory.orders, and
@@ -1734,6 +1807,29 @@ export class QrTrackingService {
         .eq('step_key', step_key);
       if (error) throw new RpcException(error.message);
       return { success: true, data: null };
+    }
+
+    // GAP FIX: marking an 'update'-category step done used to be a plain
+    // checkbox with zero connection to the actual Live Updates feature --
+    // staff could check it off without ever sending the owner a real
+    // photo, making any SLA/compliance metric built on top of it
+    // meaningless (confirmed: ScheduleView.jsx's "Mark done" button is
+    // identical for every category, no gating). step_key's own format
+    // (`${category}-${n}`) is how the category is derived here -- no new
+    // field needed. Deliberately a simple existence check (does any real
+    // Live Update exist for this booking), not a strict per-step link --
+    // every routine only ever generates one 'update' step per booking, so
+    // there's nothing to game across steps within the same booking.
+    if (step_key.startsWith('update-')) {
+      const { count, error: liveUpdateCheckError } = await client
+        .schema('qr_tracking')
+        .from('live_updates')
+        .select('update_id', { count: 'exact', head: true })
+        .eq('booking_id', booking_id);
+      if (liveUpdateCheckError) throw new RpcException(liveUpdateCheckError.message);
+      if (!count) {
+        throw new RpcException({ statusCode: 400, message: 'Send a Live Update photo for this booking before marking this step done.' });
+      }
     }
 
     const { data, error } = await client

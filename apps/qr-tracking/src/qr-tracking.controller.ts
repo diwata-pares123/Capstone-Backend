@@ -29,6 +29,11 @@ export class QrTrackingController {
     return this.qrTrackingService.getSlaCompliance(data);
   }
 
+  @MessagePattern({ cmd: 'get_photo_task_compliance' })
+  async getPhotoTaskCompliance(@Payload() data: { token: string; month: string; year: string }) {
+    return this.qrTrackingService.getPhotoTaskCompliance(data);
+  }
+
   @MessagePattern({ cmd: 'get_executive_dashboard' })
   async getExecutiveDashboard(@Payload() data: { token: string; roleId?: number; month: string; year: string }) {
     return this.qrTrackingService.getExecutiveDashboard(data);

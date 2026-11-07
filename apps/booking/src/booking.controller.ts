@@ -6,6 +6,12 @@ import { BookingService } from './booking.service';
 export class BookingController {
   constructor(private readonly bookingService: BookingService) {}
 
+  @MessagePattern({ cmd: 'check_booking_for_proof_upload' })
+  async handleCheckBookingForProofUpload(@Payload() data: { bookingId: string }) {
+    await this.bookingService.checkBookingForProofUpload(data);
+    return { success: true };
+  }
+
   // --- SPRINT 2 ---
   @MessagePattern({ cmd: 'submit_waiver' })
   async handleSubmitWaiver(

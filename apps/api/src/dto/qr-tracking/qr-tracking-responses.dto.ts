@@ -258,6 +258,22 @@ export class GetSlaComplianceResponseDto {
   @ApiProperty({ type: [SlaBreachItemDto] }) data!: SlaBreachItemDto[];
 }
 
+export class PhotoTaskBreachItemDto {
+  @ApiProperty() booking_id!: string;
+  @ApiPropertyOptional() pet_name?: string;
+  @ApiProperty() breach_reason!: string;
+}
+
+export class GetPhotoTaskComplianceResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() period!: string;
+  @ApiProperty() total_bookings!: number;
+  @ApiProperty() photo_task_met_count!: number;
+  @ApiProperty() photo_task_breached_count!: number;
+  @ApiProperty() compliance_rate_percentage!: number;
+  @ApiProperty({ type: [PhotoTaskBreachItemDto] }) data!: PhotoTaskBreachItemDto[];
+}
+
 export class ExecutiveOverviewDto {
   @ApiProperty() total_active_pets_today!: number;
   @ApiProperty() average_customer_rating!: number;
