@@ -1050,6 +1050,39 @@ export class BookingService {
     };
   }
 
+  // New: batched sibling of getBookingDetail above, added for the tiered
+  // photo-task notification trigger (gateway-orchestrated from
+  // GET /facility/routine-completions, same cross-service pattern as
+  // checkBookingForProofUpload/payments.controller.ts). qr-tracking owns
+  // buildRoutineSteps and the notification tables but has none of these
+  // fields itself -- no microservice-to-microservice calls, so the gateway
+  // fetches this first and passes it along. Same RLS-only scoping as
+  // getBookingDetail -- the caller's own token already limits this to
+  // bookings they can see (Attendant/Groomer RLS scopes to their own
+  // assigned bookings), no separate ownership check needed.
+  async getBookingFieldsForRoutine(payload: { token: string; bookingIds: string[] }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const rows = await this.fetchChunked(
+      () => client.schema('booking').from('bookings'),
+      'booking_id',
+      payload.bookingIds,
+      'booking_id, service_type_id, type_option, add_on_keys, appointment_time, booking_date, assigned_staff_id',
+    );
+
+    return {
+      success: true,
+      data: rows.map((b: any) => ({
+        booking_id: b.booking_id,
+        service_type: BookingService.SERVICE_TYPE_NAMES[b.service_type_id] || String(b.service_type_id),
+        type_option: b.type_option,
+        add_on_keys: b.add_on_keys || [],
+        appointment_time: b.appointment_time,
+        booking_date: b.booking_date,
+        assigned_staff_id: b.assigned_staff_id,
+      })),
+    };
+  }
+
   // GAP FIX: Pet Owner's own bookings (getBookingList above is staff-only,
   // no owner_id filter). Real status values only ('pending'/'confirmed'/
   // 'cancelled') — no invented FE labels like "Upcoming"/"Checked Out".
@@ -1150,16 +1183,43 @@ export class BookingService {
   async executeConfirmationWorkflow(token: string, bookingId: string) {
     const client = SupabaseFactory.createUserClient(token);
 
-    // 1. Update Booking to Confirmed (lowercase for DB constraint)
+    // GAP FIX: this used to be a totally unguarded update -- no .eq('status', ...)
+    // at all -- so confirming an 'expired' (or even 'cancelled') booking
+    // silently succeeded: it flipped straight back to 'confirmed', fired the
+    // real ITIL service-request trigger, and sent the customer a "Your
+    // Booking is Confirmed!" email, with zero acknowledgment it had expired.
+    // 'expired' is only ever meant to be reinstated through the deliberate
+    // late-proof-upload path (checkBookingForProofUpload above), never
+    // silently via Confirm. Scoping the update itself to status='pending'
+    // (not a separate check-then-update) closes the race the same way the
+    // partial unique index already does for createPendingBooking -- the DB
+    // either flips a genuinely-pending row, or matches nothing at all.
+    // .maybeSingle() + explicit null check, not .single(), so a wrong status
+    // surfaces as a clear 409 instead of the opaque "Cannot coerce the
+    // result to a single JSON object" crash.
     const { data: bookingUpdate, error: bookingError } = await client
       .schema('booking')
       .from('bookings')
-      .update({ status: 'confirmed' }) 
+      .update({ status: 'confirmed' })
       .eq('booking_id', bookingId)
+      .eq('status', 'pending')
       .select()
-      .single();
+      .maybeSingle();
 
-    if (bookingError) throw new RpcException(bookingError.message);
+    if (bookingError) {
+      if (bookingError.code === '23505' && bookingError.message?.includes('unique_booking_slot')) {
+        throw new RpcException({ statusCode: 409, message: 'This time slot is no longer available -- another active booking already claimed it.' });
+      }
+      throw new RpcException(bookingError.message);
+    }
+    if (!bookingUpdate) {
+      const { data: current } = await client.schema('booking').from('bookings').select('status').eq('booking_id', bookingId).maybeSingle();
+      if (!current) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+      throw new RpcException({
+        statusCode: 409,
+        message: `This booking can't be confirmed -- its status is '${current.status}', not 'pending'.${current.status === 'expired' ? ' An expired booking is only reinstated by the customer uploading payment proof, not by confirming it directly.' : ''}`,
+      });
+    }
 
     // 2. ITIL 4 TRIGGER: A Postgres trigger (trigger_create_service_request_on_confirm,
     // firing on booking.bookings UPDATE) already auto-creates the Service Request stub

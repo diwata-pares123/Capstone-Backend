@@ -110,7 +110,26 @@ export class FacilityGatewayController {
   @ApiResponse({ status: 200, type: ListRoutineCompletionsResponseDto })
   async listRoutineCompletions(@Request() req: any, @Query('booking_ids') bookingIdsParam: string) {
     const bookingIds = (bookingIdsParam || '').split(',').map((s) => s.trim()).filter(Boolean);
-    return this.qrClient.send({ cmd: 'list_routine_completions' }, { token: req.user.access_token, bookingIds });
+
+    // GAP FIX: tiered photo-task nudge/escalation notifications. qr-tracking
+    // owns buildRoutineSteps and the notification tables but has none of
+    // service_type/type_option/add_on_keys/appointment_time/booking_date/
+    // assigned_staff_id itself -- no microservice-to-microservice calls, so
+    // the gateway fetches it from booking-service first and passes it
+    // along. A failure here must never break the actual completions fetch
+    // below (ScheduleView.jsx's core polling loop) -- the notification
+    // side effect is strictly best-effort.
+    let bookingMeta: any[] | undefined;
+    try {
+      const fieldsResult: any = await firstValueFrom(
+        this.bookingClient.send({ cmd: 'get_booking_fields_for_routine' }, { token: req.user.access_token, bookingIds }),
+      );
+      bookingMeta = fieldsResult?.data;
+    } catch {
+      bookingMeta = undefined;
+    }
+
+    return this.qrClient.send({ cmd: 'list_routine_completions' }, { token: req.user.access_token, bookingIds, bookingMeta });
   }
 
   @Post('routine-completions')

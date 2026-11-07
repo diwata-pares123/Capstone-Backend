@@ -1763,7 +1763,24 @@ export class QrTrackingService {
   // a future change to a booking's routine composition can't silently
   // point an old completion at the wrong step.
   // =====================================
-  async listRoutineCompletions(payload: { token: string; bookingIds: string[] }) {
+  async listRoutineCompletions(payload: {
+    token: string;
+    bookingIds: string[];
+    // GAP FIX: optional -- only the gateway's GET /facility/routine-completions
+    // supplies this (fetched from booking-service first, see
+    // getBookingFieldsForRoutine/facility.controller.ts). Any other/older
+    // caller still works exactly as before, just without the notification
+    // side effect below.
+    bookingMeta?: Array<{
+      booking_id: string;
+      service_type: string;
+      type_option: string | null;
+      add_on_keys: string[];
+      appointment_time: string;
+      booking_date: string;
+      assigned_staff_id: string | null;
+    }>;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const { data, error } = await client
       .schema('qr_tracking')
@@ -1782,6 +1799,15 @@ export class QrTrackingService {
       staffMap = new Map((staff || []).map((s: any) => [s.user_id, s.name]));
     }
 
+    // GAP FIX: tiered photo-task nudge/escalation. Lazy-checked here, same
+    // pattern as the booking payment-deadline expiry checks -- fires
+    // exactly when staff are actively viewing their schedule (ScheduleView.jsx
+    // polls this endpoint every 30s, no websockets/cron in this project),
+    // not on a background sweep.
+    if (payload.bookingMeta && payload.bookingMeta.length > 0) {
+      await this.checkPhotoTaskDeadlines(client, payload.bookingMeta);
+    }
+
     return {
       success: true,
       data: rows.map((r: any) => ({
@@ -1791,6 +1817,98 @@ export class QrTrackingService {
         at: r.completed_at,
       })),
     };
+  }
+
+  // GAP FIX companion: 10 minutes before the booking's one 'update' step's
+  // own scheduled clock time (computed the exact same way
+  // buildRoutineSteps/getRoutineTaxonomy already do -- real per-service-type
+  // offsets from appointment_time, not a flat timer since check-in) ->
+  // nudge the assigned staff's own specialization audience. 10 minutes
+  // after, if still no real Live Update -> also escalate to front desk.
+  // Excludes bookings never checked in -- same reasoning as
+  // getPhotoTaskCompliance above: no routine is actually in progress yet,
+  // so there's nothing to be late on. No new table for dedup: each tier
+  // gets a deterministic title embedding the booking_id, checked for an
+  // existing match before inserting (see ensureNotificationOnce below).
+  private async checkPhotoTaskDeadlines(
+    client: any,
+    bookingMeta: Array<{
+      booking_id: string;
+      service_type: string;
+      type_option: string | null;
+      add_on_keys: string[];
+      appointment_time: string;
+      booking_date: string;
+      assigned_staff_id: string | null;
+    }>,
+  ): Promise<void> {
+    const bookingIds = bookingMeta.map((b) => b.booking_id);
+
+    const [{ data: updates, error: updatesError }, { data: requests, error: requestsError }] = await Promise.all([
+      client.schema('qr_tracking').from('live_updates').select('booking_id').in('booking_id', bookingIds),
+      client.schema('qr_tracking').from('service_requests').select('booking_id, check_in_timestamp').in('booking_id', bookingIds),
+    ]);
+    if (updatesError) throw new RpcException(updatesError.message);
+    if (requestsError) throw new RpcException(requestsError.message);
+
+    const doneBookingIds = new Set((updates || []).map((u: any) => u.booking_id));
+    const checkedInBookingIds = new Set((requests || []).filter((r: any) => r.check_in_timestamp).map((r: any) => r.booking_id));
+
+    const now = Date.now();
+    const tenMin = 10 * 60 * 1000;
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    for (const meta of bookingMeta) {
+      if (doneBookingIds.has(meta.booking_id)) continue;
+      if (!checkedInBookingIds.has(meta.booking_id)) continue;
+      if (!meta.assigned_staff_id) continue;
+
+      const match = /^(\d{1,2}):(\d{2})/.exec(String(meta.appointment_time || ''));
+      const startMinutes = match ? Number(match[1]) * 60 + Number(match[2]) : 0;
+      const steps = QrTrackingService.buildRoutineSteps(meta.service_type, startMinutes, null, meta.type_option, meta.add_on_keys);
+      const updateStep: any = steps.find((s: any) => s.category === 'update');
+      if (!updateStep) continue;
+
+      // Manila (UTC+8) midnight of booking_date -- same business-timezone
+      // convention as booking.service.ts's getMyBookings "todayManila" calc.
+      const manilaMidnight = new Date(`${meta.booking_date}T00:00:00+08:00`).getTime();
+      const scheduledTime = manilaMidnight + updateStep.start * 60 * 1000;
+
+      let tier: 'near' | 'late' | null = null;
+      if (now >= scheduledTime + tenMin) tier = 'late';
+      else if (now >= scheduledTime - tenMin) tier = 'near';
+      if (!tier) continue;
+
+      const { data: staff } = await adminClient.schema('core').from('users').select('specialization').eq('user_id', meta.assigned_staff_id).maybeSingle();
+      const staffAudience = staff?.specialization === 'groomer' ? 'pet_groomer' : 'pet_attendant';
+      const dueClock = QrTrackingService.formatRoutineClock(updateStep.start);
+
+      await this.ensureNotificationOnce(
+        adminClient,
+        staffAudience,
+        `Photo update due soon — booking ${meta.booking_id}`,
+        `Send the owner a Live Update photo soon — it's due around ${dueClock}.`,
+      );
+      if (tier === 'late') {
+        const lateTitle = `Photo update overdue — booking ${meta.booking_id}`;
+        await this.ensureNotificationOnce(adminClient, staffAudience, lateTitle, `This booking's photo update is overdue (was due around ${dueClock}) and still hasn't been sent.`);
+        await this.ensureNotificationOnce(adminClient, 'frontdesk', lateTitle, `A staff member's photo update for this booking is overdue — was due around ${dueClock}.`);
+      }
+    }
+  }
+
+  private async ensureNotificationOnce(adminClient: any, audience: string, title: string, body: string): Promise<void> {
+    const { data: existing, error: existingError } = await adminClient
+      .schema('system')
+      .from('notifications')
+      .select('notification_id')
+      .eq('audience', audience)
+      .eq('title', title)
+      .maybeSingle();
+    if (existingError) throw new RpcException(existingError.message);
+    if (existing) return;
+
+    await this.createNotification({ audience, title, body });
   }
 
   async setRoutineCompletion(payload: { token: string; completion: { booking_id: string; step_key: string; done: boolean } }) {
