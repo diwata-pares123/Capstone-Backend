@@ -1,0 +1,51 @@
+name: Deploy to VM
+
+# Mini CI/CD: a test gate (CI) followed by an SSH-triggered redeploy (CD)
+# on the single VM. Replaces Render's managed per-service Deploy Hooks --
+# one SSH command redeploys the whole docker-compose.prod.yml stack at
+# once, since all 5 services already share one image/repo checkout.
+#
+# Secrets required (set in GitHub repo Settings -> Secrets and variables):
+#   VM_HOST        - the VM's IP or domain
+#   VM_USER        - the SSH user (non-root sudo user, not root)
+#   VM_SSH_KEY     - the private key matching the public key already
+#                    added to that user's ~/.ssh/authorized_keys on the VM
+#   VM_DEPLOY_PATH - absolute path to this repo's checkout on the VM
+#                    (e.g. /home/deploy/capstone-backend)
+
+on:
+  push:
+    branches: [test]
+  workflow_dispatch: {}
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run typecheck
+      # GAP: npm test isn't run here yet -- this repo's jest "integration"
+      # project needs a live Supabase + Docker stack (global-setup.js),
+      # which a bare GitHub-hosted runner doesn't have. Only confirmed-safe
+      # to run here is typecheck. Wiring real test execution into this gate
+      # is a separate follow-up, not something to fake by skipping it
+      # silently -- flagged here instead.
+
+  deploy:
+    needs: typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: SSH into the VM and redeploy
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USER }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          script: |
+            cd ${{ secrets.VM_DEPLOY_PATH }}
+            git pull
+            docker compose -f docker-compose.prod.yml up -d --build

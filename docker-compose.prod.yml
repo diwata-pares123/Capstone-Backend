@@ -1,0 +1,140 @@
+# Production compose, for the single-VM deployment -- separate file from
+# docker-compose.yml (local dev, bind-mounted source + webpack watch) so
+# neither setup interferes with the other. Uses Dockerfile.prod (compiled
+# dist/ + real node_modules, no source bind-mount) and real start:prod:*
+# scripts instead of nest start --watch. Only api-gateway publishes a port
+# to the host -- the 4 microservices stay reachable only from inside this
+# compose network, same "gateway is the sole entry point" rule the app
+# code already enforces, now also enforced at the network layer.
+networks:
+  # Created once, manually, on the VM before the first `docker compose up`
+  # here -- `docker network create shared_net` -- Compose never
+  # auto-creates a network marked `external`. This is what lets
+  # Capstone-AI's completely separate docker-compose project (its own
+  # default network otherwise) resolve `gateway_api` by plain container
+  # name, replacing the old host.docker.internal workaround.
+  shared_net:
+    external: true
+
+services:
+  api-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: gateway_api
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - QR_SERVICE_HOST=service_qr_tracking
+      - BOOKING_SERVICE_HOST=service_booking
+      - INVENTORY_SERVICE_HOST=service_inventory
+      - BILLING_SERVICE_HOST=service_billing
+    command: npm run start:prod:api
+    # Listed explicitly (not left to the implicit default) because naming
+    # even one network here makes Compose stop auto-joining `default` --
+    # it has to be included alongside shared_net, or api-gateway loses its
+    # existing TCP connectivity to the other 4 services below.
+    networks:
+      - default
+      - shared_net
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/api', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      - booking-service
+      - qr-tracking-service
+      - inventory-service
+      - billing-service
+
+  billing-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: service_billing
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+    command: npm run start:prod:billing-service
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(3004,'127.0.0.1').on('connect', s => { s.end(); process.exit(0); }).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  booking-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: service_booking
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+    command: npm run start:prod:booking
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(3001,'127.0.0.1').on('connect', s => { s.end(); process.exit(0); }).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  inventory-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: service_inventory
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+    command: npm run start:prod:inventory-service
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(3003,'127.0.0.1').on('connect', s => { s.end(); process.exit(0); }).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  qr-tracking-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+      args:
+        GITHUB_TOKEN: ${GITHUB_TOKEN}
+    container_name: service_qr_tracking
+    restart: unless-stopped
+    networks:
+      default:
+        aliases:
+          - service_qr
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+    command: npm run start:prod:qr-tracking
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(3002,'127.0.0.1').on('connect', s => { s.end(); process.exit(0); }).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

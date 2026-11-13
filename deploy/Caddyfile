@@ -1,0 +1,22 @@
+# Reverse proxy for the single-VM deployment. Caddy gets free, automatic
+# HTTPS (Let's Encrypt) for both domains with zero extra config -- this
+# is the "no Render" replacement for what Render would've given for free.
+#
+# Copy this file to /etc/caddy/Caddyfile on the VM (or wherever your
+# Caddy install reads from), replace both domains with the real ones once
+# DNS is pointed at the VM's IP, then `sudo systemctl reload caddy`.
+#
+# Only api-gateway (port 3000) is proxied here -- the 4 microservices stay
+# internal-only, never exposed to the host's public ports at all, enforced
+# by docker-compose.prod.yml not publishing them.
+
+api.yourdomain.com {
+	reverse_proxy localhost:3000
+}
+
+# Capstone-AI, once that repo is also cloned onto this same VM (separate
+# docker-compose project, shared Docker network -- see its own deploy
+# notes). Remove this block if Capstone-AI isn't deployed here yet.
+ai.yourdomain.com {
+	reverse_proxy localhost:8000
+}

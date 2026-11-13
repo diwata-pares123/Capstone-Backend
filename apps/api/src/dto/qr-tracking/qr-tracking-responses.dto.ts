@@ -132,6 +132,19 @@ export class CheckOutKennelResponseDto {
   @ApiProperty() message!: string;
 }
 
+export class CheckOutBulkResultItemDto {
+  @ApiProperty() kennel_id!: string;
+  @ApiProperty() success!: boolean;
+  @ApiProperty() message!: string;
+}
+
+export class CheckOutBulkResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() released_count!: number;
+  @ApiProperty() failed_count!: number;
+  @ApiProperty({ type: [CheckOutBulkResultItemDto] }) results!: CheckOutBulkResultItemDto[];
+}
+
 export class GetKennelListResponseDto {
   // GAP FIX: unlike every other endpoint in this controller, the service
   // method returns buildPaginatedResponse(...) directly with no `success`

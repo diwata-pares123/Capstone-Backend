@@ -85,6 +85,11 @@ export class QrTrackingController {
     return this.qrTrackingService.checkOutKennel(data);
   }
 
+  @MessagePattern({ cmd: 'check_out_kennel_bulk' })
+  async checkOutKennelBulk(@Payload() data: { token: string; kennel_ids: string[] }) {
+    return this.qrTrackingService.checkOutKennelBulk(data);
+  }
+
   @MessagePattern({ cmd: 'get_kennel_list' })
   async getKennelList(@Payload() data: { token: string; status?: string; page?: string; pageSize?: string }) {
     return this.qrTrackingService.getKennelList(data);

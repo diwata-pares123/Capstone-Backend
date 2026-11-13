@@ -506,6 +506,83 @@ export class QrTrackingService {
     return { success: true, kennel_id: payload.kennel_id, message: 'Kennel checked out and released.' };
   }
 
+  // GAP FIX: clearing N stuck kennels previously required N sequential
+  // single check-out calls -- confirmed this is a real, not hypothetical,
+  // problem: a shared test environment went down after accumulated test
+  // check-ins exhausted all 23 real kennels with no way to clear them
+  // except one at a time. Admin-only (Business Owner), best-effort per
+  // kennel: one already-available or not-found id in the batch doesn't
+  // abort the rest, since the whole point is clearing a pile of
+  // mixed-state stuck kennels in a single call. Same release logic as
+  // checkOutKennel above, just looped with per-item error capture
+  // instead of throwing on the first problem.
+  async checkOutKennelBulk(payload: { token: string; kennel_ids: string[] }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const results: Array<{ kennel_id: string; success: boolean; message: string }> = [];
+
+    for (const kennelId of payload.kennel_ids) {
+      const { data: kennel, error: kennelError } = await client
+        .schema('core')
+        .from('kennels')
+        .select('kennel_id, status, current_pet_id')
+        .eq('kennel_id', kennelId)
+        .maybeSingle();
+
+      if (kennelError) {
+        results.push({ kennel_id: kennelId, success: false, message: kennelError.message });
+        continue;
+      }
+      if (!kennel) {
+        results.push({ kennel_id: kennelId, success: false, message: 'Kennel not found.' });
+        continue;
+      }
+      if (kennel.status !== 'occupied' || !kennel.current_pet_id) {
+        results.push({ kennel_id: kennelId, success: false, message: 'Not currently occupied -- nothing to check out.' });
+        continue;
+      }
+
+      const { error: releaseError } = await client
+        .schema('core')
+        .from('kennels')
+        .update({ status: 'available', current_pet_id: null })
+        .eq('kennel_id', kennelId);
+
+      if (releaseError) {
+        results.push({ kennel_id: kennelId, success: false, message: releaseError.message });
+        continue;
+      }
+
+      // Same best-effort service_request close-out as the single checkout
+      // above -- the kennel is already released regardless of this match.
+      const { data: request } = await client
+        .schema('qr_tracking')
+        .from('service_requests')
+        .select('request_id')
+        .eq('kennel_id', kennelId)
+        .is('check_out_timestamp', null)
+        .order('check_in_timestamp', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (request) {
+        await client
+          .schema('qr_tracking')
+          .from('service_requests')
+          .update({ check_out_timestamp: new Date().toISOString(), status: 'completed' })
+          .eq('request_id', request.request_id);
+      }
+
+      results.push({ kennel_id: kennelId, success: true, message: 'Kennel checked out and released.' });
+    }
+
+    return {
+      success: true,
+      released_count: results.filter((r) => r.success).length,
+      failed_count: results.filter((r) => !r.success).length,
+      results,
+    };
+  }
+
   // GAP FIX: lists individual kennels (not just aggregate counts, which
   // booking.service.ts's checkKennelAvailability already provides) so staff
   // can find and release specific stuck-occupied kennels via checkOutKennel

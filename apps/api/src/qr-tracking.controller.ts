@@ -7,6 +7,7 @@ import { DailyActivityDto } from './dto/qr-tracking/daily-activity.dto';
 import { SlaComplianceDto } from './dto/qr-tracking/sla-compliance.dto';
 import { ExecutiveDashboardDto } from './dto/qr-tracking/executive-dashboard.dto';
 import { ScanKennelDto } from './dto/qr-tracking/scan-kennel.dto';
+import { CheckOutBulkDto } from './dto/qr-tracking/check-out-bulk.dto';
 import { LogActivityDto } from './dto/qr-tracking/log-activity.dto';
 import { UpdateStatusDto } from './dto/qr-tracking/update-status.dto';
 import { CreatePetDto } from './dto/qr-tracking/create-pet.dto';
@@ -31,6 +32,7 @@ import {
   LookupQrResponseDto,
   ProcessCheckInResponseDto,
   CheckOutKennelResponseDto,
+  CheckOutBulkResponseDto,
   GetKennelListResponseDto,
   GetAllPetsResponseDto,
   DeactivatePetResponseDto,
@@ -266,6 +268,20 @@ export class QrGatewayController {
   @ApiResponse({ status: 201, type: CheckOutKennelResponseDto })
   async checkOutKennel(@Request() req: any, @Body() body: ScanKennelDto) {
     return this.qrClient.send({ cmd: 'check_out_kennel' }, { token: req.user.access_token, kennel_id: body.kennel_id });
+  }
+
+  // GAP FIX: a real shared test environment went down after accumulated
+  // test check-ins exhausted all 23 real kennels with no way to clear them
+  // except N sequential calls to the single check-out above. Business
+  // Owner only -- this is ops/cleanup tooling (meant to be called directly,
+  // e.g. from a test-suite teardown script), not a Front Desk daily action,
+  // so it's deliberately narrower than check-out's own @Roles(1, 2).
+  @Post('tracking/check-out-bulk')
+  @Roles(1)
+  @ApiOperation({ summary: 'Business Owner only: release multiple kennels in one call. Best-effort per kennel -- an already-available or not-found id does not abort the rest of the batch.' })
+  @ApiResponse({ status: 201, type: CheckOutBulkResponseDto })
+  async checkOutKennelBulk(@Request() req: any, @Body() body: CheckOutBulkDto) {
+    return this.qrClient.send({ cmd: 'check_out_kennel_bulk' }, { token: req.user.access_token, kennel_ids: body.kennel_ids });
   }
 
   // GAP FIX: lists individual kennels (kennel_id, species, status), not

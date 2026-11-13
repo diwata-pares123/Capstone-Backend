@@ -1,0 +1,44 @@
+# Production build, multi-stage. Dockerfile.dev (npm run start:dev, webpack
+# watch mode) stays as-is for local development -- this is a separate file
+# so neither workflow interferes with the other. Same shared image for all
+# 5 apps as docker-compose.yml's dev setup: only the runtime Start Command
+# differs per service (see docker-compose.prod.yml / render.yaml).
+FROM node:22-alpine AS builder
+
+WORKDIR /app
+
+ARG GITHUB_TOKEN
+ENV GITHUB_TOKEN=$GITHUB_TOKEN
+
+COPY package*.json .npmrc tsconfig*.json nest-cli.json ./
+RUN npm install
+
+COPY . .
+
+# Builds every real app (api, booking, qr-tracking, inventory-service,
+# billing-service) + the one real shared lib (common) in one pass --
+# confirmed working after removing nest-cli.json's 3 stale/nonexistent
+# library entries (api-center, contracts, supabase -- template leftovers,
+# zero source ever imported them). Webpack bundles app code but
+# externalizes real npm packages (confirmed: @nestjs/*, @supabase/supabase-js,
+# resend, node:crypto still show up as require() calls in the output) --
+# node_modules has to ship too, not just dist/.
+RUN npm run build
+
+# Production deps only, separate from the builder's full install (which
+# included dev dependencies needed to run webpack/nest build itself).
+RUN npm ci --omit=dev
+
+FROM node:22-alpine
+
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/package*.json ./
+
+# Overridden per-service by docker-compose.prod.yml / render.yaml's start
+# command -- this default just lets the image run standalone for a quick
+# sanity check.
+CMD ["node", "dist/apps/api/main"]
