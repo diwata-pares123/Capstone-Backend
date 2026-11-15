@@ -8,12 +8,22 @@ name: Deploy to VM
 # once, since all 5 services already share one image/repo checkout.
 #
 # Secrets required (set in GitHub repo Settings -> Secrets and variables):
-#   VM_HOST        - the VM's IP or domain
-#   VM_USER        - the SSH user (non-root sudo user, not root)
-#   VM_SSH_KEY     - the private key matching the public key already
-#                    added to that user's ~/.ssh/authorized_keys on the VM
-#   VM_DEPLOY_PATH - absolute path to this repo's checkout on the VM
-#                    (e.g. /home/deploy/capstone-backend)
+#   VM_HOST          - the VM's IP or domain
+#   VM_USER          - the SSH user (non-root sudo user, not root)
+#   VM_SSH_KEY       - the private key matching the public key already
+#                      added to that user's ~/.ssh/authorized_keys on the VM
+#   VM_DEPLOY_PATH   - absolute path to this repo's checkout on the VM
+#                      (e.g. /home/deploy/capstone-backend)
+#   NPM_GITHUB_TOKEN - a PAT with read:packages for @implementsprint/sdk
+#                      (GitHub Packages). NOT the same as the automatic
+#                      secrets.GITHUB_TOKEN every workflow already gets --
+#                      that one is scoped to this repo only and can't read
+#                      a different org's private package. Confirmed live
+#                      (run #2): npm ci 401s on @implementsprint/sdk
+#                      without this. Same PAT value already used locally
+#                      for GITHUB_TOKEN in .env / Dockerfile.prod's build
+#                      arg -- .npmrc reads it via the same env var name,
+#                      just can't be STORED under that reserved name here.
 
 on:
   push:
@@ -23,6 +33,8 @@ on:
 jobs:
   typecheck:
     runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.NPM_GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
