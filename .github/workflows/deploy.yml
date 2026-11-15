@@ -1,4 +1,6 @@
 name: Deploy to VM
+# First real end-to-end pipeline test, 2026-11-15 -- confirms the gate ->
+# SSH -> rebuild chain actually fires, not just that the file is valid.
 
 # Mini CI/CD: a test gate (CI) followed by an SSH-triggered redeploy (CD)
 # on the single VM. Replaces Render's managed per-service Deploy Hooks --
