@@ -135,14 +135,36 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       throw new HttpException(authError?.message || 'Unauthorized', HttpStatus.UNAUTHORIZED);
     }
 
-    const { data: userData, error: dbError } = await this.adminClient
-      .schema('core')
-      .from('users')
-      .select('user_id, name, email, role_id, is_active, specialization')
-      .eq('user_id', authData.user.id)
-      .single();
+    // GAP FIX: a login immediately following that same account's own signup
+    // can race signup's core.users insert — admin.createUser() + the insert
+    // in createAccount() can take up to ~24s under supabase.factory.ts's
+    // retry/timeout logic, and this select ran in that window finds zero
+    // rows. Confirmed live: a freshly created account's core.users row only
+    // existed at the exact instant the very next login request for it
+    // arrived, producing this exact zero-row case. .maybeSingle() + one
+    // short bounded retry turns that race into a brief wait instead of an
+    // opaque 500 — same 2-attempt shape verifySupabaseUser already uses
+    // above for the same kind of transient condition.
+    let userData: { user_id: string; name: string; email: string; role_id: number; is_active: boolean; specialization: string | null } | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { data, error: dbError } = await this.adminClient
+        .schema('core')
+        .from('users')
+        .select('user_id, name, email, role_id, is_active, specialization')
+        .eq('user_id', authData.user.id)
+        .maybeSingle();
 
-    if (dbError) throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
+      if (dbError) throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
+
+      if (data) {
+        userData = data;
+        break;
+      }
+
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+
+    if (!userData) throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
     // GAP FIX: is_active did nothing before this — accounts.service's
     // "deactivate" only set the column, nothing ever read it. Checked
     // here (zero regression risk: every existing account already has
