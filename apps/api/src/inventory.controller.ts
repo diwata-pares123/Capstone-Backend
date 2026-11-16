@@ -146,8 +146,26 @@ export class InventoryGatewayController {
   // since they already have broader inventory access elsewhere.
   // =====================================
 
+  // GAP FIX: Attendant/Groomer (role 3) was never included here, even
+  // though AttendantInventoryView.jsx's requestRestock() (used by both
+  // roles via the isGroomer flag) calls POST directly from their own
+  // Inventory tab -- confirmed live, a real role-3 token got a real 403
+  // on POST. The FE swallows that failure (.catch(() => {})), so the
+  // request silently never saved and never reached Frontdesk/Manager/BO's
+  // Inventory pages, with zero visible error to the attendant. No
+  // deliberate-exclusion reasoning exists above (the only stated reason
+  // for the role set is Front Desk ownership + BO/Manager's existing
+  // broader access) -- role 3 simply wasn't in scope when this was built,
+  // same class of gap as the SOP checklist endpoints widened earlier.
+  // GET and DELETE widened too for the same reason POST was: confirmed via
+  // the FE source that Attendant/Groomer don't currently call either one
+  // directly (GET: nobody calls it standalone, the request status comes
+  // embedded in the inventory list fetch instead; DELETE: only
+  // FrontdeskInventoryPage.jsx calls it) -- but gating them differently
+  // from POST would silently break the moment either view starts calling
+  // them, for no benefit today.
   @Get(':item_id/purchase-request')
-  @Roles(1, 2, 5)
+  @Roles(1, 2, 3, 5)
   @ApiOperation({ summary: "Fetch an item's current purchase request, if any" })
   @ApiResponse({ status: 200, type: GetPurchaseRequestResponseDto })
   getPurchaseRequest(@Request() req: any, @Param('item_id') itemId: string) {
@@ -155,7 +173,7 @@ export class InventoryGatewayController {
   }
 
   @Post(':item_id/purchase-request')
-  @Roles(1, 2, 5)
+  @Roles(1, 2, 3, 5)
   @ApiOperation({ summary: 'Create or replace an item\'s purchase request (one active request per item)' })
   @ApiResponse({ status: 201, type: SavePurchaseRequestResponseDto })
   savePurchaseRequest(@Request() req: any, @Param('item_id') itemId: string, @Body() body: SavePurchaseRequestDto) {
@@ -163,7 +181,7 @@ export class InventoryGatewayController {
   }
 
   @Delete(':item_id/purchase-request')
-  @Roles(1, 2, 5)
+  @Roles(1, 2, 3, 5)
   @ApiOperation({ summary: "Clear an item's purchase request" })
   @ApiResponse({ status: 200, type: InventorySimpleMessageResponseDto })
   clearPurchaseRequest(@Request() req: any, @Param('item_id') itemId: string) {

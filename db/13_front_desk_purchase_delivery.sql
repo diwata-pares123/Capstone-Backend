@@ -53,8 +53,14 @@ ALTER TABLE inventory.delivery_slips ENABLE ROW LEVEL SECURITY;
 -- Business Owner, Front Desk, Manager — same role set as the broader
 -- inventory module's read access; no approval split, per explicit
 -- decision (Front Desk manages both ends itself).
+-- GAP FIX: widened to include role 3 (Attendant/Groomer) -- they file
+-- restock requests on their own Inventory tab (AttendantInventoryView.jsx)
+-- and were getting a real RLS rejection even after the gateway's own
+-- @Roles() gate was widened to match. delivery_slips deliberately stays
+-- Front Desk/Manager/BO only -- Attendant/Groomer request, they don't
+-- manage deliveries.
 CREATE POLICY "Staff manage purchase requests" ON inventory.purchase_requests
-  FOR ALL USING (core.get_user_role() IN (1, 2, 5));
+  FOR ALL USING (core.get_user_role() IN (1, 2, 3, 5));
 CREATE POLICY "Staff manage delivery slips" ON inventory.delivery_slips
   FOR ALL USING (core.get_user_role() IN (1, 2, 5));
 

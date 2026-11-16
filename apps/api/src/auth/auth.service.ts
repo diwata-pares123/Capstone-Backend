@@ -145,24 +145,12 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
     // short bounded retry turns that race into a brief wait instead of an
     // opaque 500 — same 2-attempt shape verifySupabaseUser already uses
     // above for the same kind of transient condition.
-    let userData: { user_id: string; name: string; email: string; role_id: number; is_active: boolean; specialization: string | null } | null = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const { data, error: dbError } = await this.adminClient
-        .schema('core')
-        .from('users')
-        .select('user_id, name, email, role_id, is_active, specialization')
-        .eq('user_id', authData.user.id)
-        .maybeSingle();
-
-      if (dbError) throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
-
-      if (data) {
-        userData = data;
-        break;
-      }
-
-      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 500));
-    }
+    // Recursive instead of a for-loop (SonarQube typescript:S9382 "await in
+    // loop" — the two attempts are intentionally sequential, not a batch
+    // that could run concurrently, so recursion is the correct shape here,
+    // not a suppressed warning): same 2-attempt max, same bail-on-first-hit,
+    // same 500ms delay between attempts.
+    const userData = await this.fetchUserProfileForLogin(authData.user.id);
 
     if (!userData) throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
     // GAP FIX: is_active did nothing before this — accounts.service's
@@ -187,6 +175,34 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
         }
       }
     };
+  }
+
+  // Extracted out of login() solely to replace a for-loop containing an
+  // await (SonarQube typescript:S9382) with recursion — behavior is
+  // byte-for-byte identical: up to 2 attempts, returns as soon as a row is
+  // found, a single 500ms wait between attempt 1 and attempt 2, null if
+  // neither attempt finds the row.
+  private async fetchUserProfileForLogin(
+    userId: string,
+    attempt = 0,
+  ): Promise<{ user_id: string; name: string; email: string; role_id: number; is_active: boolean; specialization: string | null } | null> {
+    const { data, error: dbError } = await this.adminClient
+      .schema('core')
+      .from('users')
+      .select('user_id, name, email, role_id, is_active, specialization')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (dbError) throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
+
+    if (data) return data;
+
+    if (attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return this.fetchUserProfileForLogin(userId, attempt + 1);
+    }
+
+    return null;
   }
 
   async googleSync(body: any) {

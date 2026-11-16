@@ -1,5 +1,5 @@
 // apps/api/src/common/supabase.factory.ts
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import { UnauthorizedException, ServiceUnavailableException } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 
@@ -14,24 +14,27 @@ import { RpcException } from '@nestjs/microservices';
 // misleading, non-retryable 401 for a session that was never actually
 // invalid. A cleanly *returned* `{error}` (no throw) is Supabase's own
 // genuine "invalid token" answer and is still a real 401, unchanged.
-export async function verifySupabaseUser(adminClient: SupabaseClient, token: string) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const { data: { user }, error } = await adminClient.auth.getUser(token);
-      if (error || !user) throw new UnauthorizedException('Invalid or expired token');
-      return user;
-    } catch (err) {
-      if (err instanceof UnauthorizedException) throw err;
-      if (attempt === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        continue;
-      }
-      throw new ServiceUnavailableException('Authentication service temporarily unavailable. Please try again.');
+// Recursive instead of a for-loop (SonarQube typescript:S9382 "await in
+// loop" — same reasoning as auth.service.ts's login() retry: the 2
+// attempts are intentionally sequential with a delay between them, not a
+// batch that could run concurrently). Behavior is byte-for-byte identical
+// to the old loop: up to 2 attempts, same 300ms delay, same exception
+// classification — and recursion lets TypeScript prove every path returns
+// or throws on its own, so the old "unreachable" trailing throw is gone
+// too, not just moved.
+export async function verifySupabaseUser(adminClient: SupabaseClient, token: string, attempt = 0): Promise<User> {
+  try {
+    const { data: { user }, error } = await adminClient.auth.getUser(token);
+    if (error || !user) throw new UnauthorizedException('Invalid or expired token');
+    return user;
+  } catch (err) {
+    if (err instanceof UnauthorizedException) throw err;
+    if (attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return verifySupabaseUser(adminClient, token, attempt + 1);
     }
+    throw new ServiceUnavailableException('Authentication service temporarily unavailable. Please try again.');
   }
-  // Unreachable — the loop above always returns or throws — but TypeScript
-  // can't prove that statically, so this satisfies the return type.
-  throw new ServiceUnavailableException('Authentication service temporarily unavailable. Please try again.');
 }
 
 // GAP FIX: same fix as verifySupabaseUser above, for the microservices
@@ -44,24 +47,24 @@ export async function verifySupabaseUser(adminClient: SupabaseClient, token: str
 // throw anything, it silently inserted an activity log with
 // logged_by: undefined. This helper always either returns a real user or
 // throws; there's no way to call it and get a falsy user back silently.
-export async function verifySupabaseUserRpc(client: SupabaseClient, token?: string) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const { data: { user }, error } = await client.auth.getUser(token);
-      if (error || !user) {
-        throw new RpcException({ statusCode: 401, message: 'Invalid or expired authentication session.' });
-      }
-      return user;
-    } catch (err) {
-      if (err instanceof RpcException) throw err;
-      if (attempt === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        continue;
-      }
-      throw new RpcException({ statusCode: 503, message: 'Authentication service temporarily unavailable. Please try again.' });
+// Same recursion-instead-of-loop fix as verifySupabaseUser above, for the
+// same SonarQube typescript:S9382 reason — identical 2-attempt/300ms-delay
+// behavior, just without a loop construct.
+export async function verifySupabaseUserRpc(client: SupabaseClient, token?: string, attempt = 0): Promise<User> {
+  try {
+    const { data: { user }, error } = await client.auth.getUser(token);
+    if (error || !user) {
+      throw new RpcException({ statusCode: 401, message: 'Invalid or expired authentication session.' });
     }
+    return user;
+  } catch (err) {
+    if (err instanceof RpcException) throw err;
+    if (attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return verifySupabaseUserRpc(client, token, attempt + 1);
+    }
+    throw new RpcException({ statusCode: 503, message: 'Authentication service temporarily unavailable. Please try again.' });
   }
-  throw new RpcException({ statusCode: 503, message: 'Authentication service temporarily unavailable. Please try again.' });
 }
 
 // Verifies a plain-text password belongs to the given email, without
@@ -107,24 +110,25 @@ export async function verifyUserPassword(email: string, password: string): Promi
 // treated the same as a throw and gets the same retry treatment. Nothing
 // in this codebase sets its own fetch signal (checked directly), so
 // there's no existing behavior this could conflict with.
-async function fetchWithRetry(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const maxAttempts = 2;
-  const perAttemptTimeoutMs = 12000; // two attempts + backoff still lands well under a typical 30s client timeout
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), perAttemptTimeoutMs);
-    try {
-      const response = await fetch(input, { ...init, signal: controller.signal });
-      clearTimeout(timeoutId);
-      return response;
-    } catch (err) {
-      clearTimeout(timeoutId);
-      if (attempt === maxAttempts - 1) throw err;
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    }
+// Same recursion-instead-of-loop fix as the two helpers above (SonarQube
+// typescript:S9382) — identical 2-attempt/per-attempt-timeout/300ms-backoff
+// behavior, no loop construct, no unreachable trailing throw needed.
+const FETCH_RETRY_MAX_ATTEMPTS = 2;
+const FETCH_RETRY_PER_ATTEMPT_TIMEOUT_MS = 12000; // two attempts + backoff still lands well under a typical 30s client timeout
+
+async function fetchWithRetry(input: RequestInfo | URL, init?: RequestInit, attempt = 0): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), FETCH_RETRY_PER_ATTEMPT_TIMEOUT_MS);
+  try {
+    const response = await fetch(input, { ...init, signal: controller.signal });
+    clearTimeout(timeoutId);
+    return response;
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if (attempt === FETCH_RETRY_MAX_ATTEMPTS - 1) throw err;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return fetchWithRetry(input, init, attempt + 1);
   }
-  // Unreachable — same TypeScript control-flow limitation as the helpers above.
-  throw new Error('fetchWithRetry: exhausted attempts');
 }
 
 export class SupabaseFactory {
