@@ -18,10 +18,18 @@ describe('Booking — staff list and my-bookings', () => {
       { headers: authHeader(po.accessToken) },
     );
 
-    // page_size set generously high — the list now defaults to page 1/20
-    // (see pagination.spec.ts), and this session has accumulated many
-    // real bookings sorted by appointment_time, not creation time.
-    const res = await api.get('/booking/manage/list', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
+    // GAP FIX (found live, first real CI run of this suite): page_size was
+    // set to 10000 assuming that's "generously high" enough to return
+    // everything, but getBookingList (booking.service.ts) deliberately
+    // caps page_size at 500 regardless of what's requested — a real,
+    // documented fix for a different bug (unbounded resolveNames .in()
+    // chunking). Against the real table (4,606+ rows, sorted by
+    // appointment_time, not creation time), a fresh booking with a random
+    // future date has no guaranteed spot in the first 500. Filtering by
+    // this exact booking's own date instead is deterministic regardless of
+    // total row count, and exercises the endpoint's real `date` filter
+    // rather than working around pagination.
+    const res = await api.get('/booking/manage/list', { params: { date: slot.date, page_size: 500 }, headers: authHeader(bo.accessToken) });
     expect(res.status).toBe(200);
     expect(res.data.bookings.some((b: any) => b.booking_id === submit.data.booking_id)).toBe(true);
   });
