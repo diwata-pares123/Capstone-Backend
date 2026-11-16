@@ -81,8 +81,24 @@ async function bootstrap() {
   // deployed domain is a .env change, not a code change — defaults to
   // the Capstone-Frontend Vite dev server (no server.port override in
   // its vite.config.js, so 5173 is Vite's real default, not a guess).
+  // GAP FIX: the FE's own CI (deploy-for-testing, e2e-smoke.yml) creates a
+  // real test deployment on every push, always at a fresh, randomly-
+  // generated capstone-frontend-prod-<hash>-pawsitive-pet-hotel.vercel.app
+  // URL -- confirmed live, no fixed string in FRONTEND_URL could ever
+  // match it. Allowing this one project's own Vercel preview pattern
+  // (not *.vercel.app broadly -- that would accept any Vercel-hosted
+  // site, not just this project's own test deployments) lets that CI's
+  // smoke tests reach this API the same way the real deployed site does.
+  const vercelPreviewPattern = /^https:\/\/capstone-frontend-prod-[a-z0-9]+-pawsitive-pet-hotel\.vercel\.app$/;
+  const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',');
   app.enableCors({
-    origin: (process.env.FRONTEND_URL || 'http://localhost:5173').split(','),
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin) || vercelPreviewPattern.test(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('Not allowed by CORS'));
+      }
+    },
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
   });
 
