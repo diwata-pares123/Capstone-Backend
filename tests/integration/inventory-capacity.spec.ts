@@ -143,7 +143,13 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
       const after = await api.get('/inventory', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
       const stockAfter = after.data.data.find((i: any) => i.item_id === itemId).stock_quantity;
       expect(stockAfter).toBe(stockBefore + 1);
-    });
+      // GAP FIX: 7 sequential real HTTP calls (register item, cart, checkout,
+      // two full-catalog fetches, cancel) -- same class of under-provisioned
+      // timeout already fixed the same way in kennel-checkout.spec.ts and
+      // qr-tracking-workflow.spec.ts (bumped to 90000ms): fine in isolation,
+      // times out under sustained full-suite load against the live stack.
+      // Not a logic bug.
+    }, 90000);
 
     it('blocks cancellation once staff has marked the order "ready"', async () => {
       const { orderId } = await placeTestOrder();
