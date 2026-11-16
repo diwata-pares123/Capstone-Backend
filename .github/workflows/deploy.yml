@@ -24,6 +24,23 @@ name: Deploy to VM
 #                      for GITHUB_TOKEN in .env / Dockerfile.prod's build
 #                      arg -- .npmrc reads it via the same env var name,
 #                      just can't be STORED under that reserved name here.
+#   SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY / SUPABASE_ANON_KEY -
+#                      same values as this repo's own local .env (gitignored,
+#                      never committed). GAP FIX below: the integration-test
+#                      job deliberately points at the SAME real Supabase
+#                      project as production -- a dedicated separate test
+#                      project was considered and explicitly rejected (cost/
+#                      effort of a clean schema dump, since this project's
+#                      earliest schema predates the db/*.sql migration
+#                      history and can't be fully replayed from what's
+#                      committed). Accepted tradeoff: this job adds one more
+#                      real signup/login burst on every push to `test`,
+#                      on top of whatever else is hitting the same project
+#                      concurrently (confirmed live elsewhere this session:
+#                      Supabase's own Auth/DB layer has genuinely timed out
+#                      under multi-source concurrent load before). Mitigated
+#                      by process, not code: don't push to this repo and
+#                      Capstone-AI at the same time.
 
 on:
   push:
@@ -42,15 +59,64 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npm run typecheck
-      # GAP: npm test isn't run here yet -- this repo's jest "integration"
-      # project needs a live Supabase + Docker stack (global-setup.js),
-      # which a bare GitHub-hosted runner doesn't have. Only confirmed-safe
-      # to run here is typecheck. Wiring real test execution into this gate
-      # is a separate follow-up, not something to fake by skipping it
-      # silently -- flagged here instead.
+
+  integration-test:
+    needs: typecheck
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_TOKEN: ${{ secrets.NPM_GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      # GAP FIX: this repo's jest "integration" project (tests/integration/
+      # *.spec.ts, 20 real spec files) needs a live Gateway reachable at
+      # localhost:3000/api AND a live Supabase project behind it
+      # (tests/integration/global-setup.js signs up/logs in real accounts).
+      # docker-compose.yml's services never read SUPABASE_URL etc. from
+      # Compose's own `environment:` block -- they bind-mount the whole
+      # repo (`.:/app`) and NestJS's ConfigModule.forRoot() loads .env
+      # straight off that mounted filesystem at container startup, same as
+      # local dev. .env is gitignored, so a fresh CI checkout has none --
+      # this step writes one from secrets, purely for this job's lifetime.
+      - name: Write .env for the Docker stack
+        run: |
+          cat > .env <<EOF
+          PORT=3000
+          SUPABASE_URL=${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY=${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
+          GITHUB_TOKEN=${{ secrets.NPM_GITHUB_TOKEN }}
+          QR_SERVICE_HOST=service_qr_tracking
+          BOOKING_SERVICE_HOST=service_booking
+          INVENTORY_SERVICE_HOST=service_inventory
+          BILLING_SERVICE_HOST=service_billing
+          EOF
+      - name: Build and start the full backend stack
+        run: docker compose up -d --build
+      - name: Wait for the Gateway to be healthy
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:3000/api/booking/pricing-catalog > /dev/null; then
+              echo "Gateway is up after $((i * 3))s"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Gateway never came up in 180s" && docker compose logs && exit 1
+      - name: Run the real integration suite against the live stack
+        run: npm run test:integration
+      - name: Show container logs on failure
+        if: failure()
+        run: docker compose logs
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
 
   deploy:
-    needs: typecheck
+    needs: [typecheck, integration-test]
     runs-on: ubuntu-latest
     steps:
       - name: SSH into the VM and redeploy
