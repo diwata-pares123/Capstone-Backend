@@ -162,11 +162,15 @@ export class BookingGatewayController {
   @Roles(1, 2, 4)
   @ApiOperation({ summary: 'Submit a new booking request. total_price is computed server-side from size/type_option/hourly_duration/training_type/add_on_keys — see GET /booking/pricing-catalog for valid values.' })
   @ApiResponse({ status: 201, type: SubmitBookingResponseDto })
-  submitBooking(@Request() req: any, @Body() body: SubmitBookingDto) {
-    return this.bookingClient.send(
-      { cmd: 'submit_booking' },
-      { token: req.user.access_token, ownerId: req.user.user_id, ...body }
+  async submitBooking(@Request() req: any, @Body() body: SubmitBookingDto) {
+    const result: any = await firstValueFrom(
+      this.bookingClient.send(
+        { cmd: 'submit_booking' },
+        { token: req.user.access_token, ownerId: req.user.user_id, ...body }
+      ),
     );
+    this.notify('frontdesk', 'New booking request', `A new booking request (${result.booking_id}) is waiting for confirmation.`, 'Client Bookings');
+    return result;
   }
 
   @Get('manage/list')
@@ -198,11 +202,17 @@ export class BookingGatewayController {
   @Roles(1, 2)
   @ApiOperation({ summary: 'Confirm a pending booking (generates ITIL service request + email)' })
   @ApiResponse({ status: 200, type: ConfirmBookingResponseDto })
-  confirmBooking(@Request() req: any, @Param('booking_id') bookingId: string) {
-    return this.bookingClient.send(
-      { cmd: 'confirm_booking' },
-      { token: req.user.access_token, bookingId }
+  async confirmBooking(@Request() req: any, @Param('booking_id') bookingId: string) {
+    const result: any = await firstValueFrom(
+      this.bookingClient.send(
+        { cmd: 'confirm_booking' },
+        { token: req.user.access_token, bookingId }
+      ),
     );
+    if (result?.owner_id) {
+      this.notify(`owner:${result.owner_id}`, 'Booking confirmed', `Your booking ${result.booking_id} is confirmed. See you soon!`, 'bookings');
+    }
+    return result;
   }
 
   // GAP FIX: Front Desk's Staff Assignments tab was writing to a
@@ -264,11 +274,15 @@ export class BookingGatewayController {
   @Roles(2)
   @ApiOperation({ summary: 'Front Desk: request a discretionary discount on a pending/confirmed booking, for Business Owner approval' })
   @ApiResponse({ status: 200, type: RequestDiscountResponseDto })
-  requestDiscount(@Request() req: any, @Param('booking_id') bookingId: string, @Body() body: RequestDiscountDto) {
-    return this.bookingClient.send(
-      { cmd: 'request_discount' },
-      { token: req.user.access_token, bookingId, requestedBy: req.user.user_id, ...body }
+  async requestDiscount(@Request() req: any, @Param('booking_id') bookingId: string, @Body() body: RequestDiscountDto) {
+    const result: any = await firstValueFrom(
+      this.bookingClient.send(
+        { cmd: 'request_discount' },
+        { token: req.user.access_token, bookingId, requestedBy: req.user.user_id, ...body }
+      ),
     );
+    this.notify('bussowner', 'Discount requested', `Booking ${bookingId}'s discount request (${body.percent}%) needs your review.`, 'Approvals');
+    return result;
   }
 
   // Business Owner only — Manager can see discount_status on the booking

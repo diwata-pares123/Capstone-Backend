@@ -2715,7 +2715,14 @@ export class QrTrackingService {
       const { data: staff } = await adminClient.schema('core').from('users').select('specialization').eq('user_id', callerId).maybeSingle();
       return [staff?.specialization === 'groomer' ? 'pet_groomer' : 'pet_attendant'];
     }
-    return []; // Manager/Business Owner: no personal audience — oversight happens through the real dashboards, not this inbox.
+    // GAP FIX: Manager/Business Owner used to have no personal audience at
+    // all (discount-request-created, restock-requested, etc. had nowhere
+    // to land for them) -- separate audiences, not a shared one, matching
+    // every other role split in this codebase (@Roles(1, 5) is always two
+    // distinct numbers, never merged).
+    if (roleId === 1) return ['bussowner'];
+    if (roleId === 5) return ['manager'];
+    return [];
   }
 
   async listNotifications(payload: { callerId: string; roleId: number; unreadOnly?: boolean }) {

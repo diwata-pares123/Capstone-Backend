@@ -200,6 +200,7 @@ export class ConfirmBookingResponseDto {
   @ApiProperty() booking_id!: string;
   @ApiProperty({ example: 'Confirmed' }) status!: string;
   @ApiProperty() service_request_id!: string;
+  @ApiProperty({ description: 'Used server-side to notify the owner the booking is confirmed — not otherwise meaningful to the caller.' }) owner_id!: string;
   @ApiProperty() message!: string;
 }
 

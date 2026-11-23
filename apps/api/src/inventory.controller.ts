@@ -1,5 +1,6 @@
 import { Controller, Post, Get, Patch, Delete, Body, Param, UseGuards, Request, Inject, Query } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
+import { firstValueFrom } from 'rxjs';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { RolesGuard, Roles } from '@app/common';
 import { UsageReportDto } from './dto/inventory/usage-report.dto';
@@ -37,7 +38,16 @@ import {
 @Controller('inventory') // Updated prefix to align with contract
 @UseGuards(RolesGuard)
 export class InventoryGatewayController {
-  constructor(@Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientProxy) {}
+  constructor(
+    @Inject('INVENTORY_SERVICE') private readonly inventoryClient: ClientProxy,
+    @Inject('QR_SERVICE') private readonly qrClient: ClientProxy,
+  ) {}
+
+  // Fire-and-forget, same pattern as booking.controller.ts's private notify —
+  // a notification failure should never fail the real action it's attached to.
+  private notify(audience: string, title: string, body: string, link?: string) {
+    this.qrClient.send({ cmd: 'create_notification' }, { audience, title, body, link }).subscribe({ error: () => {} });
+  }
 
   // POST /api/inventory/report/usage -> Explicitly mapped to match the exact contract
   @Post('report/usage')
@@ -176,8 +186,20 @@ export class InventoryGatewayController {
   @Roles(1, 2, 3, 5)
   @ApiOperation({ summary: 'Create or replace an item\'s purchase request (one active request per item)' })
   @ApiResponse({ status: 201, type: SavePurchaseRequestResponseDto })
-  savePurchaseRequest(@Request() req: any, @Param('item_id') itemId: string, @Body() body: SavePurchaseRequestDto) {
-    return this.inventoryClient.send({ cmd: 'save_purchase_request' }, { token: req.user.access_token, itemId, ...body });
+  async savePurchaseRequest(@Request() req: any, @Param('item_id') itemId: string, @Body() body: SavePurchaseRequestDto) {
+    const result: any = await firstValueFrom(
+      this.inventoryClient.send({ cmd: 'save_purchase_request' }, { token: req.user.access_token, itemId, ...body }),
+    );
+    if (result?.created) {
+      // Only on a genuinely new request, not a re-edit — matches the FE's
+      // own prior "not an edit" check. Caller's own role is excluded from
+      // its own audience label so Front Desk/Manager/Business Owner don't
+      // get notified about a request they themselves just filed.
+      const callerAudience: Record<number, string> = { 1: 'bussowner', 2: 'frontdesk', 5: 'manager' };
+      const audiences = ['frontdesk', 'manager', 'bussowner'].filter((a) => a !== callerAudience[req.user.role_id]);
+      audiences.forEach((audience) => this.notify(audience, 'New purchase request', `${body.requested_by} requested ${body.quantity_requested} unit(s) of inventory item ${itemId}.`, 'Inventory'));
+    }
+    return result;
   }
 
   @Delete(':item_id/purchase-request')
@@ -347,7 +369,13 @@ export class InventoryGatewayController {
   @ApiOperation({ summary: 'Flag a consumable as needing restock' })
   @ApiResponse({ status: 200, type: GroomingSupplyResponseDto })
   async requestGroomingRestock(@Request() req: any, @Param('supply_id') supplyId: string) {
-    return this.inventoryClient.send({ cmd: 'request_grooming_restock' }, { supplyId, requestedBy: req.user.user_id });
+    const result: any = await firstValueFrom(
+      this.inventoryClient.send({ cmd: 'request_grooming_restock' }, { supplyId, requestedBy: req.user.user_id }),
+    );
+    // Role-3 (Attendant/Groomer) only, per the route's own @Roles — no
+    // caller-audience exclusion needed, they're never in this list.
+    ['frontdesk', 'manager', 'bussowner'].forEach((audience) => this.notify(audience, 'Restock requested', `A restock was requested for ${result?.data?.name || 'a grooming supply'}.`, 'Inventory'));
+    return result;
   }
 
   @Patch('grooming-supplies/:supply_id/condition')

@@ -1294,8 +1294,9 @@ export class BookingService {
     return {
       success: true,
       booking_id: bookingUpdate.booking_id,
-      status: "Confirmed", 
+      status: "Confirmed",
       service_request_id: requestData.request_id,
+      owner_id: bookingUpdate.owner_id,
       message: "Booking confirmed. ITIL Service Request generated and Email dispatched."
     };
   }

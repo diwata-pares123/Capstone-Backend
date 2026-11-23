@@ -158,6 +158,7 @@ export class GetPurchaseRequestResponseDto {
 export class SavePurchaseRequestResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: PurchaseRequestRecordDto }) data!: PurchaseRequestRecordDto;
+  @ApiProperty({ description: 'True if this created a new request rather than revising an existing one — used server-side to decide whether to notify Manager/Business Owner.' }) created!: boolean;
 }
 
 export class GetDeliverySlipResponseDto {

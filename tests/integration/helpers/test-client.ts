@@ -32,6 +32,7 @@ export const ROLE = {
   FRONT_DESK: 2,
   ATTENDANT: 3,
   PET_OWNER: 4,
+  MANAGER: 5,
 } as const;
 
 let counter = 0;

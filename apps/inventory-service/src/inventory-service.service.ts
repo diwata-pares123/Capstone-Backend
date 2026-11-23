@@ -83,6 +83,13 @@ export class InventoryServiceService {
   // needed.
   async savePurchaseRequest(payload: { token: string; itemId: string; quantity_requested: number; requested_by: string; date_requested: string; notes?: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
+
+    // GAP FIX: the FE only ever notified Manager/Business Owner on a brand
+    // new request, not a re-edit of an existing one ("A new request (not
+    // an edit) goes to the people who buy") -- this check preserves that
+    // distinction now that the notification fires server-side instead.
+    const { data: existing } = await client.schema('inventory').from('purchase_requests').select('request_id').eq('item_id', payload.itemId).maybeSingle();
+
     const { data, error } = await client
       .schema('inventory')
       .from('purchase_requests')
@@ -101,7 +108,7 @@ export class InventoryServiceService {
       .select()
       .single();
     if (error) throw new RpcException(error.message);
-    return { success: true, data };
+    return { success: true, data, created: !existing };
   }
 
   // GAP FIX: silent-success-on-0-rows -- a wrong/already-cleared itemId
