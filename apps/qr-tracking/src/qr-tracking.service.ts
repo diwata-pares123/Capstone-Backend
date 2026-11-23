@@ -1936,41 +1936,59 @@ export class QrTrackingService {
     const adminClient = SupabaseFactory.createAdminClient();
 
     for (const meta of bookingMeta) {
-      if (doneBookingIds.has(meta.booking_id)) continue;
-      if (!checkedInBookingIds.has(meta.booking_id)) continue;
-      if (!meta.assigned_staff_id) continue;
-
-      const match = /^(\d{1,2}):(\d{2})/.exec(String(meta.appointment_time || ''));
-      const startMinutes = match ? Number(match[1]) * 60 + Number(match[2]) : 0;
-      const steps = QrTrackingService.buildRoutineSteps(meta.service_type, startMinutes, null, meta.type_option, meta.add_on_keys);
-      const updateStep: any = steps.find((s: any) => s.category === 'update');
-      if (!updateStep) continue;
-
-      // Manila (UTC+8) midnight of booking_date -- same business-timezone
-      // convention as booking.service.ts's getMyBookings "todayManila" calc.
-      const manilaMidnight = new Date(`${meta.booking_date}T00:00:00+08:00`).getTime();
-      const scheduledTime = manilaMidnight + updateStep.start * 60 * 1000;
-
-      let tier: 'near' | 'late' | null = null;
-      if (now >= scheduledTime + tenMin) tier = 'late';
-      else if (now >= scheduledTime - tenMin) tier = 'near';
-      if (!tier) continue;
-
-      const { data: staff } = await adminClient.schema('core').from('users').select('specialization').eq('user_id', meta.assigned_staff_id).maybeSingle();
-      const staffAudience = staff?.specialization === 'groomer' ? 'pet_groomer' : 'pet_attendant';
-      const dueClock = QrTrackingService.formatRoutineClock(updateStep.start);
-
-      await this.ensureNotificationOnce(
-        adminClient,
-        staffAudience,
-        `Photo update due soon — booking ${meta.booking_id}`,
-        `Send the owner a Live Update photo soon — it's due around ${dueClock}.`,
-      );
-      if (tier === 'late') {
-        const lateTitle = `Photo update overdue — booking ${meta.booking_id}`;
-        await this.ensureNotificationOnce(adminClient, staffAudience, lateTitle, `This booking's photo update is overdue (was due around ${dueClock}) and still hasn't been sent.`);
-        await this.ensureNotificationOnce(adminClient, 'frontdesk', lateTitle, `A staff member's photo update for this booking is overdue — was due around ${dueClock}.`);
+      if (!doneBookingIds.has(meta.booking_id) && checkedInBookingIds.has(meta.booking_id)) {
+        // Intentionally sequential, not parallelized -- see this helper's own comment.
+        await this.checkPhotoTaskDeadlineFor(adminClient, meta, now, tenMin);
       }
+    }
+  }
+
+  // Extracted from checkPhotoTaskDeadlines' loop body (SonarQube S3776,
+  // Cognitive Complexity) -- same checks, same order, same notifications.
+  // Still awaited one booking at a time from that loop (not parallelized):
+  // this only ever covers the handful of bookings on the live schedule
+  // calling GET /facility/routine-completions right now, so the sequential
+  // cost is negligible, and ensureNotificationOnce's own
+  // select-then-insert dedup check would otherwise race under concurrent
+  // calls for the same audience+title.
+  private async checkPhotoTaskDeadlineFor(
+    adminClient: any,
+    meta: { booking_id: string; service_type: string; type_option: string | null; add_on_keys: string[]; appointment_time: string; booking_date: string; assigned_staff_id: string | null },
+    now: number,
+    tenMin: number,
+  ): Promise<void> {
+    if (!meta.assigned_staff_id) return;
+
+    const match = /^(\d{1,2}):(\d{2})/.exec(String(meta.appointment_time || ''));
+    const startMinutes = match ? Number(match[1]) * 60 + Number(match[2]) : 0;
+    const steps = QrTrackingService.buildRoutineSteps(meta.service_type, startMinutes, null, meta.type_option, meta.add_on_keys);
+    const updateStep: any = steps.find((s: any) => s.category === 'update');
+    if (!updateStep) return;
+
+    // Manila (UTC+8) midnight of booking_date -- same business-timezone
+    // convention as booking.service.ts's getMyBookings "todayManila" calc.
+    const manilaMidnight = new Date(`${meta.booking_date}T00:00:00+08:00`).getTime();
+    const scheduledTime = manilaMidnight + updateStep.start * 60 * 1000;
+
+    let tier: 'near' | 'late' | null = null;
+    if (now >= scheduledTime + tenMin) tier = 'late';
+    else if (now >= scheduledTime - tenMin) tier = 'near';
+    if (!tier) return;
+
+    const { data: staff } = await adminClient.schema('core').from('users').select('specialization').eq('user_id', meta.assigned_staff_id).maybeSingle();
+    const staffAudience = staff?.specialization === 'groomer' ? 'pet_groomer' : 'pet_attendant';
+    const dueClock = QrTrackingService.formatRoutineClock(updateStep.start);
+
+    await this.ensureNotificationOnce(
+      adminClient,
+      staffAudience,
+      `Photo update due soon — booking ${meta.booking_id}`,
+      `Send the owner a Live Update photo soon — it's due around ${dueClock}.`,
+    );
+    if (tier === 'late') {
+      const lateTitle = `Photo update overdue — booking ${meta.booking_id}`;
+      await this.ensureNotificationOnce(adminClient, staffAudience, lateTitle, `This booking's photo update is overdue (was due around ${dueClock}) and still hasn't been sent.`);
+      await this.ensureNotificationOnce(adminClient, 'frontdesk', lateTitle, `A staff member's photo update for this booking is overdue — was due around ${dueClock}.`);
     }
   }
 
@@ -2124,9 +2142,11 @@ export class QrTrackingService {
       routine.push(QrTrackingService.routineStep(t, 10, 'grooming', key, 'Add-on service'));
       t += 10;
     });
-    routine.push(QrTrackingService.routineStep(t, 10, 'feeding', 'Water & treat', QrTrackingService.routineFeedingNote(pet, 'Fresh water, small reward treat')));
-    routine.push(QrTrackingService.routineStep(t + 10, 5, 'update', 'Send "after" photo to owner', 'Upload finished look'));
-    routine.push(QrTrackingService.routineStep(t + 15, 15, 'arrival', 'Ready for pick-up', 'Hand over to front desk'));
+    routine.push(
+      QrTrackingService.routineStep(t, 10, 'feeding', 'Water & treat', QrTrackingService.routineFeedingNote(pet, 'Fresh water, small reward treat')),
+      QrTrackingService.routineStep(t + 10, 5, 'update', 'Send "after" photo to owner', 'Upload finished look'),
+      QrTrackingService.routineStep(t + 15, 15, 'arrival', 'Ready for pick-up', 'Hand over to front desk'),
+    );
     return routine.map((s) => ({ ...s, start: startMinutes + s.start }));
   }
 
@@ -2197,9 +2217,14 @@ export class QrTrackingService {
   // (boarding, training, vet_consultations, essentials) falls through to
   // the hotel builder, matching the FE's own fallback exactly.
   private static buildRoutineSteps(serviceType: string, startMinutes: number, pet: any, typeOption?: string | null, addOnKeys?: string[] | null) {
-    const raw = serviceType === 'grooming' ? QrTrackingService.buildGroomingRoutine(startMinutes, pet, typeOption, addOnKeys)
-      : serviceType === 'daycare' ? QrTrackingService.buildDaycareRoutine(startMinutes, pet, addOnKeys)
-      : QrTrackingService.buildHotelRoutine(startMinutes, pet, typeOption, addOnKeys);
+    let raw;
+    if (serviceType === 'grooming') {
+      raw = QrTrackingService.buildGroomingRoutine(startMinutes, pet, typeOption, addOnKeys);
+    } else if (serviceType === 'daycare') {
+      raw = QrTrackingService.buildDaycareRoutine(startMinutes, pet, addOnKeys);
+    } else {
+      raw = QrTrackingService.buildHotelRoutine(startMinutes, pet, typeOption, addOnKeys);
+    }
     const seen: Record<string, number> = {};
     return raw.map((s: any) => {
       seen[s.category] = (seen[s.category] || 0) + 1;
@@ -2211,6 +2236,16 @@ export class QrTrackingService {
     const h24 = Math.floor(totalMinutes / 60) % 24;
     const m = ((totalMinutes % 60) + 60) % 60;
     return `${String(h24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+
+  // Extracted from getRoutineTaxonomy (SonarQube S3776, Cognitive
+  // Complexity) -- same 4 fields, same order, mutates `pet` in place exactly
+  // as this did inline.
+  private static decryptPetSensitiveFields(pet: any): void {
+    if (pet.allergies) pet.allergies = EncryptionUtil.decrypt(pet.allergies);
+    if (pet.medications) pet.medications = EncryptionUtil.decrypt(pet.medications);
+    if (pet.dietary_restrictions) pet.dietary_restrictions = EncryptionUtil.decrypt(pet.dietary_restrictions);
+    if (pet.triggers) pet.triggers = EncryptionUtil.decrypt(pet.triggers);
   }
 
   async getRoutineTaxonomy(payload: { bookingId: string; serviceType: string; appointmentTime: string; petId: string | null; typeOption?: string | null; hourlyDuration?: number | null; addOnKeys?: string[] | null }) {
@@ -2225,10 +2260,7 @@ export class QrTrackingService {
         .maybeSingle();
       if (data) {
         pet = data;
-        if (pet.allergies) pet.allergies = EncryptionUtil.decrypt(pet.allergies);
-        if (pet.medications) pet.medications = EncryptionUtil.decrypt(pet.medications);
-        if (pet.dietary_restrictions) pet.dietary_restrictions = EncryptionUtil.decrypt(pet.dietary_restrictions);
-        if (pet.triggers) pet.triggers = EncryptionUtil.decrypt(pet.triggers);
+        QrTrackingService.decryptPetSensitiveFields(pet);
       }
     }
 

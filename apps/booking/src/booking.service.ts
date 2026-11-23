@@ -710,7 +710,7 @@ export class BookingService {
   // hardcoded ₱300 exception for vet medication pending this fix. Now
   // nested per service_type, same shape pricing_table already uses, so
   // each service type's add_ons are unambiguous on their own.
-  async getPricingCatalog() {
+  getPricingCatalog() {
     return {
       success: true,
       data: {
@@ -728,6 +728,33 @@ export class BookingService {
         add_ons: ADDON_PRICES,
       },
     };
+  }
+
+  // Extracted from createPendingBooking (SonarQube S3776, Cognitive
+  // Complexity) -- mutates `pricing` by reference, same as when this lived
+  // inline, so the caller's own `pricing.total_price` still ends up priced
+  // for an essentials booking exactly as before.
+  private static priceEssentialsBooking(serviceType: string, clientTotalPrice: unknown, pricing: { total_price: number }): void {
+    if (serviceType !== 'essentials') return;
+    const essentialsPrice = Number(clientTotalPrice);
+    if (!clientTotalPrice || Number.isNaN(essentialsPrice) || essentialsPrice <= 0) {
+      throw new RpcException({ statusCode: 400, message: 'total_price (a positive number) is required for an essentials booking — it has no fixed pricing catalog.' });
+    }
+    pricing.total_price = essentialsPrice;
+  }
+
+  // Extracted from createPendingBooking (SonarQube S3776, Cognitive
+  // Complexity) -- same three checks, same order, same messages.
+  private static validateRequiredSelections(serviceType: string, trainingType: unknown, size: unknown, typeOption: unknown, addOnKeys: unknown[] | undefined): void {
+    if (serviceType === 'training' && !trainingType) {
+      throw new RpcException({ statusCode: 400, message: 'training_type is required for a training booking (one of: basic, advanced, bundle).' });
+    }
+    if ((serviceType === 'grooming' || serviceType === 'boarding') && (!size || !typeOption)) {
+      throw new RpcException({ statusCode: 400, message: 'size and type_option are both required for a grooming or boarding booking.' });
+    }
+    if (serviceType === 'vet_consultations' && (!addOnKeys || addOnKeys.length === 0)) {
+      throw new RpcException({ statusCode: 400, message: 'At least one add_on_keys entry is required for a vet consultation booking.' });
+    }
   }
 
   async createPendingBooking(payload: any) {
@@ -765,27 +792,13 @@ export class BookingService {
     // still accepts an explicit client-sent total_price — it was always
     // a manually-priced/miscellaneous booking type, not a gap this
     // migration is meant to close.
-    if (service_type === 'essentials') {
-      const essentialsPrice = Number(clientTotalPrice);
-      if (!clientTotalPrice || Number.isNaN(essentialsPrice) || essentialsPrice <= 0) {
-        throw new RpcException({ statusCode: 400, message: 'total_price (a positive number) is required for an essentials booking — it has no fixed pricing catalog.' });
-      }
-      pricing.total_price = essentialsPrice;
-    }
+    BookingService.priceEssentialsBooking(service_type, clientTotalPrice, pricing);
 
     // Same required-selection rules ServiceBookingPage.jsx's own
     // `pricingComplete` already enforces client-side, now also enforced
     // here so a caller without that frontend can't submit an incomplete,
     // ambiguously-priced booking either.
-    if (service_type === 'training' && !training_type) {
-      throw new RpcException({ statusCode: 400, message: 'training_type is required for a training booking (one of: basic, advanced, bundle).' });
-    }
-    if ((service_type === 'grooming' || service_type === 'boarding') && (!size || !type_option)) {
-      throw new RpcException({ statusCode: 400, message: 'size and type_option are both required for a grooming or boarding booking.' });
-    }
-    if (service_type === 'vet_consultations' && (!add_on_keys || add_on_keys.length === 0)) {
-      throw new RpcException({ statusCode: 400, message: 'At least one add_on_keys entry is required for a vet consultation booking.' });
-    }
+    BookingService.validateRequiredSelections(service_type, training_type, size, type_option, add_on_keys);
 
     // GAP FIX: a booking may only be made for a pet registered to the caller.
     // Previously any authenticated caller could submit a booking against any
