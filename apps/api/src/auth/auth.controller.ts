@@ -9,9 +9,11 @@ import { LoginDto } from './dto/login.dto';
 import { GoogleSyncDto } from './dto/google-sync.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { CreateAccountDto } from './dto/create-account.dto';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
 import {
   SignUpResponseDto,
   LoginResponseDto,
+  RefreshTokenResponseDto,
   ChangePasswordResponseDto,
   GetProfileResponseDto,
   ListAccountsResponseDto,
@@ -37,6 +39,13 @@ export class AuthController {
   @ApiResponse({ status: 201, type: LoginResponseDto })
   async login(@Body() body: LoginDto) {
     return this.authService.login(body);
+  }
+
+  @Post('refresh')
+  @ApiOperation({ summary: "Exchange a refresh_token (from /auth/login) for a new access_token/refresh_token pair, without re-prompting the user to log in" })
+  @ApiResponse({ status: 201, type: RefreshTokenResponseDto })
+  async refresh(@Body() body: RefreshTokenDto) {
+    return this.authService.refresh(body);
   }
 
   @Post('google-sync')

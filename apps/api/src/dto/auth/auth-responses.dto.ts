@@ -37,12 +37,23 @@ export class AuthUserProfileDto {
 
 export class LoginDataDto {
   @ApiProperty() access_token!: string;
+  @ApiProperty({ description: 'Pass this to POST /auth/refresh once access_token expires (1 hour) to get a new pair without asking the user to log in again.' }) refresh_token!: string;
   @ApiProperty({ type: AuthUserProfileDto }) user!: AuthUserProfileDto;
 }
 
 export class LoginResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: LoginDataDto }) data!: LoginDataDto;
+}
+
+export class RefreshTokenDataDto {
+  @ApiProperty() access_token!: string;
+  @ApiProperty({ description: 'A new refresh_token — the old one is single-use, store this one for the next refresh.' }) refresh_token!: string;
+}
+
+export class RefreshTokenResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: RefreshTokenDataDto }) data!: RefreshTokenDataDto;
 }
 
 export class ChangePasswordResponseDto {

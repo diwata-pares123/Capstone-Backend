@@ -166,6 +166,13 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       success: true,
       data: {
         access_token: authData.session.access_token,
+        // GAP FIX: login() never returned a refresh_token even though
+        // Supabase's own signInWithPassword() already generates one on
+        // every login (authData.session.refresh_token, right above) --
+        // sessions expired after exactly 1 hour with no recovery path,
+        // and the frontend genuinely had nothing to refresh with. See
+        // refresh() below, which spends this same value.
+        refresh_token: authData.session.refresh_token,
         user: {
           user_id: userData.user_id,
           name: userData.name,
@@ -174,6 +181,25 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
           specialization: userData.specialization
         }
       }
+    };
+  }
+
+  // Companion to login()'s now-returned refresh_token. Fresh client, not
+  // this.adminClient -- same reasoning as login()'s own comment above:
+  // refreshing a session on the shared singleton would overwrite its
+  // internal service-role session for every other call on this instance.
+  async refresh(body: { refresh_token: string }) {
+    const authClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await authClient.auth.refreshSession({ refresh_token: body.refresh_token });
+    if (error || !data.session) {
+      throw new HttpException(error?.message || 'Invalid or expired refresh token.', HttpStatus.UNAUTHORIZED);
+    }
+    return {
+      success: true,
+      data: {
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token,
+      },
     };
   }
 

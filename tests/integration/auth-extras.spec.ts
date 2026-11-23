@@ -38,3 +38,28 @@ describe('Auth — change-password and me', () => {
     expect(oldLoginRes.status).toBe(401);
   });
 });
+
+describe('Auth — refresh token', () => {
+  it('POST /auth/login returns a refresh_token, and POST /auth/refresh exchanges it for a new, working access_token', async () => {
+    const account = await createTestAccount('refresh', ROLE.PET_OWNER);
+
+    const loginRes = await api.post('/auth/login', { email: account.email, password: account.password });
+    expect(loginRes.status).toBe(201);
+    expect(loginRes.data.data.refresh_token).toBeTruthy();
+
+    const refreshRes = await api.post('/auth/refresh', { refresh_token: loginRes.data.data.refresh_token });
+    expect(refreshRes.status).toBe(201);
+    expect(refreshRes.data.data.access_token).toBeTruthy();
+    expect(refreshRes.data.data.refresh_token).toBeTruthy();
+
+    // The new access_token must actually work against a real, pet-owner-
+    // accessible, Gateway-guarded endpoint -- not just look well-formed.
+    const bookingsRes = await api.get('/booking/my-bookings', { headers: authHeader(refreshRes.data.data.access_token) });
+    expect(bookingsRes.status).toBe(200);
+  });
+
+  it('POST /auth/refresh rejects a garbage refresh_token', async () => {
+    const res = await api.post('/auth/refresh', { refresh_token: 'not-a-real-refresh-token' });
+    expect(res.status).toBe(401);
+  });
+});
