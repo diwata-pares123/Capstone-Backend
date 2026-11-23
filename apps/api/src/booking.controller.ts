@@ -100,7 +100,7 @@ export class BookingGatewayController {
       const body2 = body.decision === 'verified'
         ? 'Your waiver has been verified.'
         : `Your waiver was not accepted${rejectReasonNote} — no action needed, you'll sign it in person at check-in instead.`;
-      this.notify(`owner:${result.data.owner_id}`, body.decision === 'verified' ? 'Waiver verified' : 'Waiver — manual signing at check-in', body2);
+      this.notify(`owner:${result.data.owner_id}`, body.decision === 'verified' ? 'Waiver verified' : 'Waiver — manual signing at check-in', body2, 'bookings');
     }
     return result;
   }
@@ -235,7 +235,7 @@ export class BookingGatewayController {
     );
     if (body.staff_id) {
       const audience = result?.assigned_specialization === 'groomer' ? 'pet_groomer' : 'pet_attendant';
-      this.notify(audience, 'New assignment', `You were assigned to booking ${bookingId}.`);
+      this.notify(audience, 'New assignment', `You were assigned to booking ${bookingId}.`, 'Schedule');
     }
     return result;
   }
@@ -301,7 +301,7 @@ export class BookingGatewayController {
         { token: req.user.access_token, bookingId, reviewedBy: req.user.user_id, decision: body.decision, note: body.note }
       ),
     );
-    this.notify('frontdesk', body.decision === 'approved' ? 'Discount approved' : 'Discount rejected', `Booking ${bookingId}'s discount request was ${body.decision}.`);
+    this.notify('frontdesk', body.decision === 'approved' ? 'Discount approved' : 'Discount rejected', `Booking ${bookingId}'s discount request was ${body.decision}.`, 'Client Bookings');
     return result;
   }
 }
