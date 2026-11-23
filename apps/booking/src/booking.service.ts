@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, EncryptionUtil, parsePagination, verifySupabaseUserRpc } from '@app/common';
+import { SupabaseFactory, EncryptionUtil, parsePagination, verifySupabaseUserRpc, createSignedUrlMap } from '@app/common';
 import {
   computeBookingPrice,
   GROOMING_SIZES,
@@ -478,16 +478,8 @@ export class BookingService {
     const { data, error, count } = await query.order('created_at', { ascending: false }).range(from, to);
     if (error) throw new RpcException(error.message);
 
-    const enriched = await Promise.all((data || []).map(async (row: any) => {
-      let scanUrl: string | null = null;
-      if (row.scan_path) {
-        const { data: signed } = await adminClient.storage
-          .from(BookingService.WAIVER_SCANS_BUCKET)
-          .createSignedUrl(row.scan_path, 600);
-        scanUrl = signed?.signedUrl || null;
-      }
-      return { ...row, scan_url: scanUrl };
-    }));
+    const signedUrlByPath = await createSignedUrlMap(adminClient.storage, BookingService.WAIVER_SCANS_BUCKET, (data || []).map((row: any) => row.scan_path), 600);
+    const enriched = (data || []).map((row: any) => ({ ...row, scan_url: row.scan_path ? signedUrlByPath.get(row.scan_path) || null : null }));
 
     return {
       success: true,

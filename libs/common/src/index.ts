@@ -8,3 +8,4 @@ export * from './confirmation/confirmation.guard';
 export * from './confirmation/confirmation.decorator';
 export * from './utils/encryption.util';
 export * from './pagination/pagination.util';
+export * from './storage/signed-urls.util';

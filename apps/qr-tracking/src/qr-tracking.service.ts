@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, EncryptionUtil, buildPaginatedResponse, parsePagination, verifySupabaseUserRpc } from '@app/common'; // 👈 Added EncryptionUtil
+import { SupabaseFactory, EncryptionUtil, buildPaginatedResponse, parsePagination, verifySupabaseUserRpc, createSignedUrlMap } from '@app/common'; // 👈 Added EncryptionUtil
 import * as crypto from 'node:crypto';
 
 @Injectable()
@@ -924,12 +924,8 @@ export class QrTrackingService {
       await adminClient.schema('qr_tracking').from('live_updates').delete().in('update_id', expired.map((r) => r.update_id));
     }
 
-    const enriched = await Promise.all(live.map(async (row) => {
-      const { data: signed } = await adminClient.storage
-        .from(QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET)
-        .createSignedUrl(row.media_path, 600);
-      return { ...this.formatLiveUpdate(row), media_url: signed?.signedUrl || null };
-    }));
+    const signedUrlByPath = await createSignedUrlMap(adminClient.storage, QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET, live.map((row: any) => row.media_path), 600);
+    const enriched = live.map((row: any) => ({ ...this.formatLiveUpdate(row), media_url: signedUrlByPath.get(row.media_path) || null }));
 
     return { success: true, data: enriched };
   }

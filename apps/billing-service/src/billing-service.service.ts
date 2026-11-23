@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, verifySupabaseUserRpc, parsePagination, buildPaginatedResponse } from '@app/common';
+import { SupabaseFactory, verifySupabaseUserRpc, parsePagination, buildPaginatedResponse, createSignedUrlMap } from '@app/common';
 
 @Injectable()
 export class BillingServiceService {
@@ -299,18 +299,12 @@ export class BillingServiceService {
       : { data: [] as any[] };
     const ownerNameById = new Map((owners || []).map((o: any) => [o.user_id, o.name]));
 
-    const enriched = await Promise.all(
-      proofs.map(async (p: any) => {
-        const { data: signed } = await adminClient.storage
-          .from(BillingServiceService.PAYMENT_PROOFS_BUCKET)
-          .createSignedUrl(p.screenshot_path, 600);
-        return {
-          ...p,
-          customer_name: ownerNameById.get(p.owner_id) || 'Unknown',
-          screenshot_url: signed?.signedUrl || null,
-        };
-      }),
-    );
+    const signedUrlByPath = await createSignedUrlMap(adminClient.storage, BillingServiceService.PAYMENT_PROOFS_BUCKET, proofs.map((p: any) => p.screenshot_path), 600);
+    const enriched = proofs.map((p: any) => ({
+      ...p,
+      customer_name: ownerNameById.get(p.owner_id) || 'Unknown',
+      screenshot_url: signedUrlByPath.get(p.screenshot_path) || null,
+    }));
 
     return buildPaginatedResponse(enriched, page, pageSize, count || 0);
   }
