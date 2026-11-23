@@ -90,10 +90,10 @@ async function bootstrap() {
   // site, not just this project's own test deployments) lets that CI's
   // smoke tests reach this API the same way the real deployed site does.
   const vercelPreviewPattern = /^https:\/\/capstone-frontend-prod-[a-z0-9]+-pawsitive-pet-hotel\.vercel\.app$/;
-  const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',');
+  const allowedOrigins = new Set((process.env.FRONTEND_URL || 'http://localhost:5173').split(','));
   app.enableCors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin) || vercelPreviewPattern.test(origin)) {
+      if (!origin || allowedOrigins.has(origin) || vercelPreviewPattern.test(origin)) {
         callback(null, true);
       } else {
         callback(new Error('Not allowed by CORS'));
@@ -119,4 +119,7 @@ async function bootstrap() {
   console.log(`🚀 API Gateway is running on: http://localhost:${port}/api`);
   console.log(`📘 Swagger docs available at: http://localhost:${port}/api-docs`);
 }
-bootstrap();
+bootstrap().catch((err) => {
+  console.error('Fatal error during Gateway startup:', err);
+  process.exit(1);
+});
