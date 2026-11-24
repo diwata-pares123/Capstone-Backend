@@ -254,8 +254,8 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
         console.warn('⚠️ Resend API Key is missing or unconfigured — password reset email not sent.');
       } else {
         const resend = new Resend(apiKey);
-        await resend.emails.send({
-          from: 'Pawsitive Pet Hotel <onboarding@resend.dev>',
+        const sendResult = await resend.emails.send({
+          from: 'Pawsitive Pet Hotel <noreply@mail.pawsitivemakaticity.com>',
           to: email,
           subject: 'Reset your Pawsitive password',
           html: `
@@ -273,7 +273,18 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
             </div>
           `,
         });
-        console.log(`✅ Password reset email dispatched to ${email}`);
+        // GAP FIX: this used to log "✅ dispatched" unconditionally,
+        // regardless of what Resend's response actually said -- Resend
+        // returns a real error as DATA (e.g. the sandbox-domain rejection:
+        // "You can only send testing emails to your own email address"),
+        // it doesn't throw, so that error was silently swallowed and every
+        // failed send still looked like a success in the logs. Confirmed
+        // live this was hiding a real, ongoing delivery failure.
+        if (sendResult?.error) {
+          console.error(`⚠️ Password reset email to ${email} was rejected by Resend:`, sendResult.error.message);
+        } else {
+          console.log(`✅ Password reset email dispatched to ${email} (id: ${sendResult?.data?.id})`);
+        }
       }
     } catch (emailError) {
       const errorMessage = emailError instanceof Error ? emailError.message : String(emailError);

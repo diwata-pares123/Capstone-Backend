@@ -1264,8 +1264,8 @@ export class BookingService {
       } else {
         const resend = new Resend(apiKey); 
 
-        await resend.emails.send({
-          from: 'Pawsitive Pet Hotel <onboarding@resend.dev>', // Keep this exact string on free tier!
+        const sendResult = await resend.emails.send({
+          from: 'Pawsitive Pet Hotel <noreply@mail.pawsitivemakaticity.com>',
           to: recipientEmail || 'test-email@example.com',
           subject: 'Your Booking is Confirmed! 🐾',
           html: `
@@ -1288,7 +1288,19 @@ export class BookingService {
             </div>
           `,
         });
-        console.log(`✅ Automated confirmation email successfully dispatched to ${recipientEmail}`);
+        // GAP FIX: this logged success unconditionally, regardless of what
+        // Resend's response actually said -- Resend returns a real
+        // rejection as DATA (e.g. its sandbox-domain restriction: "You can
+        // only send testing emails to your own email address"), it doesn't
+        // throw, so every failed send to a real customer still logged as a
+        // success. Confirmed live this was hiding a real, ongoing delivery
+        // failure for any recipient other than the Resend account's own
+        // verified address.
+        if (sendResult?.error) {
+          console.error(`⚠️ Booking confirmation email to ${recipientEmail} was rejected by Resend:`, sendResult.error.message);
+        } else {
+          console.log(`✅ Automated confirmation email successfully dispatched to ${recipientEmail} (id: ${sendResult?.data?.id})`);
+        }
       }
     } catch (emailError) {
       // Safely extract the message from an unknown type error
