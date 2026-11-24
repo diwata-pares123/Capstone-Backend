@@ -10,11 +10,15 @@ import { GoogleSyncDto } from './dto/google-sync.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { CreateAccountDto } from './dto/create-account.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import {
   SignUpResponseDto,
   LoginResponseDto,
   RefreshTokenResponseDto,
   ChangePasswordResponseDto,
+  ForgotPasswordResponseDto,
+  ResetPasswordResponseDto,
   GetProfileResponseDto,
   ListAccountsResponseDto,
   SetAccountActiveResponseDto,
@@ -46,6 +50,22 @@ export class AuthController {
   @ApiResponse({ status: 201, type: RefreshTokenResponseDto })
   async refresh(@Body() body: RefreshTokenDto) {
     return this.authService.refresh(body);
+  }
+
+  @Post('forgot-password')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiOperation({ summary: 'Request a password reset email. Always returns the same generic success message, whether or not the email matches an account.' })
+  @ApiResponse({ status: 201, type: ForgotPasswordResponseDto })
+  async forgotPassword(@Body() body: ForgotPasswordDto) {
+    return this.authService.forgotPassword(body.email);
+  }
+
+  @Post('reset-password')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiOperation({ summary: 'Set a new password using the token from a forgot-password email (valid 1 hour, single-use).' })
+  @ApiResponse({ status: 201, type: ResetPasswordResponseDto })
+  async resetPassword(@Body() body: ResetPasswordDto) {
+    return this.authService.resetPassword(body.token, body.new_password);
   }
 
   @Post('google-sync')

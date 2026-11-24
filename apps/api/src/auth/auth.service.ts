@@ -1,6 +1,18 @@
 // apps/api/src/auth/auth.service.ts
 import { Injectable, HttpException, HttpStatus } from '@nestjs/common';
+import * as crypto from 'node:crypto';
 import { SupabaseFactory, verifySupabaseUser } from '@app/common'; // <-- FIXED IMPORT!
+
+const PASSWORD_RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+// Picks the real production domain over localhost when FRONTEND_URL lists
+// both (local dev's own .env lists localhost first for CORS purposes) --
+// an emailed reset link always needs the real site, never a dev URL.
+function resolveFrontendBaseUrl(): string {
+  const origins = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',').map((o) => o.trim());
+  return origins.find((o) => o.includes('pawsitivemakaticity.com')) || origins[0] || 'http://localhost:5173';
+}
+
 @Injectable()
 export class AuthService {
 private readonly adminClient = SupabaseFactory.createAdminClient();
@@ -201,6 +213,102 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
         refresh_token: data.session.refresh_token,
       },
     };
+  }
+
+  // GAP FIX: "Forgot Password?" on the frontend was entirely fake -- local
+  // validation only, no backend call at all. Supabase's own hosted reset
+  // email was tested live against this project's real instance
+  // (POST /auth/v1/recover, 200 response) and confirmed NOT delivering --
+  // a real inbox checked twice received nothing, consistent with signup
+  // already bypassing Supabase's own confirmation email entirely
+  // (email_confirm: true above). Custom token pair instead, emailed via
+  // Resend -- the same already-working email path used for booking
+  // confirmations. Always returns the same generic message whether or not
+  // the email matched an account -- never reveals which emails exist.
+  async forgotPassword(email: string) {
+    const GENERIC_RESPONSE = { success: true, message: 'If an account exists for this email, a password reset link has been sent.' };
+
+    const { data: userData } = await this.adminClient.schema('core').from('users').select('user_id, name').eq('email', email).maybeSingle();
+    if (!userData) return GENERIC_RESPONSE;
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const expiresAt = new Date(Date.now() + PASSWORD_RESET_TOKEN_TTL_MS).toISOString();
+
+    const { error } = await this.adminClient.schema('core').from('password_reset_tokens').insert({
+      user_id: userData.user_id,
+      token_hash: tokenHash,
+      expires_at: expiresAt,
+    });
+    if (error) throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
+
+    const resetLink = `${resolveFrontendBaseUrl()}/reset-password?token=${rawToken}`;
+
+    // Best-effort, same posture as the booking-confirmation email: a
+    // dispatch failure shouldn't turn into a 500 that also reveals whether
+    // the account exists via a different error shape.
+    try {
+      const { Resend } = require('resend');
+      const apiKey = process.env.RESEND_API_KEY;
+      if (!apiKey || apiKey.startsWith('re_your_actual')) {
+        console.warn('⚠️ Resend API Key is missing or unconfigured — password reset email not sent.');
+      } else {
+        const resend = new Resend(apiKey);
+        await resend.emails.send({
+          from: 'Pawsitive Pet Hotel <onboarding@resend.dev>',
+          to: email,
+          subject: 'Reset your Pawsitive password',
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; padding: 20px; border-radius: 10px;">
+              <h2 style="color: #2c3e50; border-bottom: 2px solid #f1c40f; padding-bottom: 10px;">Reset your password</h2>
+              <p>Hi ${userData.name || 'there'},</p>
+              <p>We received a request to reset your Pawsitive account password.</p>
+              <p style="margin: 20px 0;">
+                <a href="${resetLink}" style="background-color: #0b3c3f; color: #ffffff; padding: 12px 24px; border-radius: 6px; text-decoration: none; font-weight: bold;">Reset Password</a>
+              </p>
+              <p><strong>This link expires in 1 hour.</strong></p>
+              <p>If you didn't request this, you can safely ignore this email — your password will stay unchanged.</p>
+              <hr style="border: none; border-top: 1px solid #e0e0e0; margin-top: 20px;" />
+              <p style="font-size: 12px; color: #7f8c8d; text-align: center;">Pawsitive Pet Hotel, Inc. • Automated System Notification</p>
+            </div>
+          `,
+        });
+        console.log(`✅ Password reset email dispatched to ${email}`);
+      }
+    } catch (emailError) {
+      const errorMessage = emailError instanceof Error ? emailError.message : String(emailError);
+      console.error('⚠️ Password reset email dispatch failed:', errorMessage);
+    }
+
+    return GENERIC_RESPONSE;
+  }
+
+  // Companion to forgotPassword above. Admin API password update (not
+  // signInWithPassword/a user session) since the caller has no session at
+  // all at this point -- they got here from an emailed link, not a login.
+  async resetPassword(token: string, newPassword: string) {
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+    const { data: tokenRow, error: fetchError } = await this.adminClient
+      .schema('core')
+      .from('password_reset_tokens')
+      .select('token_id, user_id, expires_at, used_at')
+      .eq('token_hash', tokenHash)
+      .maybeSingle();
+    if (fetchError) throw new HttpException(fetchError.message, HttpStatus.INTERNAL_SERVER_ERROR);
+
+    if (!tokenRow || tokenRow.used_at || new Date(tokenRow.expires_at).getTime() < Date.now()) {
+      throw new HttpException('This reset link is invalid or has expired.', HttpStatus.UNAUTHORIZED);
+    }
+
+    const { error: updateError } = await this.adminClient.auth.admin.updateUserById(tokenRow.user_id, { password: newPassword });
+    if (updateError) throw new HttpException(updateError.message, HttpStatus.INTERNAL_SERVER_ERROR);
+
+    // Single-use: marked used only after the password update actually
+    // succeeds, so a failed update leaves the token redeemable to retry.
+    await this.adminClient.schema('core').from('password_reset_tokens').update({ used_at: new Date().toISOString() }).eq('token_id', tokenRow.token_id);
+
+    return { success: true, message: 'Password reset successfully. You can now log in with your new password.' };
   }
 
   // Extracted out of login() solely to replace a for-loop containing an

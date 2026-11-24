@@ -61,6 +61,19 @@ export class ChangePasswordResponseDto {
   @ApiProperty() message!: string;
 }
 
+// Deliberately the same shape and the same generic message whether or not
+// the email matched a real account -- never reveals which emails are
+// registered.
+export class ForgotPasswordResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ example: 'If an account exists for this email, a password reset link has been sent.' }) message!: string;
+}
+
+export class ResetPasswordResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() message!: string;
+}
+
 export class AuthMeDataDto {
   @ApiProperty() user_id!: string;
   @ApiProperty() role_id!: number;
