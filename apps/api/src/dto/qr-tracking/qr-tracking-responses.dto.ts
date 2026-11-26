@@ -220,6 +220,98 @@ export class ListLiveUpdatesResponseDto {
   @ApiProperty({ type: [LiveUpdateRecordDto] }) data!: LiveUpdateRecordDto[];
 }
 
+// =====================================
+// PHOTO AI CHECK
+// =====================================
+
+const PHOTO_AI_MODES = ['off', 'shadow', 'on'];
+const PHOTO_AI_STATUSES = ['passed', 'needs_review', 'flagged', 'unchecked'];
+
+export class PhotoAiSettingsResponseDto {
+  @ApiProperty({ enum: PHOTO_AI_MODES }) mode!: string;
+}
+
+export class SetPhotoAiSettingsResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ enum: PHOTO_AI_MODES }) status!: string;
+}
+
+// GAP FIX note: unlike every other endpoint in this controller, this is
+// consumed directly by Capstone-AI's already-built-and-tested poller --
+// a bare array, not {success, data}. Confirmed against that repo's
+// app/photo_check/schemas.py (PendingPhotoCheck, strict pydantic model).
+export class PendingPhotoCheckDto {
+  @ApiProperty() update_id!: string;
+  @ApiProperty() booking_id!: string;
+  @ApiProperty() pet_id!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) pet_species?: string | null;
+  @ApiProperty() title!: string;
+  @ApiProperty({ description: 'Signed URL to the photo, valid 10 minutes.' }) media_url!: string;
+  @ApiProperty() created_at!: string;
+}
+
+export class PostPhotoCheckResultResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ enum: PHOTO_AI_STATUSES }) status!: string;
+}
+
+export class PhotoAiCheckRecordDto {
+  @ApiProperty() update_id!: string;
+  @ApiProperty() booking_id!: string;
+  @ApiProperty() title!: string;
+  @ApiProperty({ enum: PHOTO_AI_STATUSES }) status!: string;
+  @ApiPropertyOptional() match?: boolean;
+  @ApiPropertyOptional() confidence?: number;
+  @ApiPropertyOptional() observed?: string;
+  @ApiPropertyOptional() reason?: string;
+  @ApiPropertyOptional() model?: string;
+  @ApiPropertyOptional({ enum: ['shadow', 'on'] }) mode_at_check?: string;
+  @ApiPropertyOptional({ type: String, nullable: true, enum: ['confirmed_issue', 'false_alarm'] }) review_outcome?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) reviewed_by?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) reviewed_at?: string | null;
+  @ApiProperty() created_at!: string;
+}
+
+export class GetAiCheckQueueResponseDto {
+  @ApiProperty({ type: [PhotoAiCheckRecordDto] }) data!: PhotoAiCheckRecordDto[];
+  @ApiProperty({ type: PaginationMetaDto }) pagination!: PaginationMetaDto;
+}
+
+export class ReviewAiCheckResponseDto {
+  @ApiProperty() success!: boolean;
+}
+
+export class AiCheckReportDataDto {
+  @ApiProperty() total!: number;
+  @ApiProperty({ type: 'object', additionalProperties: { type: 'number' }, example: { passed: 10, needs_review: 2, flagged: 1 } })
+  by_status!: Record<string, number>;
+  @ApiProperty() confirmed_issues!: number;
+  @ApiProperty() false_alarms!: number;
+}
+
+export class GetAiCheckReportResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: AiCheckReportDataDto }) data!: AiCheckReportDataDto;
+}
+
+export class LiveUpdateAiCheckSummaryDto {
+  @ApiProperty({ enum: PHOTO_AI_STATUSES }) status!: string;
+  @ApiPropertyOptional() confidence?: number;
+  @ApiPropertyOptional() reason?: string;
+}
+
+// GET tracking/live-updates/:pet_id's response for roles 1/2 only --
+// roles 3/4 get LiveUpdateRecordDto with no ai_check field at all
+// (enforced in the service layer, not just this doc).
+export class LiveUpdateRecordWithAiCheckDto extends LiveUpdateRecordDto {
+  @ApiPropertyOptional({ type: LiveUpdateAiCheckSummaryDto, nullable: true }) ai_check?: LiveUpdateAiCheckSummaryDto | null;
+}
+
+export class ListLiveUpdatesWithAiCheckResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: [LiveUpdateRecordWithAiCheckDto] }) data!: LiveUpdateRecordWithAiCheckDto[];
+}
+
 export class SubmitFeedbackResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() feedback_id!: string;

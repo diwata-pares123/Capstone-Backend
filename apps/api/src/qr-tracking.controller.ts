@@ -15,6 +15,7 @@ import { UpdatePetDto } from './dto/qr-tracking/update-pet.dto';
 import { GenerateQrDto } from './dto/qr-tracking/generate-qr.dto';
 import { CheckInDto } from './dto/qr-tracking/check-in.dto';
 import { CreateLiveUpdateDto } from './dto/qr-tracking/live-update.dto';
+import { SetAiCheckSettingsDto, PostPhotoCheckResultDto, ReviewAiCheckDto } from './dto/qr-tracking/photo-ai-check.dto';
 import {
   SubmitFeedbackResponseDto,
   GetFeedbackResponseDto,
@@ -38,7 +39,13 @@ import {
   DeactivatePetResponseDto,
   UpdatePetResponseDto,
   CreateLiveUpdateResponseDto,
-  ListLiveUpdatesResponseDto,
+  PhotoAiSettingsResponseDto,
+  SetPhotoAiSettingsResponseDto,
+  PostPhotoCheckResultResponseDto,
+  GetAiCheckQueueResponseDto,
+  ReviewAiCheckResponseDto,
+  GetAiCheckReportResponseDto,
+  ListLiveUpdatesWithAiCheckResponseDto,
 } from './dto/qr-tracking/qr-tracking-responses.dto';
 
 @ApiTags('QR Tracking')
@@ -162,10 +169,96 @@ export class QrGatewayController {
 
   @Get('tracking/live-updates/:pet_id')
   @Roles(1, 2, 3, 4) // Business Owner, Front Desk, Attendant/Groomer, Pet Owner (own pet)
-  @ApiOperation({ summary: "Fetch a pet's live photo updates" })
-  @ApiResponse({ status: 200, type: ListLiveUpdatesResponseDto })
+  @ApiOperation({ summary: "Fetch a pet's live photo updates. Business Owner/Front Desk additionally get each item's ai_check verdict (roles 3/4 never do)." })
+  @ApiResponse({ status: 200, type: ListLiveUpdatesWithAiCheckResponseDto })
   async listLiveUpdatesForPet(@Request() req: any, @Param('pet_id') petId: string) {
-    return this.qrClient.send({ cmd: 'list_live_updates_for_pet' }, { token: req.user.access_token, petId });
+    return this.qrClient.send({ cmd: 'list_live_updates_for_pet_with_ai_check' }, { token: req.user.access_token, petId, roleId: req.user.role_id });
+  }
+
+  // =====================================
+  // PHOTO AI CHECK
+  // AI verification of attendant Live Update photos (post-moderation only --
+  // the photo is already delivered to the owner before any of this runs;
+  // nothing here can delay, block, or alter that). Verdicts are owned by
+  // this backend; Capstone-AI's worker only ever reports what it saw via
+  // the result route below, authenticated as its own dedicated Front Desk
+  // service account. Visible to roles 1/2 only (D5) -- enforced both by
+  // @Roles() here and again inside the service layer itself.
+  // =====================================
+
+  @Get('tracking/live-updates/ai-check/settings')
+  @Roles(1, 2)
+  @ApiOperation({ summary: 'Fetch the current Photo AI Check mode (off/shadow/on)' })
+  @ApiResponse({ status: 200, type: PhotoAiSettingsResponseDto })
+  async getAiCheckSettings() {
+    return this.qrClient.send({ cmd: 'get_ai_check_settings' }, {});
+  }
+
+  @Post('tracking/live-updates/ai-check/settings')
+  @Roles(1) // Business Owner only
+  @ApiOperation({ summary: 'Set the Photo AI Check mode (off/shadow/on) -- Business Owner only' })
+  @ApiResponse({ status: 201, type: SetPhotoAiSettingsResponseDto })
+  async setAiCheckSettings(@Request() req: any, @Body() body: SetAiCheckSettingsDto) {
+    return this.qrClient.send({ cmd: 'set_ai_check_settings' }, { token: req.user.access_token, mode: body.mode });
+  }
+
+  // Polled by the Capstone-AI worker every ~60s. Returns a BARE ARRAY, not
+  // {success, data} -- confirmed against that repo's already-built poller.py/
+  // schemas.py, which parse this response as-is via a strict pydantic model.
+  @Get('tracking/live-updates/ai-check/pending')
+  @Roles(1, 2)
+  @ApiOperation({ summary: '[Worker] Fetch Live Update photos awaiting an AI check. Bare array response (not wrapped in success/data) -- consumed directly by the Capstone-AI worker.' })
+  @ApiQuery({ name: 'limit', required: false, example: 10 })
+  async getPendingPhotoChecks(@Query('limit') limit?: string) {
+    return this.qrClient.send({ cmd: 'get_pending_photo_checks' }, { limit: limit ? Number(limit) : undefined });
+  }
+
+  // Posted by the Capstone-AI worker, with Idempotency-Key: photo-check:<update_id>
+  // (handled entirely by the existing global IdempotencyInterceptor -- no new
+  // idempotency code needed here).
+  @Post('tracking/live-updates/ai-check/result')
+  @Roles(1, 2)
+  @ApiOperation({ summary: '[Worker] Submit a raw AI verdict for one Live Update photo. The backend maps it to a status band and decides whether to notify -- the worker never computes either.' })
+  @ApiResponse({ status: 201, type: PostPhotoCheckResultResponseDto })
+  async postPhotoCheckResult(@Body() body: PostPhotoCheckResultDto) {
+    return this.qrClient.send({ cmd: 'post_photo_check_result' }, body);
+  }
+
+  @Get('tracking/live-updates/ai-check/queue')
+  @Roles(1, 2)
+  @ApiOperation({ summary: 'Fetch the Photo Checks review queue (paginated, filterable by status/date range)' })
+  @ApiQuery({ name: 'status', required: false, example: 'flagged' })
+  @ApiQuery({ name: 'from', required: false, example: '2026-01-01' })
+  @ApiQuery({ name: 'to', required: false, example: '2026-12-31' })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  @ApiResponse({ status: 200, type: GetAiCheckQueueResponseDto })
+  async getAiCheckQueue(
+    @Query('status') status?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('page') page?: string,
+    @Query('page_size') pageSize?: string,
+  ) {
+    return this.qrClient.send({ cmd: 'get_ai_check_queue' }, { status, from, to, page, pageSize });
+  }
+
+  @Patch('tracking/live-updates/ai-check/:update_id/review')
+  @Roles(1, 2)
+  @ApiOperation({ summary: 'Mark a reviewed Photo Check as a confirmed issue or a false alarm' })
+  @ApiResponse({ status: 200, type: ReviewAiCheckResponseDto })
+  async reviewAiCheck(@Request() req: any, @Param('update_id') updateId: string, @Body() body: ReviewAiCheckDto) {
+    return this.qrClient.send({ cmd: 'review_ai_check' }, { token: req.user.access_token, update_id: updateId, review_outcome: body.review_outcome });
+  }
+
+  @Get('tracking/live-updates/ai-check/report')
+  @Roles(1, 2)
+  @ApiOperation({ summary: 'Summary stats for the Photo Checks panel (counts by status, confirmed issues vs. false alarms)' })
+  @ApiQuery({ name: 'from', required: false, example: '2026-01-01' })
+  @ApiQuery({ name: 'to', required: false, example: '2026-12-31' })
+  @ApiResponse({ status: 200, type: GetAiCheckReportResponseDto })
+  async getAiCheckReport(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.qrClient.send({ cmd: 'get_ai_check_report' }, { from, to });
   }
 
   @Post('qr-tracking/core/pets') // Preserving your exact gap-fix path from earlier

@@ -34,7 +34,8 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./apps/template-repo-be-monorepo/tests/e2e/jest-e2e.json",
     "test:integration": "jest --selectProjects integration --runInBand",
-    "dummy:show": "node ./scripts/show-dummy-account.cjs"
+    "dummy:show": "node ./scripts/show-dummy-account.cjs",
+    "photo-check-worker:provision": "node ./scripts/provision-photo-check-worker.js"
   },
   "dependencies": {
     "@implementsprint/sdk": "^1.1.2",

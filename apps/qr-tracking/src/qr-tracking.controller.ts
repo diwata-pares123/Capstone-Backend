@@ -128,6 +128,49 @@ export class QrTrackingController {
     return this.qrTrackingService.listLiveUpdatesForPet(data);
   }
 
+  @MessagePattern({ cmd: 'list_live_updates_for_pet_with_ai_check' })
+  async listLiveUpdatesForPetWithAiCheck(@Payload() data: { token: string; petId: string; roleId: number }) {
+    return this.qrTrackingService.listLiveUpdatesForPetWithAiCheck(data);
+  }
+
+  // =====================================
+  // PHOTO AI CHECK
+  // =====================================
+  @MessagePattern({ cmd: 'get_ai_check_settings' })
+  async getAiCheckSettings() {
+    return this.qrTrackingService.getAiCheckSettings();
+  }
+
+  @MessagePattern({ cmd: 'set_ai_check_settings' })
+  async setAiCheckSettings(@Payload() data: { token: string; mode: string }) {
+    return this.qrTrackingService.setAiCheckSettings(data);
+  }
+
+  @MessagePattern({ cmd: 'get_pending_photo_checks' })
+  async getPendingPhotoChecks(@Payload() data: { limit?: number }) {
+    return this.qrTrackingService.getPendingPhotoChecks(data);
+  }
+
+  @MessagePattern({ cmd: 'post_photo_check_result' })
+  async postPhotoCheckResult(@Payload() data: { update_id: string; match: boolean; confidence: number; observed: string; reason: string; model: string }) {
+    return this.qrTrackingService.postPhotoCheckResult(data);
+  }
+
+  @MessagePattern({ cmd: 'get_ai_check_queue' })
+  async getAiCheckQueue(@Payload() data: { status?: string; from?: string; to?: string; page?: string; pageSize?: string }) {
+    return this.qrTrackingService.getAiCheckQueue(data);
+  }
+
+  @MessagePattern({ cmd: 'review_ai_check' })
+  async reviewAiCheck(@Payload() data: { token: string; update_id: string; review_outcome: string }) {
+    return this.qrTrackingService.reviewAiCheck(data);
+  }
+
+  @MessagePattern({ cmd: 'get_ai_check_report' })
+  async getAiCheckReport(@Payload() data: { from?: string; to?: string }) {
+    return this.qrTrackingService.getAiCheckReport(data);
+  }
+
   // =====================================
   // FACILITY CARE SCHEDULE
   // =====================================

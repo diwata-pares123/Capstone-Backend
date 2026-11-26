@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, EncryptionUtil, buildPaginatedResponse, parsePagination, verifySupabaseUserRpc, createSignedUrlMap } from '@app/common'; // 👈 Added EncryptionUtil
+import { SupabaseFactory, EncryptionUtil, buildPaginatedResponse, parsePagination, verifySupabaseUserRpc, createSignedUrlMap, mapPhotoAiStatus, shouldNotifyFlagged } from '@app/common'; // 👈 Added EncryptionUtil
 import * as crypto from 'node:crypto';
 
 @Injectable()
@@ -939,6 +939,277 @@ export class QrTrackingService {
       caption: row.caption,
       sent_by: row.sent_by,
       created_at: row.created_at,
+    };
+  }
+
+  // =====================================
+  // PHOTO AI CHECK -- vision-model verification of Live Update photos.
+  // Backend is the brain: the worker (Capstone-AI) only ever reports what it
+  // saw via postPhotoCheckResult; every status-band/notify decision happens
+  // here. Fail-open by construction -- nothing in createLiveUpdate/
+  // listLiveUpdatesForPet depends on any of this, so disabling it (mode
+  // 'off', or simply not running the worker) never blocks a real photo
+  // upload or delivery to the owner.
+  // =====================================
+
+  private static readonly PHOTO_AI_PENDING_WINDOW_HOURS = 24;
+
+  async getAiCheckSettings() {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient.schema('qr_tracking').from('photo_ai_settings').select('mode').eq('id', 1).maybeSingle();
+    if (error) throw new RpcException(error.message);
+    return { mode: data?.mode || 'off' };
+  }
+
+  async setAiCheckSettings(payload: { token: string; mode: string }) {
+    if (!['off', 'shadow', 'on'].includes(payload.mode)) {
+      throw new RpcException({ statusCode: 400, message: "mode must be 'off', 'shadow', or 'on'." });
+    }
+
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('photo_ai_settings')
+      .update({ mode: payload.mode, updated_by: authUser.id, updated_at: new Date().toISOString() })
+      .eq('id', 1)
+      .select('mode')
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'Photo AI settings row is missing.' });
+
+    return { success: true, status: data.mode };
+  }
+
+  // Consumed by the worker's own GET .../pending -- a bare array (not
+  // {success,data}), confirmed directly against Capstone-AI's already-built
+  // and tested poller.py/schemas.py, which parse this response as-is.
+  async getPendingPhotoChecks(payload: { limit?: number }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    const { data: settings } = await adminClient.schema('qr_tracking').from('photo_ai_settings').select('mode').eq('id', 1).maybeSingle();
+    if (!settings || settings.mode === 'off') return [];
+
+    const limit = Math.min(Math.max(Number(payload.limit) || 10, 1), 50);
+    const cutoff = new Date(Date.now() - QrTrackingService.PHOTO_AI_PENDING_WINDOW_HOURS * 60 * 60 * 1000).toISOString();
+
+    // GAP FIX (found while building this): PendingPhotoCheck on the AI side
+    // requires a real, non-null pet_id (strict Pydantic model, not
+    // Optional) -- but live_updates.pet_id is nullable at the DB level
+    // (createLiveUpdate accepts petId ?? null). A null-pet_id row would
+    // crash the worker's own parsing. Excluded here rather than sent and
+    // left to fail client-side -- a check with no known pet isn't useful
+    // to verify against anyway.
+    const { data: rows, error } = await adminClient
+      .schema('qr_tracking')
+      .from('live_updates')
+      .select('update_id, booking_id, pet_id, title, media_path, created_at')
+      .not('pet_id', 'is', null)
+      .gte('created_at', cutoff)
+      .order('created_at', { ascending: false })
+      .limit(limit * 3);
+    if (error) throw new RpcException(error.message);
+
+    const candidates = rows || [];
+    if (candidates.length === 0) return [];
+
+    const { data: existingChecks, error: checksError } = await adminClient
+      .schema('qr_tracking')
+      .from('photo_ai_checks')
+      .select('update_id')
+      .in('update_id', candidates.map((r: any) => r.update_id));
+    if (checksError) throw new RpcException(checksError.message);
+    const alreadyChecked = new Set((existingChecks || []).map((r: any) => r.update_id));
+
+    const pending = candidates.filter((r: any) => !alreadyChecked.has(r.update_id)).slice(0, limit);
+    if (pending.length === 0) return [];
+
+    const petIds = [...new Set(pending.map((r: any) => r.pet_id))];
+    const { data: pets, error: petsError } = await adminClient.schema('core').from('pets').select('pet_id, species').in('pet_id', petIds);
+    if (petsError) throw new RpcException(petsError.message);
+    const speciesByPetId = new Map((pets || []).map((p: any) => [p.pet_id, p.species]));
+
+    const signedUrlByPath = await createSignedUrlMap(adminClient.storage, QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET, pending.map((r: any) => r.media_path), 600);
+
+    return pending
+      .map((r: any) => ({
+        update_id: r.update_id,
+        booking_id: r.booking_id,
+        pet_id: r.pet_id,
+        pet_species: speciesByPetId.get(r.pet_id) || null,
+        title: r.title,
+        media_url: signedUrlByPath.get(r.media_path) || null,
+        created_at: r.created_at,
+      }))
+      .filter((r: any) => r.media_url);
+  }
+
+  // Consumed by the worker's own POST .../result -- the one place a verdict
+  // enters the system. The worker never computes a status itself; it only
+  // ever sends the raw {match, confidence, observed, reason, model} it saw.
+  async postPhotoCheckResult(payload: { update_id: string; match: boolean; confidence: number; observed: string; reason: string; model: string }) {
+    const { update_id, match, confidence, observed, reason, model } = payload;
+
+    if (typeof confidence !== 'number' || Number.isNaN(confidence) || confidence < 0 || confidence > 1) {
+      throw new RpcException({ statusCode: 400, message: 'confidence must be a number between 0 and 1.' });
+    }
+    if (typeof observed !== 'string' || observed.length === 0 || observed.length > 120) {
+      throw new RpcException({ statusCode: 400, message: 'observed must be a non-empty string of at most 120 characters.' });
+    }
+    if (typeof reason !== 'string' || reason.length === 0 || reason.length > 200) {
+      throw new RpcException({ statusCode: 400, message: 'reason must be a non-empty string of at most 200 characters.' });
+    }
+    if (typeof match !== 'boolean') {
+      throw new RpcException({ statusCode: 400, message: 'match must be a boolean.' });
+    }
+
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    const { data: liveUpdate, error: luError } = await adminClient
+      .schema('qr_tracking')
+      .from('live_updates')
+      .select('update_id, booking_id, title')
+      .eq('update_id', update_id)
+      .maybeSingle();
+    if (luError) throw new RpcException(luError.message);
+    if (!liveUpdate) throw new RpcException({ statusCode: 404, message: 'No such live update.' });
+
+    const { data: settingsRow } = await adminClient.schema('qr_tracking').from('photo_ai_settings').select('mode').eq('id', 1).maybeSingle();
+    // mode_at_check only ever records 'shadow'/'on' -- a result arriving
+    // while mode is 'off' still gets scored and stored (the worker itself
+    // already refuses to call /pending or /result at all while mode is
+    // 'off', so this only matters if mode was flipped off mid-flight).
+    const mode: 'shadow' | 'on' = settingsRow?.mode === 'on' ? 'on' : 'shadow';
+
+    const status = mapPhotoAiStatus({ match, confidence, observed });
+
+    const { data: existing, error: existingError } = await adminClient
+      .schema('qr_tracking')
+      .from('photo_ai_checks')
+      .select('update_id')
+      .eq('update_id', update_id)
+      .maybeSingle();
+    if (existingError) throw new RpcException(existingError.message);
+
+    const row = {
+      update_id,
+      booking_id: liveUpdate.booking_id,
+      title: liveUpdate.title,
+      status,
+      match,
+      confidence,
+      observed,
+      reason,
+      model,
+      mode_at_check: mode,
+    };
+
+    if (existing) {
+      const { error } = await adminClient.schema('qr_tracking').from('photo_ai_checks').update(row).eq('update_id', update_id);
+      if (error) throw new RpcException(error.message);
+    } else {
+      const { error } = await adminClient.schema('qr_tracking').from('photo_ai_checks').insert(row);
+      if (error) throw new RpcException(error.message);
+    }
+
+    if (shouldNotifyFlagged(status, mode)) {
+      const title = `Photo check flagged — update ${update_id}`;
+      const body = `An AI check flagged a Live Update photo (booking ${liveUpdate.booking_id}) as a possible mismatch: ${reason}`;
+      await this.ensureNotificationOnce(adminClient, 'frontdesk', title, body, 'Photo Checks');
+      await this.ensureNotificationOnce(adminClient, 'bussowner', title, body, 'Photo Checks');
+    }
+
+    return { success: true, status };
+  }
+
+  async getAiCheckQueue(payload: { status?: string; from?: string; to?: string; page?: string; pageSize?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize, 100);
+
+    let query = adminClient.schema('qr_tracking').from('photo_ai_checks').select('*', { count: 'exact' }).order('created_at', { ascending: false });
+    if (payload.status) query = query.eq('status', payload.status);
+    if (payload.from) query = query.gte('created_at', payload.from);
+    if (payload.to) query = query.lte('created_at', payload.to);
+
+    const { data, error, count } = await query.range(from, to);
+    if (error) throw new RpcException(error.message);
+
+    return buildPaginatedResponse(data || [], page, pageSize, count || 0);
+  }
+
+  async reviewAiCheck(payload: { token: string; update_id: string; review_outcome: string }) {
+    if (!['confirmed_issue', 'false_alarm'].includes(payload.review_outcome)) {
+      throw new RpcException({ statusCode: 400, message: "review_outcome must be 'confirmed_issue' or 'false_alarm'." });
+    }
+
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const authUser = await verifySupabaseUserRpc(client);
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('photo_ai_checks')
+      .update({ review_outcome: payload.review_outcome, reviewed_by: authUser.id, reviewed_at: new Date().toISOString() })
+      .eq('update_id', payload.update_id)
+      .select('update_id')
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data) throw new RpcException({ statusCode: 404, message: 'No such photo check.' });
+
+    return { success: true };
+  }
+
+  async getAiCheckReport(payload: { from?: string; to?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    let query = adminClient.schema('qr_tracking').from('photo_ai_checks').select('status, review_outcome, created_at');
+    if (payload.from) query = query.gte('created_at', payload.from);
+    if (payload.to) query = query.lte('created_at', payload.to);
+
+    const { data, error } = await query;
+    if (error) throw new RpcException(error.message);
+
+    const rows = data || [];
+    const byStatus: Record<string, number> = {};
+    for (const row of rows) byStatus[row.status] = (byStatus[row.status] || 0) + 1;
+    const falseAlarms = rows.filter((r: any) => r.review_outcome === 'false_alarm').length;
+    const confirmedIssues = rows.filter((r: any) => r.review_outcome === 'confirmed_issue').length;
+
+    return {
+      success: true,
+      data: {
+        total: rows.length,
+        by_status: byStatus,
+        confirmed_issues: confirmedIssues,
+        false_alarms: falseAlarms,
+      },
+    };
+  }
+
+  // Attaches ai_check ONLY for roles 1/2 -- enforced here (an explicit
+  // allow-list on the role actually making the call), not left to the
+  // gateway alone, so a future gateway route that forgets the role check
+  // can never leak this to roles 3/4/5 through this shared method.
+  async listLiveUpdatesForPetWithAiCheck(payload: { token: string; petId: string; roleId: number }) {
+    const base = await this.listLiveUpdatesForPet(payload);
+    if (![1, 2].includes(payload.roleId) || !base.success) return base;
+
+    const updateIds = base.data.map((d: any) => d.update_id);
+    if (updateIds.length === 0) return base;
+
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data: checks, error } = await adminClient
+      .schema('qr_tracking')
+      .from('photo_ai_checks')
+      .select('update_id, status, confidence, reason')
+      .in('update_id', updateIds);
+    if (error) throw new RpcException(error.message);
+
+    const checkByUpdateId = new Map((checks || []).map((c: any) => [c.update_id, { status: c.status, confidence: c.confidence, reason: c.reason }]));
+    return {
+      success: true,
+      data: base.data.map((d: any) => ({ ...d, ai_check: checkByUpdateId.get(d.update_id) || null })),
     };
   }
 
@@ -1988,7 +2259,7 @@ export class QrTrackingService {
     }
   }
 
-  private async ensureNotificationOnce(adminClient: any, audience: string, title: string, body: string): Promise<void> {
+  private async ensureNotificationOnce(adminClient: any, audience: string, title: string, body: string, link?: string | null): Promise<void> {
     const { data: existing, error: existingError } = await adminClient
       .schema('system')
       .from('notifications')
@@ -1999,7 +2270,7 @@ export class QrTrackingService {
     if (existingError) throw new RpcException(existingError.message);
     if (existing) return;
 
-    await this.createNotification({ audience, title, body });
+    await this.createNotification({ audience, title, body, link: link ?? null });
   }
 
   async setRoutineCompletion(payload: { token: string; completion: { booking_id: string; step_key: string; done: boolean } }) {
