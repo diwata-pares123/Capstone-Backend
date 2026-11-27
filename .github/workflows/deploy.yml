@@ -63,6 +63,74 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
 
+  # Informational only, deliberately not in deploy's `needs:` -- this repo has
+  # never had `npm run lint` enforced in CI, and running it live found 5,872
+  # pre-existing errors (2,414 auto-fixable). Turning that into a blocking
+  # gate on day one would break the currently-green pipeline on code nobody
+  # has ever had to fix -- a real CI break this change would cause, not a
+  # regression it's catching. continue-on-error keeps this purely a signal
+  # until that backlog is deliberately addressed and this is promoted to
+  # blocking on purpose.
+  lint:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      GITHUB_TOKEN: ${{ secrets.NPM_GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run lint
+
+  # Informational only, same non-blocking reasoning as lint above -- flags
+  # existing vulnerable transitive deps (confirmed live: 12 in production
+  # deps alone, including one critical) without auto-fixing them or failing
+  # the build. `npm audit fix` can change transitive dependency versions
+  # (and --force can introduce breaking changes), so applying it is a human
+  # decision, not something to do silently from a CI step.
+  security-audit:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      GITHUB_TOKEN: ${{ secrets.NPM_GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm audit --omit=dev
+
+  # sonar-project.properties has existed in this repo with zero CI wiring --
+  # grepping every workflow confirmed no reference to it anywhere before this.
+  # Needs a SONAR_TOKEN secret (not yet present in this repo's secrets as of
+  # this change) pointing at a real SonarCloud project before this step does
+  # anything beyond failing harmlessly; continue-on-error means its absence
+  # never blocks the pipeline. fetch-depth: 0 is required by the scanner for
+  # proper blame/history-based analysis. Coverage comes from the fast "api"
+  # Jest project only (no Docker needed) -- enough to populate
+  # sonar.javascript.lcov.reportPaths without adding real CI time via the
+  # slow Docker-based integration suite.
+  sonarcloud:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      GITHUB_TOKEN: ${{ secrets.NPM_GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx jest --selectProjects api --coverage --coverageReporters=lcov
+      - uses: SonarSource/sonarqube-scan-action@v4
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
   integration-test:
     needs: typecheck
     runs-on: ubuntu-latest
