@@ -84,15 +84,16 @@ jobs:
       - run: npm ci
       - run: npm run lint
 
-  # Informational only, same non-blocking reasoning as lint above -- flags
-  # existing vulnerable transitive deps (confirmed live: 12 in production
-  # deps alone, including one critical) without auto-fixing them or failing
-  # the build. `npm audit fix` can change transitive dependency versions
-  # (and --force can introduce breaking changes), so applying it is a human
-  # decision, not something to do silently from a CI step.
+  # BLOCKING (promoted 2026-11-28): production deps were genuinely vulnerable
+  # (12 findings, 1 critical -- proxy-addr IP spoofing) until fixed via
+  # `npm audit fix` and verified against the real stack; now clean with zero
+  # backlog to break on, so this gates deploy for real -- any new production
+  # vulnerability blocks a release instead of just being logged. `npm audit
+  # fix` can change transitive dependency versions (and --force can
+  # introduce breaking changes), so applying a fix stays a human decision,
+  # never done silently from this step.
   security-audit:
     runs-on: ubuntu-latest
-    continue-on-error: true
     env:
       GITHUB_TOKEN: ${{ secrets.NPM_GITHUB_TOKEN }}
     steps:
@@ -187,7 +188,7 @@ jobs:
         run: docker compose down -v
 
   deploy:
-    needs: [typecheck, integration-test]
+    needs: [typecheck, integration-test, security-audit]
     runs-on: ubuntu-latest
     steps:
       - name: SSH into the VM and redeploy
