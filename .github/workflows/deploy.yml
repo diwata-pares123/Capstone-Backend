@@ -167,15 +167,6 @@ jobs:
           INVENTORY_SERVICE_HOST=service_inventory
           BILLING_SERVICE_HOST=service_billing
           EOF
-      # TEMPORARY DIAGNOSTIC -- prints a plain number (not secret-shaped, so
-      # GitHub won't mask it), to prove the actual resolved length instead of
-      # guessing further. Remove once the real root cause is confirmed.
-      - name: DEBUG - report AES_ENCRYPTION_KEY's real length in the written .env
-        run: |
-          awk -F'=' '/^AES_ENCRYPTION_KEY=/{print "AES_ENCRYPTION_KEY length in .env:", length($2)}' .env
-          echo "Raw secret length as GitHub resolved it: ${#AES_KEY_CHECK}"
-        env:
-          AES_KEY_CHECK: ${{ secrets.AES_ENCRYPTION_KEY }}
       - name: Build and start the full backend stack
         run: docker compose up -d --build
       - name: Wait for the Gateway to be healthy
