@@ -194,11 +194,26 @@ jobs:
     steps:
       - name: SSH into the VM and redeploy
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          AES_ENCRYPTION_KEY: ${{ secrets.AES_ENCRYPTION_KEY }}
         with:
           host: ${{ secrets.VM_HOST }}
           username: ${{ secrets.VM_USER }}
           key: ${{ secrets.VM_SSH_KEY }}
+          envs: AES_ENCRYPTION_KEY
           script: |
             cd ${{ secrets.VM_DEPLOY_PATH }}
             git pull
+            if [ "${#AES_ENCRYPTION_KEY}" -ne 32 ]; then
+              echo "AES_ENCRYPTION_KEY must be exactly 32 characters" >&2
+              exit 1
+            fi
+            touch .env
+            tmp="$(mktemp .env.XXXXXX)"
+            trap 'rm -f "$tmp"' EXIT
+            awk -F= '$1 !~ /^[[:space:]]*AES_ENCRYPTION_KEY[[:space:]]*$/ { print }' .env > "$tmp"
+            printf 'AES_ENCRYPTION_KEY=%s\n' "$AES_ENCRYPTION_KEY" >> "$tmp"
+            chmod 600 "$tmp"
+            mv "$tmp" .env
+            trap - EXIT
             docker compose -f docker-compose.prod.yml up -d --build
