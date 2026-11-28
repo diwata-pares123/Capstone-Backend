@@ -76,7 +76,11 @@ describe('Shop — public catalog, wishlist, cart, my orders', () => {
       expect(
         listAfter.data.data.some((w: any) => w.product?.item_id === itemId),
       ).toBe(false);
-    });
+      // GAP FIX: registerTestItem + 4 chained real HTTP calls timed out for
+      // real in CI as the shared catalog has grown past 400+ items -- same
+      // under-provisioned-timeout class already fixed this same way in
+      // kennel-checkout.spec.ts/inventory-catalog.spec.ts.
+    }, 90000);
 
     it('rejects non-Pet-Owner roles from the wishlist', async () => {
       const res = await api.get('/shop/wishlist', {

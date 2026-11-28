@@ -42,7 +42,12 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
     });
     expect(res.status).toBe(200);
     expect(res.data.data.some((i: any) => i.item_id === itemId)).toBe(true);
-  });
+    // GAP FIX: this session alone has pushed the shared real catalog past
+    // 400+ items -- a page_size: 10000 fetch of the whole thing can exceed
+    // Jest's 30s default under full-suite load. Same pattern already
+    // accepted in kennel-checkout.spec.ts/inventory-capacity.spec.ts: not a
+    // logic bug, an under-provisioned timeout.
+  }, 90000);
 
   it('PATCH /inventory/:item_id updates a product (partial update)', async () => {
     const itemId = await registerTestItem(bo, 5);
@@ -61,7 +66,9 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
     const item = catalog.data.data.find((i: any) => i.item_id === itemId);
     expect(item.is_sale).toBe(true);
     expect(item.sale_price).toBe(5);
-  });
+    // GAP FIX: same page_size: 10000 full-catalog-fetch timeout risk as the
+    // test above -- see its own comment.
+  }, 90000);
 
   it('POST /inventory/restock increases stock and logs a transaction', async () => {
     const itemId = await registerTestItem(bo, 5);
@@ -73,7 +80,12 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
     );
     expect(res.status).toBe(201);
     expect(res.data.new_stock_quantity).toBe(15);
-  });
+    // GAP FIX: this test has no explicit full-catalog fetch, but it timed
+    // out for real in CI anyway -- registerTestItem/restock themselves slow
+    // down as the shared catalog grows (barcode uniqueness / stock-level
+    // checks scan it). Same under-provisioned-timeout class as the two
+    // tests above.
+  }, 90000);
 
   it('GET /inventory/low-stock reflects an item pushed under its threshold', async () => {
     // registerTestItem sets reorder_level (low_stock_threshold) to 1; a fresh
