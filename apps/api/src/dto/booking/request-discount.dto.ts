@@ -6,7 +6,11 @@ import { IsNumber, IsNotEmpty, IsString, Max, Min } from 'class-validator';
 // resolved server-side from the booking's own total_price, same pattern as
 // payment-proof amounts and the reservation fee earlier this session.
 export class RequestDiscountDto {
-  @ApiProperty({ example: 10, description: 'Discount percentage, 1-100. No server-side cap beyond that — Business Owner approval is the real control.' })
+  @ApiProperty({
+    example: 10,
+    description:
+      'Discount percentage, 1-100. No server-side cap beyond that — Business Owner approval is the real control.',
+  })
   @IsNumber()
   @Min(1)
   @Max(100)

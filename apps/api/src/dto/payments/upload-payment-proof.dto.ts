@@ -1,8 +1,19 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min, MaxLength } from 'class-validator';
+import {
+  IsIn,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+  MaxLength,
+} from 'class-validator';
 
 export class UploadPaymentProofDto {
-  @ApiProperty({ example: 'booking', description: '"booking" or "order" — which record this proof is for.' })
+  @ApiProperty({
+    example: 'booking',
+    description: '"booking" or "order" — which record this proof is for.',
+  })
   @IsString()
   @IsIn(['booking', 'order'])
   reference_type!: 'booking' | 'order';
@@ -19,7 +30,11 @@ export class UploadPaymentProofDto {
   // sane max: this covers both GCash and bank transfers, and bank
   // reference formats vary too much across providers to validate
   // safely against a single pattern.
-  @ApiProperty({ example: '1234567890123', description: "The GCash/bank transaction reference number from the receipt." })
+  @ApiProperty({
+    example: '1234567890123',
+    description:
+      'The GCash/bank transaction reference number from the receipt.',
+  })
   @IsString()
   @IsNotEmpty()
   @MaxLength(100)
@@ -32,13 +47,20 @@ export class UploadPaymentProofDto {
   // self-reported here, no longer). Left optional/accepted rather than
   // removed so an older client still sending it doesn't break — the
   // global ValidationPipe just drops it silently either way.
-  @ApiPropertyOptional({ deprecated: true, example: 850.0, description: 'Ignored — the real amount is always resolved server-side for both bookings and orders now.' })
+  @ApiPropertyOptional({
+    deprecated: true,
+    example: 850.0,
+    description:
+      'Ignored — the real amount is always resolved server-side for both bookings and orders now.',
+  })
   @IsOptional()
   @IsNumber()
   @Min(0.01)
   amount?: number;
 
-  @ApiProperty({ description: 'Base64-encoded screenshot (data URI prefix optional).' })
+  @ApiProperty({
+    description: 'Base64-encoded screenshot (data URI prefix optional).',
+  })
   @IsString()
   @IsNotEmpty()
   image_base64!: string;

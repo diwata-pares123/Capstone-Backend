@@ -12,7 +12,8 @@ export class NotificationRecordDto {
 
 export class ListNotificationsResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiProperty({ type: [NotificationRecordDto] }) data!: NotificationRecordDto[];
+  @ApiProperty({ type: [NotificationRecordDto] })
+  data!: NotificationRecordDto[];
 }
 
 export class MarkNotificationsReadResponseDto {

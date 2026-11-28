@@ -18,8 +18,15 @@ export async function createSignedUrlMap(
   const uniquePaths = [...new Set(paths.filter(Boolean))];
   if (uniquePaths.length === 0) return new Map();
 
-  const { data, error } = await storageClient.from(bucket).createSignedUrls(uniquePaths, expiresIn);
+  const { data, error } = await storageClient
+    .from(bucket)
+    .createSignedUrls(uniquePaths, expiresIn);
   if (error || !data) return new Map(uniquePaths.map((p) => [p, null]));
 
-  return new Map(data.map((entry: any) => [entry.path, entry.error ? null : entry.signedUrl || null]));
+  return new Map(
+    data.map((entry: any) => [
+      entry.path,
+      entry.error ? null : entry.signedUrl || null,
+    ]),
+  );
 }

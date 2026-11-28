@@ -1,8 +1,22 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsISO8601, IsOptional, IsString } from 'class-validator';
 
-const PLATFORMS = ['Facebook', 'Instagram', 'TikTok', 'Website', 'Email', 'In-store'];
-const TYPES = ['Promo', 'Event', 'Educational', 'Pet Feature', 'Testimonial', 'Announcement'];
+const PLATFORMS = [
+  'Facebook',
+  'Instagram',
+  'TikTok',
+  'Website',
+  'Email',
+  'In-store',
+];
+const TYPES = [
+  'Promo',
+  'Event',
+  'Educational',
+  'Pet Feature',
+  'Testimonial',
+  'Announcement',
+];
 const STATUSES = ['Idea', 'Drafting', 'Scheduled', 'Posted'];
 
 export class UpdateMarketingEntryDto {

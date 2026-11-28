@@ -1,18 +1,35 @@
-import { api, authHeader, createTestPet, loadSharedAccount, TestAccount, uniqueBookingSlot } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  createTestPet,
+  loadSharedAccount,
+  uniqueBookingSlot,
+} from './helpers/test-client';
 
 // Tiny 1x1 transparent PNG -- content doesn't matter, only that each upload
 // lands at its own distinct storage path (keyed by reference_id/booking_id).
-const TINY_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const TINY_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 async function submitDaycareBooking(poToken: string): Promise<string> {
   const petId = await createTestPet(poToken);
   const slot = uniqueBookingSlot();
   const submit = await api.post(
     '/booking/submit',
-    { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
+    {
+      pet_id: petId,
+      service_type: 'daycare',
+      booking_date: slot.date,
+      time_slot: slot.time,
+      total_price: 500,
+    },
     { headers: authHeader(poToken) },
   );
-  if (!submit.data?.success) throw new Error(`Failed to submit test booking: ${JSON.stringify(submit.data)}`);
+  if (!submit.data?.success)
+    throw new Error(
+      `Failed to submit test booking: ${JSON.stringify(submit.data)}`,
+    );
   return submit.data.booking_id;
 }
 
@@ -42,19 +59,34 @@ describe('Payment proofs — signed URL batching', () => {
 
     const uploadA = await api.post(
       '/payments/proof',
-      { reference_type: 'booking', reference_id: bookingIdA, reference_number: `IT-A-${Date.now()}`, image_base64: TINY_PNG_BASE64, mime_type: 'image/png' },
+      {
+        reference_type: 'booking',
+        reference_id: bookingIdA,
+        reference_number: `IT-A-${Date.now()}`,
+        image_base64: TINY_PNG_BASE64,
+        mime_type: 'image/png',
+      },
       { headers: authHeader(po.accessToken) },
     );
     expect(uploadA.status).toBe(201);
 
     const uploadB = await api.post(
       '/payments/proof',
-      { reference_type: 'booking', reference_id: bookingIdB, reference_number: `IT-B-${Date.now()}`, image_base64: TINY_PNG_BASE64, mime_type: 'image/png' },
+      {
+        reference_type: 'booking',
+        reference_id: bookingIdB,
+        reference_number: `IT-B-${Date.now()}`,
+        image_base64: TINY_PNG_BASE64,
+        mime_type: 'image/png',
+      },
       { headers: authHeader(po.accessToken) },
     );
     expect(uploadB.status).toBe(201);
 
-    const listRes = await api.get('/payments', { params: { page_size: 500 }, headers: authHeader(bo.accessToken) });
+    const listRes = await api.get('/payments', {
+      params: { page_size: 500 },
+      headers: authHeader(bo.accessToken),
+    });
     expect(listRes.status).toBe(200);
 
     const rows: any[] = listRes.data?.data || [];
@@ -92,19 +124,34 @@ describe('Waivers — signed URL batching', () => {
 
     const waiverA = await api.post(
       '/booking/waiver',
-      { booking_id: bookingIdA, pet_id: petId, waiver_content: 'IT waiver A', scan_base64: TINY_PNG_BASE64, mime_type: 'image/png' },
+      {
+        booking_id: bookingIdA,
+        pet_id: petId,
+        waiver_content: 'IT waiver A',
+        scan_base64: TINY_PNG_BASE64,
+        mime_type: 'image/png',
+      },
       { headers: authHeader(po.accessToken) },
     );
     expect(waiverA.status).toBe(201);
 
     const waiverB = await api.post(
       '/booking/waiver',
-      { booking_id: bookingIdB, pet_id: petId, waiver_content: 'IT waiver B', scan_base64: TINY_PNG_BASE64, mime_type: 'image/png' },
+      {
+        booking_id: bookingIdB,
+        pet_id: petId,
+        waiver_content: 'IT waiver B',
+        scan_base64: TINY_PNG_BASE64,
+        mime_type: 'image/png',
+      },
       { headers: authHeader(po.accessToken) },
     );
     expect(waiverB.status).toBe(201);
 
-    const listRes = await api.get('/booking/waivers', { params: { pageSize: 500 }, headers: authHeader(bo.accessToken) });
+    const listRes = await api.get('/booking/waivers', {
+      params: { pageSize: 500 },
+      headers: authHeader(bo.accessToken),
+    });
     expect(listRes.status).toBe(200);
 
     const rows: any[] = listRes.data?.data || [];

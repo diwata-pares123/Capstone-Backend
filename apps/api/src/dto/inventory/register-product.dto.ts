@@ -34,7 +34,11 @@ export class RegisterProductDto {
   // account password, checked server-side against their own email before
   // the mutation runs — wrong password rejects with 401, same pattern as
   // auth.service.ts's changePassword.
-  @ApiProperty({ example: 'MyAccountPassword123!', description: "The caller's own account password, re-verified before this mutation runs." })
+  @ApiProperty({
+    example: 'MyAccountPassword123!',
+    description:
+      "The caller's own account password, re-verified before this mutation runs.",
+  })
   @IsString()
   @IsNotEmpty()
   confirm_password!: string;

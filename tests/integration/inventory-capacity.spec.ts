@@ -1,4 +1,14 @@
-import { api, authHeader, clearCart, createTestPet, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount, uniqueBookingSlot } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  clearCart,
+  createTestPet,
+  loadSharedAccount,
+  registerTestItem,
+  deactivateTestItem,
+  uniqueBookingSlot,
+} from './helpers/test-client';
 
 describe('Service-supply mapping, projected shortages, and booking capacity warning', () => {
   let bo: TestAccount;
@@ -37,8 +47,12 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
     expect(create.status).toBe(201);
     const mappingId = create.data.mapping_id;
 
-    const list = await api.get('/inventory/service-supplies', { headers: authHeader(bo.accessToken) });
-    expect(list.data.data.some((m: any) => m.mapping_id === mappingId)).toBe(true);
+    const list = await api.get('/inventory/service-supplies', {
+      headers: authHeader(bo.accessToken),
+    });
+    expect(list.data.data.some((m: any) => m.mapping_id === mappingId)).toBe(
+      true,
+    );
 
     const update = await api.patch(
       `/inventory/service-supplies/${mappingId}`,
@@ -47,7 +61,9 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
     );
     expect(update.status).toBe(200);
 
-    const del = await api.delete(`/inventory/service-supplies/${mappingId}`, { headers: authHeader(bo.accessToken) });
+    const del = await api.delete(`/inventory/service-supplies/${mappingId}`, {
+      headers: authHeader(bo.accessToken),
+    });
     expect(del.status).toBe(200);
   });
 
@@ -82,7 +98,13 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
       const slot = uniqueBookingSlot();
       const res = await api.post(
         '/booking/submit',
-        { pet_id: petId, service_type: 'vet_consultations', booking_date: slot.date, time_slot: slot.time, add_on_keys: ['general_consult'] },
+        {
+          pet_id: petId,
+          service_type: 'vet_consultations',
+          booking_date: slot.date,
+          time_slot: slot.time,
+          add_on_keys: ['general_consult'],
+        },
         { headers: authHeader(po.accessToken) },
       );
       expect(res.status).toBe(201); // never blocked, regardless of warning
@@ -102,7 +124,13 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
     const slot = uniqueBookingSlot();
     const res = await api.post(
       '/booking/submit',
-      { pet_id: petId, service_type: 'essentials', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
+      {
+        pet_id: petId,
+        service_type: 'essentials',
+        booking_date: slot.date,
+        time_slot: slot.time,
+        total_price: 500,
+      },
       { headers: authHeader(po.accessToken) },
     );
     expect(res.status).toBe(201);
@@ -110,17 +138,26 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
   });
 
   it('projected-shortages reflects real upcoming demand against real stock', async () => {
-    const res = await api.get('/inventory/projected-shortages', { headers: authHeader(bo.accessToken) });
+    const res = await api.get('/inventory/projected-shortages', {
+      headers: authHeader(bo.accessToken),
+    });
     expect(res.status).toBe(200);
     expect(Array.isArray(res.data.data)).toBe(true);
   });
 
   describe('shop order self-cancellation', () => {
-    async function placeTestOrder(): Promise<{ orderId: string; itemId: string }> {
+    async function placeTestOrder(): Promise<{
+      orderId: string;
+      itemId: string;
+    }> {
       await clearCart(po.accessToken);
       const itemId = await registerTestItem(bo, 5);
       createdItemIds.push(itemId);
-      await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
+      await api.post(
+        '/shop/cart',
+        { item_id: itemId, quantity: 1 },
+        { headers: authHeader(po.accessToken) },
+      );
       const checkout = await api.post(
         '/shop/checkout',
         { delivery_method: 'pickup', confirmed: true },
@@ -133,15 +170,29 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
       const { orderId, itemId } = await placeTestOrder();
 
       // page_size set generously high — see inventory-catalog.spec.ts for why.
-      const before = await api.get('/inventory', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
-      const stockBefore = before.data.data.find((i: any) => i.item_id === itemId).stock_quantity;
+      const before = await api.get('/inventory', {
+        params: { page_size: 10000 },
+        headers: authHeader(bo.accessToken),
+      });
+      const stockBefore = before.data.data.find(
+        (i: any) => i.item_id === itemId,
+      ).stock_quantity;
 
-      const cancel = await api.patch(`/shop/orders/${orderId}/cancel`, { confirmed: true }, { headers: authHeader(po.accessToken) });
+      const cancel = await api.patch(
+        `/shop/orders/${orderId}/cancel`,
+        { confirmed: true },
+        { headers: authHeader(po.accessToken) },
+      );
       expect(cancel.status).toBe(200);
       expect(cancel.data.status).toBe('cancelled');
 
-      const after = await api.get('/inventory', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
-      const stockAfter = after.data.data.find((i: any) => i.item_id === itemId).stock_quantity;
+      const after = await api.get('/inventory', {
+        params: { page_size: 10000 },
+        headers: authHeader(bo.accessToken),
+      });
+      const stockAfter = after.data.data.find(
+        (i: any) => i.item_id === itemId,
+      ).stock_quantity;
       expect(stockAfter).toBe(stockBefore + 1);
       // GAP FIX: 7 sequential real HTTP calls (register item, cart, checkout,
       // two full-catalog fetches, cancel) -- same class of under-provisioned
@@ -153,16 +204,28 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
 
     it('blocks cancellation once staff has marked the order "ready"', async () => {
       const { orderId } = await placeTestOrder();
-      await api.patch(`/shop/orders/${orderId}/status`, { status: 'ready' }, { headers: authHeader(bo.accessToken) });
+      await api.patch(
+        `/shop/orders/${orderId}/status`,
+        { status: 'ready' },
+        { headers: authHeader(bo.accessToken) },
+      );
 
-      const cancel = await api.patch(`/shop/orders/${orderId}/cancel`, { confirmed: true }, { headers: authHeader(po.accessToken) });
+      const cancel = await api.patch(
+        `/shop/orders/${orderId}/cancel`,
+        { confirmed: true },
+        { headers: authHeader(po.accessToken) },
+      );
       expect(cancel.status).toBe(409);
       expect(cancel.data.message).toContain('already');
     });
 
     it('rejects a non-owner (and non-Pet-Owner role) from cancelling', async () => {
       const { orderId } = await placeTestOrder();
-      const res = await api.patch(`/shop/orders/${orderId}/cancel`, { confirmed: true }, { headers: authHeader(bo.accessToken) });
+      const res = await api.patch(
+        `/shop/orders/${orderId}/cancel`,
+        { confirmed: true },
+        { headers: authHeader(bo.accessToken) },
+      );
       expect(res.status).toBe(403);
     });
   });

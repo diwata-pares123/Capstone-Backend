@@ -7,7 +7,10 @@ export class ReviewPromotionDto extends ConfirmActionDto {
   @IsIn(['approved', 'rejected'])
   decision!: 'approved' | 'rejected';
 
-  @ApiPropertyOptional({ example: 'Pricing conflicts with the current grooming promo.', description: 'Only stored when decision is "rejected".' })
+  @ApiPropertyOptional({
+    example: 'Pricing conflicts with the current grooming promo.',
+    description: 'Only stored when decision is "rejected".',
+  })
   @IsOptional()
   @IsString()
   reason?: string;

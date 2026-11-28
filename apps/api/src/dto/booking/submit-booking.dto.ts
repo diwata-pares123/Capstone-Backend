@@ -1,5 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import {
+  IsArray,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
 
 // GAP FIX: total_price used to be required here, trusted straight from
 // the client's own pricing config — any caller without that exact
@@ -15,7 +24,11 @@ export class SubmitBookingDto {
   @IsNotEmpty()
   pet_id!: string;
 
-  @ApiProperty({ example: 'grooming', description: 'grooming | boarding | daycare | training | vet_consultations | essentials' })
+  @ApiProperty({
+    example: 'grooming',
+    description:
+      'grooming | boarding | daycare | training | vet_consultations | essentials',
+  })
   @IsString()
   @IsNotEmpty()
   service_type!: string;
@@ -48,13 +61,20 @@ export class SubmitBookingDto {
   @IsString()
   type_option?: string;
 
-  @ApiPropertyOptional({ example: 3, description: 'Boarding + type_option "Hourly" only — number of hours, defaults to 1 if omitted.' })
+  @ApiPropertyOptional({
+    example: 3,
+    description:
+      'Boarding + type_option "Hourly" only — number of hours, defaults to 1 if omitted.',
+  })
   @IsOptional()
   @IsInt()
   @Min(1)
   hourly_duration?: number;
 
-  @ApiPropertyOptional({ example: 'advanced', description: 'Required for training. One of: basic | advanced | bundle.' })
+  @ApiPropertyOptional({
+    example: 'advanced',
+    description: 'Required for training. One of: basic | advanced | bundle.',
+  })
   @IsOptional()
   @IsIn(['basic', 'advanced', 'bundle'])
   training_type?: string;
@@ -62,7 +82,8 @@ export class SubmitBookingDto {
   @ApiPropertyOptional({
     type: [String],
     example: ['nail_trim_file', 'ear_cleaning'],
-    description: 'Selected add-on/service keys. Required (at least one) for vet_consultations. See GET /booking/pricing-catalog for the full key list per service_type.',
+    description:
+      'Selected add-on/service keys. Required (at least one) for vet_consultations. See GET /booking/pricing-catalog for the full key list per service_type.',
   })
   @IsOptional()
   @IsArray()
@@ -74,7 +95,11 @@ export class SubmitBookingDto {
   // pricing config) — it's a manually-priced/miscellaneous booking type,
   // not one of the 5 catalog-priced types this migration covers. Ignored
   // for every other service_type.
-  @ApiPropertyOptional({ example: 500, description: "Only used for service_type 'essentials', which has no fixed pricing catalog. Ignored for every other service_type." })
+  @ApiPropertyOptional({
+    example: 500,
+    description:
+      "Only used for service_type 'essentials', which has no fixed pricing catalog. Ignored for every other service_type.",
+  })
   @IsOptional()
   @IsNumber()
   @Min(0.01)

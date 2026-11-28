@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
-import { Transport, MicroserviceOptions } from '@nestjs/microservices';
+import type { MicroserviceOptions } from '@nestjs/microservices';
+import { Transport } from '@nestjs/microservices';
 import { InventoryServiceModule } from './inventory-service.module'; // <-- Corrected import
 
 async function bootstrap() {
@@ -9,7 +10,7 @@ async function bootstrap() {
       transport: Transport.TCP,
       options: {
         host: '0.0.0.0', // <-- FIX: Changed from 127.0.0.1 to 0.0.0.0
-        port: 3003, 
+        port: 3003,
       },
     },
   );

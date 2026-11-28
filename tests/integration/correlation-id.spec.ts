@@ -14,7 +14,10 @@ describe('Correlation ID', () => {
 
   it('echoes back a caller-provided correlation ID exactly, instead of generating a new one', async () => {
     const myId = `test-trace-${Date.now()}`;
-    const res = await api.get('/shop/products', { params: { page_size: 1 }, headers: { 'X-Correlation-Id': myId } });
+    const res = await api.get('/shop/products', {
+      params: { page_size: 1 },
+      headers: { 'X-Correlation-Id': myId },
+    });
     expect(res.status).toBe(200);
     expect(res.headers['x-correlation-id']).toBe(myId);
   });
@@ -26,7 +29,9 @@ describe('Correlation ID', () => {
     ]);
     expect(res1.headers['x-correlation-id']).toBeDefined();
     expect(res2.headers['x-correlation-id']).toBeDefined();
-    expect(res1.headers['x-correlation-id']).not.toBe(res2.headers['x-correlation-id']);
+    expect(res1.headers['x-correlation-id']).not.toBe(
+      res2.headers['x-correlation-id'],
+    );
   });
 
   it('is still present even when a Guard rejects the request before it reaches the controller', async () => {
@@ -35,7 +40,9 @@ describe('Correlation ID', () => {
     // runs Guards before Interceptors — RolesGuard rejects this
     // unauthenticated request before an interceptor would ever run.
     const myId = `guard-rejection-${Date.now()}`;
-    const res = await api.get('/auth/me', { headers: { 'X-Correlation-Id': myId } });
+    const res = await api.get('/auth/me', {
+      headers: { 'X-Correlation-Id': myId },
+    });
     expect(res.status).toBe(401);
     expect(res.headers['x-correlation-id']).toBe(myId);
   });

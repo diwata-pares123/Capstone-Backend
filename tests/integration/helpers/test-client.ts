@@ -7,7 +7,10 @@ import * as dotenv from 'dotenv';
 
 dotenv.config({ path: path.join(__dirname, '..', '..', '.env') });
 
-const SHARED_ACCOUNTS_FILE = path.join(os.tmpdir(), 'capstone-integration-accounts.json');
+const SHARED_ACCOUNTS_FILE = path.join(
+  os.tmpdir(),
+  'capstone-integration-accounts.json',
+);
 
 // These tests hit the real running Gateway (docker compose stack), the same
 // way every curl test this session did — no mocks, real Supabase-backed
@@ -61,7 +64,10 @@ export interface TestAccount {
 // got a Pet Owner back instead — same bug found and fixed in
 // global-setup.js's own account creation. Promoting via the admin client
 // afterward, same as that fix.
-export async function createTestAccount(rolePrefix: string, roleId: number): Promise<TestAccount> {
+export async function createTestAccount(
+  rolePrefix: string,
+  roleId: number,
+): Promise<TestAccount> {
   const email = `it-${rolePrefix}-${uniqueSuffix()}@mailinator.com`;
   const password = 'TestPass123!';
 
@@ -72,20 +78,34 @@ export async function createTestAccount(rolePrefix: string, roleId: number): Pro
     role_id: roleId,
   });
   if (!signupRes.data?.success) {
-    throw new Error(`Failed to create test account (${rolePrefix}): ${JSON.stringify(signupRes.data)}`);
+    throw new Error(
+      `Failed to create test account (${rolePrefix}): ${JSON.stringify(signupRes.data)}`,
+    );
   }
 
   const loginRes = await api.post('/auth/login', { email, password });
   const accessToken = loginRes.data?.data?.access_token;
   const userId = loginRes.data?.data?.user?.user_id;
   if (!accessToken || !userId) {
-    throw new Error(`Failed to log in test account (${rolePrefix}): ${JSON.stringify(loginRes.data)}`);
+    throw new Error(
+      `Failed to log in test account (${rolePrefix}): ${JSON.stringify(loginRes.data)}`,
+    );
   }
 
   if (roleId !== 4) {
-    const admin = createClient(process.env.SUPABASE_URL as string, process.env.SUPABASE_SERVICE_ROLE_KEY as string);
-    const { error } = await admin.schema('core').from('users').update({ role_id: roleId }).eq('user_id', userId);
-    if (error) throw new Error(`Failed to promote test account (${rolePrefix}) to role_id ${roleId}: ${error.message}`);
+    const admin = createClient(
+      process.env.SUPABASE_URL as string,
+      process.env.SUPABASE_SERVICE_ROLE_KEY as string,
+    );
+    const { error } = await admin
+      .schema('core')
+      .from('users')
+      .update({ role_id: roleId })
+      .eq('user_id', userId);
+    if (error)
+      throw new Error(
+        `Failed to promote test account (${rolePrefix}) to role_id ${roleId}: ${error.message}`,
+      );
   }
 
   return { email, password, userId, accessToken };
@@ -96,7 +116,9 @@ export async function createTestAccount(rolePrefix: string, roleId: number): Pro
 // this suite's total /auth/login volume low enough to not collide with the
 // login endpoint's own 10-req/60s rate limit (see rate-limiting.spec.ts,
 // which deliberately exhausts that same bucket).
-export function loadSharedAccount(role: 'bo' | 'po' | 'fd' | 'groomer' | 'mgr'): TestAccount {
+export function loadSharedAccount(
+  role: 'bo' | 'po' | 'fd' | 'groomer' | 'mgr',
+): TestAccount {
   const raw = fs.readFileSync(SHARED_ACCOUNTS_FILE, 'utf-8');
   const accounts = JSON.parse(raw);
   return accounts[role];
@@ -109,7 +131,10 @@ export function loadSharedAccount(role: 'bo' | 'po' | 'fd' | 'groomer' | 'mgr'):
 // never sent it, so every call was actually failing 400 against the real
 // backend until now. Takes the full account (not just its token) since the
 // password has to come from the account the token belongs to.
-export async function registerTestItem(bo: TestAccount, stockQuantity: number): Promise<string> {
+export async function registerTestItem(
+  bo: TestAccount,
+  stockQuantity: number,
+): Promise<string> {
   const res = await api.post(
     '/inventory',
     {
@@ -123,14 +148,24 @@ export async function registerTestItem(bo: TestAccount, stockQuantity: number): 
     },
     { headers: authHeader(bo.accessToken) },
   );
-  if (!res.data?.success) throw new Error(`Failed to register test item: ${JSON.stringify(res.data)}`);
+  if (!res.data?.success)
+    throw new Error(
+      `Failed to register test item: ${JSON.stringify(res.data)}`,
+    );
   return res.data.item_id;
 }
 
 // Cleanup counterpart — deactivates (soft-deletes) a test item instead of
 // leaving it in the catalog forever. Same password-confirm requirement.
-export async function deactivateTestItem(bo: TestAccount, itemId: string): Promise<void> {
-  await api.patch(`/inventory/${itemId}/deactivate`, { confirm_password: bo.password }, { headers: authHeader(bo.accessToken) });
+export async function deactivateTestItem(
+  bo: TestAccount,
+  itemId: string,
+): Promise<void> {
+  await api.patch(
+    `/inventory/${itemId}/deactivate`,
+    { confirm_password: bo.password },
+    { headers: authHeader(bo.accessToken) },
+  );
 }
 
 // booking.bookings has a real "unique_booking_slot" constraint (one booking
@@ -183,7 +218,9 @@ export async function clearCart(poToken: string): Promise<void> {
     // own item_id, despite the route's param name. Using item.item_id
     // here always 404'd silently (api never throws on non-2xx), so this
     // helper has never actually deleted anything since it was written.
-    await api.delete(`/shop/cart/${item.cart_item_id}`, { headers: authHeader(poToken) });
+    await api.delete(`/shop/cart/${item.cart_item_id}`, {
+      headers: authHeader(poToken),
+    });
   }
 }
 
@@ -193,6 +230,7 @@ export async function createTestPet(poToken: string): Promise<string> {
     { name: `IT-Pet-${uniqueSuffix()}`, species: 'Dog', weight: 10 },
     { headers: authHeader(poToken) },
   );
-  if (!res.data?.success) throw new Error(`Failed to create test pet: ${JSON.stringify(res.data)}`);
+  if (!res.data?.success)
+    throw new Error(`Failed to create test pet: ${JSON.stringify(res.data)}`);
   return res.data.pet_id;
 }

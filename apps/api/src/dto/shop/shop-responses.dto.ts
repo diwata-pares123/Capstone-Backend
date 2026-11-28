@@ -21,7 +21,9 @@ export class ProductRecordDto {
   @ApiPropertyOptional({ type: [String] }) image_urls?: string[];
   @ApiPropertyOptional() is_new?: boolean;
   @ApiPropertyOptional() is_sale?: boolean;
-  @ApiPropertyOptional({ type: Number, nullable: true }) sale_price?: number | null;
+  @ApiPropertyOptional({ type: Number, nullable: true }) sale_price?:
+    | number
+    | null;
 }
 
 export class ShopPaginationMetaDto {
@@ -34,13 +36,15 @@ export class ShopPaginationMetaDto {
 export class GetShopProductsResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: [ProductRecordDto] }) data!: ProductRecordDto[];
-  @ApiProperty({ type: ShopPaginationMetaDto }) pagination!: ShopPaginationMetaDto;
+  @ApiProperty({ type: ShopPaginationMetaDto })
+  pagination!: ShopPaginationMetaDto;
 }
 
 export class WishlistEntryDto {
   @ApiProperty() wishlist_id!: string;
   @ApiProperty() added_at!: string;
-  @ApiPropertyOptional({ type: ProductRecordDto, nullable: true }) product?: ProductRecordDto | null;
+  @ApiPropertyOptional({ type: ProductRecordDto, nullable: true })
+  product?: ProductRecordDto | null;
 }
 
 export class GetWishlistResponseDto {
@@ -65,7 +69,8 @@ export class CartLineDto {
   @ApiProperty() quantity!: number;
   @ApiProperty() unit_price!: number;
   @ApiProperty() line_total!: number;
-  @ApiPropertyOptional({ type: ProductRecordDto, nullable: true }) product?: ProductRecordDto | null;
+  @ApiPropertyOptional({ type: ProductRecordDto, nullable: true })
+  product?: ProductRecordDto | null;
 }
 
 export class GetCartResponseDto {
@@ -90,7 +95,8 @@ export class OrderItemLineDto {
   @ApiProperty() quantity!: number;
   @ApiProperty() unit_price!: number;
   @ApiProperty() subtotal!: number;
-  @ApiPropertyOptional({ type: ProductRecordDto, nullable: true }) product?: ProductRecordDto | null;
+  @ApiPropertyOptional({ type: ProductRecordDto, nullable: true })
+  product?: ProductRecordDto | null;
 }
 
 export class OrderRecordDto {
@@ -109,7 +115,8 @@ export class OrderRecordDto {
 export class GetMyOrdersResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: [OrderRecordDto] }) data!: OrderRecordDto[];
-  @ApiProperty({ type: ShopPaginationMetaDto }) pagination!: ShopPaginationMetaDto;
+  @ApiProperty({ type: ShopPaginationMetaDto })
+  pagination!: ShopPaginationMetaDto;
 }
 
 export class UpdateOrderStatusResponseDto {
@@ -137,7 +144,8 @@ export class CustomerListEntryDto {
 export class GetCustomerListResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: [CustomerListEntryDto] }) data!: CustomerListEntryDto[];
-  @ApiProperty({ type: ShopPaginationMetaDto }) pagination!: ShopPaginationMetaDto;
+  @ApiProperty({ type: ShopPaginationMetaDto })
+  pagination!: ShopPaginationMetaDto;
 }
 
 export class CustomerOwnerDto {
@@ -159,19 +167,25 @@ export class GetCustomerPurchaseSummaryResponseDto {
   @ApiProperty() total_orders!: number;
   @ApiProperty() total_spent!: number;
   @ApiProperty() average_order_value!: number;
-  @ApiPropertyOptional({ type: String, nullable: true }) first_order_date?: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true }) most_recent_order_date?: string | null;
-  @ApiProperty({ type: [MostOrderedItemDto] }) most_ordered_items!: MostOrderedItemDto[];
+  @ApiPropertyOptional({ type: String, nullable: true }) first_order_date?:
+    | string
+    | null;
+  @ApiPropertyOptional({ type: String, nullable: true })
+  most_recent_order_date?: string | null;
+  @ApiProperty({ type: [MostOrderedItemDto] })
+  most_ordered_items!: MostOrderedItemDto[];
 }
 
 export class CustomerPurchasePatternEntryDto {
   @ApiProperty({ type: CustomerOwnerDto }) owner!: CustomerOwnerDto;
   @ApiProperty() total_orders!: number;
   @ApiProperty() total_spent!: number;
-  @ApiProperty({ type: [MostOrderedItemDto] }) most_ordered_items!: MostOrderedItemDto[];
+  @ApiProperty({ type: [MostOrderedItemDto] })
+  most_ordered_items!: MostOrderedItemDto[];
 }
 
 export class GetCustomerPurchasePatternsResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiProperty({ type: [CustomerPurchasePatternEntryDto] }) data!: CustomerPurchasePatternEntryDto[];
+  @ApiProperty({ type: [CustomerPurchasePatternEntryDto] })
+  data!: CustomerPurchasePatternEntryDto[];
 }

@@ -1,6 +1,22 @@
 // apps/api/src/auth/auth.controller.ts
-import { Controller, Post, Patch, Body, Get, Param, Query, UseGuards, Request } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
+import {
+  Controller,
+  Post,
+  Patch,
+  Body,
+  Get,
+  Param,
+  Query,
+  UseGuards,
+  Request,
+} from '@nestjs/common';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiResponse,
+  ApiBearerAuth,
+  ApiQuery,
+} from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { RolesGuard, Roles } from '@app/common'; // <-- FIXED IMPORT!
@@ -46,7 +62,10 @@ export class AuthController {
   }
 
   @Post('refresh')
-  @ApiOperation({ summary: "Exchange a refresh_token (from /auth/login) for a new access_token/refresh_token pair, without re-prompting the user to log in" })
+  @ApiOperation({
+    summary:
+      'Exchange a refresh_token (from /auth/login) for a new access_token/refresh_token pair, without re-prompting the user to log in',
+  })
   @ApiResponse({ status: 201, type: RefreshTokenResponseDto })
   async refresh(@Body() body: RefreshTokenDto) {
     return this.authService.refresh(body);
@@ -54,7 +73,10 @@ export class AuthController {
 
   @Post('forgot-password')
   @Throttle({ default: { limit: 10, ttl: 60000 } })
-  @ApiOperation({ summary: 'Request a password reset email. Always returns the same generic success message, whether or not the email matches an account.' })
+  @ApiOperation({
+    summary:
+      'Request a password reset email. Always returns the same generic success message, whether or not the email matches an account.',
+  })
   @ApiResponse({ status: 201, type: ForgotPasswordResponseDto })
   async forgotPassword(@Body() body: ForgotPasswordDto) {
     return this.authService.forgotPassword(body.email);
@@ -62,14 +84,20 @@ export class AuthController {
 
   @Post('reset-password')
   @Throttle({ default: { limit: 10, ttl: 60000 } })
-  @ApiOperation({ summary: 'Set a new password using the token from a forgot-password email (valid 1 hour, single-use).' })
+  @ApiOperation({
+    summary:
+      'Set a new password using the token from a forgot-password email (valid 1 hour, single-use).',
+  })
   @ApiResponse({ status: 201, type: ResetPasswordResponseDto })
   async resetPassword(@Body() body: ResetPasswordDto) {
     return this.authService.resetPassword(body.token, body.new_password);
   }
 
   @Post('google-sync')
-  @ApiOperation({ summary: 'Sync a Google-authenticated Supabase session, creating the profile row if new' })
+  @ApiOperation({
+    summary:
+      'Sync a Google-authenticated Supabase session, creating the profile row if new',
+  })
   @ApiResponse({ status: 201, type: LoginResponseDto })
   async googleSync(@Body() body: GoogleSyncDto) {
     return this.authService.googleSync(body);
@@ -78,7 +106,7 @@ export class AuthController {
   @Post('change-password')
   @ApiBearerAuth()
   @UseGuards(RolesGuard)
-  @ApiOperation({ summary: 'Change the current user\'s password' })
+  @ApiOperation({ summary: "Change the current user's password" })
   @ApiResponse({ status: 201, type: ChangePasswordResponseDto })
   async changePassword(@Request() req: any, @Body() body: ChangePasswordDto) {
     return this.authService.changePassword(req.user.user_id, body);
@@ -88,13 +116,16 @@ export class AuthController {
   @ApiBearerAuth()
   @UseGuards(RolesGuard)
   @Roles(1, 2)
-  @ApiOperation({ summary: 'Get the current authenticated user\'s profile (Business Owner / Front Desk)' })
+  @ApiOperation({
+    summary:
+      "Get the current authenticated user's profile (Business Owner / Front Desk)",
+  })
   @ApiResponse({ status: 200, type: GetProfileResponseDto })
   // FIX 2: Explicitly declared 'req: any' to satisfy TypeScript
   getProfile(@Request() req: any) {
     return {
       success: true,
-      data: req.user
+      data: req.user,
     };
   }
 
@@ -105,7 +136,10 @@ export class AuthController {
   @ApiBearerAuth()
   @UseGuards(RolesGuard)
   @Roles(1, 5)
-  @ApiOperation({ summary: 'Staff-only: create an account of any role (Manager cannot create role_id 1)' })
+  @ApiOperation({
+    summary:
+      'Staff-only: create an account of any role (Manager cannot create role_id 1)',
+  })
   @ApiResponse({ status: 201, type: SignUpResponseDto })
   async createAccount(@Request() req: any, @Body() body: CreateAccountDto) {
     return this.authService.createAccountByStaff(req.user.role_id, body);
@@ -119,7 +153,10 @@ export class AuthController {
   @ApiBearerAuth()
   @UseGuards(RolesGuard)
   @Roles(1, 2, 5)
-  @ApiOperation({ summary: 'Staff-only: list all accounts (Manager/Front Desk do not see Business Owner accounts)' })
+  @ApiOperation({
+    summary:
+      'Staff-only: list all accounts (Manager/Front Desk do not see Business Owner accounts)',
+  })
   @ApiQuery({ name: 'search', required: false })
   @ApiResponse({ status: 200, type: ListAccountsResponseDto })
   async listAccounts(@Request() req: any, @Query('search') search?: string) {
@@ -130,9 +167,15 @@ export class AuthController {
   @ApiBearerAuth()
   @UseGuards(RolesGuard)
   @Roles(1, 5)
-  @ApiOperation({ summary: 'Staff-only: deactivate an account (blocks login and every API call, does not delete data)' })
+  @ApiOperation({
+    summary:
+      'Staff-only: deactivate an account (blocks login and every API call, does not delete data)',
+  })
   @ApiResponse({ status: 200, type: SetAccountActiveResponseDto })
-  async deactivateAccount(@Request() req: any, @Param('user_id') userId: string) {
+  async deactivateAccount(
+    @Request() req: any,
+    @Param('user_id') userId: string,
+  ) {
     return this.authService.setAccountActive(req.user.role_id, userId, false);
   }
 
@@ -140,9 +183,14 @@ export class AuthController {
   @ApiBearerAuth()
   @UseGuards(RolesGuard)
   @Roles(1, 5)
-  @ApiOperation({ summary: 'Staff-only: reactivate a previously deactivated account' })
+  @ApiOperation({
+    summary: 'Staff-only: reactivate a previously deactivated account',
+  })
   @ApiResponse({ status: 200, type: SetAccountActiveResponseDto })
-  async reactivateAccount(@Request() req: any, @Param('user_id') userId: string) {
+  async reactivateAccount(
+    @Request() req: any,
+    @Param('user_id') userId: string,
+  ) {
     return this.authService.setAccountActive(req.user.role_id, userId, true);
   }
 }

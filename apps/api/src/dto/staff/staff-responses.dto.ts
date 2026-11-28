@@ -1,11 +1,20 @@
-import { ApiProperty, ApiPropertyOptional, ApiExtraModels, getSchemaPath } from '@nestjs/swagger';
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  ApiExtraModels,
+  getSchemaPath,
+} from '@nestjs/swagger';
 
 export class ScheduleRowDto {
   @ApiProperty() schedule_id!: string;
   @ApiProperty() staff_id!: string;
   @ApiProperty() day_of_week!: number;
-  @ApiPropertyOptional({ type: String, nullable: true }) shift_start?: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true }) shift_end?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) shift_start?:
+    | string
+    | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) shift_end?:
+    | string
+    | null;
   @ApiProperty() is_day_off!: boolean;
   @ApiProperty() updated_at!: string;
 }
@@ -22,8 +31,12 @@ export class ListScheduleBulkResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({
     type: 'object',
-    additionalProperties: { type: 'array', items: { $ref: getSchemaPath(ScheduleRowDto) } },
-    description: 'Keyed by staff_id — every requested id is present, as an empty array if that staff member has no schedule rows.',
+    additionalProperties: {
+      type: 'array',
+      items: { $ref: getSchemaPath(ScheduleRowDto) },
+    },
+    description:
+      'Keyed by staff_id — every requested id is present, as an empty array if that staff member has no schedule rows.',
   })
   data!: Record<string, ScheduleRowDto[]>;
 }
@@ -37,10 +50,21 @@ export class AttendanceRowDto {
   @ApiProperty() attendance_id!: string;
   @ApiProperty() staff_id!: string;
   @ApiProperty() date!: string;
-  @ApiPropertyOptional({ type: String, nullable: true }) clock_in?: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true }) clock_out?: string | null;
-  @ApiProperty({ enum: ['on_time', 'late', 'absent', 'on_leave'] }) status!: string;
-  @ApiPropertyOptional({ type: String, nullable: true, description: "Resolved name of the Front Desk/Manager who set this row manually, null for a normal self clock-in." }) marked_by?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) clock_in?:
+    | string
+    | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) clock_out?:
+    | string
+    | null;
+  @ApiProperty({ enum: ['on_time', 'late', 'absent', 'on_leave'] })
+  status!: string;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      'Resolved name of the Front Desk/Manager who set this row manually, null for a normal self clock-in.',
+  })
+  marked_by?: string | null;
 }
 
 export class ListAttendanceResponseDto {
@@ -55,8 +79,12 @@ export class ListAttendanceBulkResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({
     type: 'object',
-    additionalProperties: { type: 'array', items: { $ref: getSchemaPath(AttendanceRowDto) } },
-    description: 'Keyed by staff_id — every requested id is present, as an empty array if that staff member has no attendance rows.',
+    additionalProperties: {
+      type: 'array',
+      items: { $ref: getSchemaPath(AttendanceRowDto) },
+    },
+    description:
+      'Keyed by staff_id — every requested id is present, as an empty array if that staff member has no attendance rows.',
   })
   data!: Record<string, AttendanceRowDto[]>;
 }
@@ -70,7 +98,9 @@ export class StaffAssignmentDto {
   @ApiProperty() pet_id!: string;
   @ApiProperty() pet_name!: string;
   @ApiProperty() owner_name!: string;
-  @ApiPropertyOptional({ type: String, nullable: true }) owner_contact_number?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) owner_contact_number?:
+    | string
+    | null;
   @ApiProperty() service!: string;
   @ApiProperty() booking_id!: string;
 }

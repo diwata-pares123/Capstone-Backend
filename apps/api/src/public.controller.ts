@@ -15,7 +15,9 @@ export class PublicGatewayController {
   constructor(@Inject('QR_SERVICE') private readonly qrClient: ClientProxy) {}
 
   @Get('landing-highlights')
-  @ApiOperation({ summary: 'Public landing page stats and testimonials (no auth required)' })
+  @ApiOperation({
+    summary: 'Public landing page stats and testimonials (no auth required)',
+  })
   @ApiResponse({ status: 200, type: LandingHighlightsResponseDto })
   async getLandingHighlights() {
     return this.qrClient.send({ cmd: 'get_landing_highlights' }, {});

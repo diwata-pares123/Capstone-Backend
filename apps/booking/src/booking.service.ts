@@ -1,6 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, EncryptionUtil, parsePagination, verifySupabaseUserRpc, createSignedUrlMap } from '@app/common';
+import {
+  SupabaseFactory,
+  EncryptionUtil,
+  parsePagination,
+  verifySupabaseUserRpc,
+  createSignedUrlMap,
+} from '@app/common';
 import {
   computeBookingPrice,
   GROOMING_SIZES,
@@ -22,11 +28,18 @@ import {
 // builds a {key: price} slice of ADDON_PRICES for one service type's key
 // list, with an optional override map for keys that collide across
 // service types (currently only vet's "medication").
-function addOnsForKeys(keys: string[], overrides: Record<string, number | null> = {}): Record<string, number | null> {
-  return keys.reduce((acc, key) => {
-    acc[key] = (key in overrides ? overrides[key] : ADDON_PRICES[key]) ?? null;
-    return acc;
-  }, {} as Record<string, number | null>);
+function addOnsForKeys(
+  keys: string[],
+  overrides: Record<string, number | null> = {},
+): Record<string, number | null> {
+  return keys.reduce(
+    (acc, key) => {
+      acc[key] =
+        (key in overrides ? overrides[key] : ADDON_PRICES[key]) ?? null;
+      return acc;
+    },
+    {} as Record<string, number | null>,
+  );
 }
 
 @Injectable()
@@ -41,8 +54,12 @@ export class BookingService {
   // SERVICE_TYPE_MAP values as inventory-service.service.ts (kept in
   // sync manually — no shared constants file exists across apps yet).
   private static readonly SERVICE_TYPE_NAMES: { [id: number]: string } = {
-    1: 'grooming', 2: 'boarding', 3: 'daycare',
-    4: 'training', 5: 'vet_consultations', 6: 'essentials',
+    1: 'grooming',
+    2: 'boarding',
+    3: 'daycare',
+    4: 'training',
+    5: 'vet_consultations',
+    6: 'essentials',
   };
 
   // Reverse of the above, same keys as checkSlotAvailability's/
@@ -52,17 +69,27 @@ export class BookingService {
   // the backend (ServiceBookingPage.jsx's BACKEND_SERVICE_TYPE) — the
   // same translation applies to availability blocks.
   private static readonly SERVICE_TYPE_IDS: { [name: string]: number } = {
-    grooming: 1, boarding: 2, daycare: 3,
-    training: 4, vet_consultations: 5, essentials: 6,
+    grooming: 1,
+    boarding: 2,
+    daycare: 3,
+    training: 4,
+    vet_consultations: 5,
+    essentials: 6,
   };
 
   // GAP FIX: auto-balanced staff assignment. Only grooming routes to a
   // groomer; every other service type is attendant-type work, per
   // explicit business decision (not guessed). Tracking/display only —
   // does NOT gate who can confirm a booking (Front Desk/BO only, unchanged).
-  private static readonly SPECIALIZATION_BY_SERVICE_TYPE: { [id: number]: 'attendant' | 'groomer' } = {
-    1: 'groomer', 2: 'attendant', 3: 'attendant',
-    4: 'attendant', 5: 'attendant', 6: 'attendant',
+  private static readonly SPECIALIZATION_BY_SERVICE_TYPE: {
+    [id: number]: 'attendant' | 'groomer';
+  } = {
+    1: 'groomer',
+    2: 'attendant',
+    3: 'attendant',
+    4: 'attendant',
+    5: 'attendant',
+    6: 'attendant',
   };
 
   // GAP FIX: fixed reservation fee, same amount for every booking
@@ -121,11 +148,19 @@ export class BookingService {
     return Math.round((b.total_price - (b.discount_amount || 0)) * 100) / 100;
   }
 
-  private async resolveNames(client: any, bookings: any[], opts: { owners: boolean; serviceRequest?: boolean }) {
+  private async resolveNames(
+    client: any,
+    bookings: any[],
+    opts: { owners: boolean; serviceRequest?: boolean },
+  ) {
     const includeServiceRequest = opts.serviceRequest ?? opts.owners;
     const petIds = [...new Set(bookings.map((b) => b.pet_id).filter(Boolean))];
-    const ownerIds = opts.owners ? [...new Set(bookings.map((b) => b.owner_id).filter(Boolean))] : [];
-    const staffIds = [...new Set(bookings.map((b) => b.assigned_staff_id).filter(Boolean))];
+    const ownerIds = opts.owners
+      ? [...new Set(bookings.map((b) => b.owner_id).filter(Boolean))]
+      : [];
+    const staffIds = [
+      ...new Set(bookings.map((b) => b.assigned_staff_id).filter(Boolean)),
+    ];
     // GAP FIX: Front Desk's real Check-In action needs qr_string (=
     // pets.qr_code_id, confirmed identical in generatePetQrCode/
     // lookupPetByQr) + service_request_id, neither of which existed
@@ -133,7 +168,9 @@ export class BookingService {
     // for already-confirmed bookings (the ITIL trigger creates it on
     // confirm) — absent/null here correctly means "not confirmed yet,
     // can't check in."
-    const bookingIds = includeServiceRequest ? [...new Set(bookings.map((b) => b.booking_id).filter(Boolean))] : [];
+    const bookingIds = includeServiceRequest
+      ? [...new Set(bookings.map((b) => b.booking_id).filter(Boolean))]
+      : [];
 
     // GAP FIX: assigned_staff_name was silently resolving to "Unknown
     // Staff" for every booking — confirmed live. core.users RLS lets a
@@ -148,49 +185,97 @@ export class BookingService {
     // getBelongings in qr-tracking.service.ts, same root cause.
     const adminClient = SupabaseFactory.createAdminClient();
 
-    const [petsRows, ownersRows, staffRows, requestsRows, waiversRows] = await Promise.all([
-      this.fetchChunked(() => client.schema('core').from('pets'), 'pet_id', petIds, 'pet_id, name, qr_code_id'),
-      this.fetchChunked(() => adminClient.schema('core').from('users'), 'user_id', ownerIds, 'user_id, name'),
-      this.fetchChunked(() => adminClient.schema('core').from('users'), 'user_id', staffIds, 'user_id, name'),
-      this.fetchChunked(() => client.schema('qr_tracking').from('service_requests'), 'booking_id', bookingIds, 'request_id, booking_id, status'),
-      // GAP FIX: Pet Owner had no way to find out a waiver was rejected —
-      // My Bookings never exposed it. New flow: rejected falls back to
-      // manual-at-check-in automatically, so this is shown as a note, not
-      // a re-upload prompt.
-      this.fetchChunked(() => adminClient.schema('booking').from('waivers'), 'booking_id', bookingIds, 'booking_id, status, reject_reason'),
-    ]);
+    const [petsRows, ownersRows, staffRows, requestsRows, waiversRows] =
+      await Promise.all([
+        this.fetchChunked(
+          () => client.schema('core').from('pets'),
+          'pet_id',
+          petIds,
+          'pet_id, name, qr_code_id',
+        ),
+        this.fetchChunked(
+          () => adminClient.schema('core').from('users'),
+          'user_id',
+          ownerIds,
+          'user_id, name',
+        ),
+        this.fetchChunked(
+          () => adminClient.schema('core').from('users'),
+          'user_id',
+          staffIds,
+          'user_id, name',
+        ),
+        this.fetchChunked(
+          () => client.schema('qr_tracking').from('service_requests'),
+          'booking_id',
+          bookingIds,
+          'request_id, booking_id, status',
+        ),
+        // GAP FIX: Pet Owner had no way to find out a waiver was rejected —
+        // My Bookings never exposed it. New flow: rejected falls back to
+        // manual-at-check-in automatically, so this is shown as a note, not
+        // a re-upload prompt.
+        this.fetchChunked(
+          () => adminClient.schema('booking').from('waivers'),
+          'booking_id',
+          bookingIds,
+          'booking_id, status, reject_reason',
+        ),
+      ]);
 
     const petNameMap = new Map(petsRows.map((p: any) => [p.pet_id, p.name]));
-    const petQrMap = new Map(petsRows.map((p: any) => [p.pet_id, p.qr_code_id]));
-    const ownerNameMap = new Map(ownersRows.map((u: any) => [u.user_id, u.name]));
-    const staffNameMap = new Map(staffRows.map((u: any) => [u.user_id, u.name]));
-    const serviceRequestMap = new Map(requestsRows.map((r: any) => [r.booking_id, r.request_id]));
-    const waiverStatusMap = new Map(waiversRows.map((w: any) => [w.booking_id, w.status]));
-    const waiverRejectReasonMap = new Map(waiversRows.map((w: any) => [w.booking_id, w.reject_reason]));
+    const petQrMap = new Map(
+      petsRows.map((p: any) => [p.pet_id, p.qr_code_id]),
+    );
+    const ownerNameMap = new Map(
+      ownersRows.map((u: any) => [u.user_id, u.name]),
+    );
+    const staffNameMap = new Map(
+      staffRows.map((u: any) => [u.user_id, u.name]),
+    );
+    const serviceRequestMap = new Map(
+      requestsRows.map((r: any) => [r.booking_id, r.request_id]),
+    );
+    const waiverStatusMap = new Map(
+      waiversRows.map((w: any) => [w.booking_id, w.status]),
+    );
+    const waiverRejectReasonMap = new Map(
+      waiversRows.map((w: any) => [w.booking_id, w.reject_reason]),
+    );
     // GAP FIX: service_request_id alone doesn't tell the FE whether a pet
     // has already been checked in — that's this separate, more granular
     // lifecycle status (confirmed -> checked_in -> ...), not the booking's
     // own status. Without it there's no way to know whether to show
     // Check-In, hide it because it already happened, or show Check-Out
     // instead.
-    const serviceRequestStatusMap = new Map(requestsRows.map((r: any) => [r.booking_id, r.status]));
+    const serviceRequestStatusMap = new Map(
+      requestsRows.map((r: any) => [r.booking_id, r.status]),
+    );
 
     return bookings.map((b) => ({
       ...b,
-      service_type: BookingService.SERVICE_TYPE_NAMES[b.service_type_id] || String(b.service_type_id),
+      service_type:
+        BookingService.SERVICE_TYPE_NAMES[b.service_type_id] ||
+        String(b.service_type_id),
       pet_name: petNameMap.get(b.pet_id) || 'Unknown Pet',
       // total_price itself is never overwritten by a discount — this is the
       // only place the "real payable amount" is computed for display.
       discounted_total: this.resolveDiscountedTotal(b),
-      ...(opts.owners ? { owner_name: ownerNameMap.get(b.owner_id) || 'Unknown Owner' } : {}),
-      assigned_staff_name: b.assigned_staff_id ? staffNameMap.get(b.assigned_staff_id) || 'Unknown Staff' : null,
+      ...(opts.owners
+        ? { owner_name: ownerNameMap.get(b.owner_id) || 'Unknown Owner' }
+        : {}),
+      assigned_staff_name: b.assigned_staff_id
+        ? staffNameMap.get(b.assigned_staff_id) || 'Unknown Staff'
+        : null,
       ...(includeServiceRequest
         ? {
             pet_qr_code_id: petQrMap.get(b.pet_id) || null,
             service_request_id: serviceRequestMap.get(b.booking_id) || null,
-            service_request_status: serviceRequestStatusMap.get(b.booking_id) || null,
+            service_request_status:
+              serviceRequestStatusMap.get(b.booking_id) || null,
             waiver_status: waiverStatusMap.get(b.booking_id) || null,
-            waiver_reject_reason: waiverRejectReasonMap.get(b.booking_id) || null,
+            waiver_reject_reason:
+              waiverRejectReasonMap.get(b.booking_id) || null,
           }
         : {}),
     }));
@@ -223,7 +308,12 @@ export class BookingService {
   // customer/staff who genuinely cancels should never be silently
   // reinstated by a late proof upload, but an 'expired' one should be,
   // if the slot is still unclaimed (see checkBookingForProofUpload below).
-  private async expireStaleBookingForSlot(adminClient: any, serviceTypeId: number, bookingDate: string, appointmentTime: string): Promise<void> {
+  private async expireStaleBookingForSlot(
+    adminClient: any,
+    serviceTypeId: number,
+    bookingDate: string,
+    appointmentTime: string,
+  ): Promise<void> {
     await adminClient
       .schema('booking')
       .from('bookings')
@@ -239,7 +329,10 @@ export class BookingService {
   // Same lazy-expire, scoped to a whole date+service_type instead of one
   // exact time -- used by checkSlotAvailability, which checks every slot
   // on a given day at once rather than one specific time.
-  private async expireStaleBookingsForDate(serviceTypeId: number, bookingDate: string): Promise<void> {
+  private async expireStaleBookingsForDate(
+    serviceTypeId: number,
+    bookingDate: string,
+  ): Promise<void> {
     const adminClient = SupabaseFactory.createAdminClient();
     await adminClient
       .schema('booking')
@@ -263,19 +356,31 @@ export class BookingService {
   // 'cancelled') and the slot was reclaimed by a different active booking
   // -- reject with a clear message, Pet Owner self-serves a new booking
   // through the existing booking form, no reschedule feature needed.
-  async checkBookingForProofUpload(payload: { bookingId: string }): Promise<void> {
+  async checkBookingForProofUpload(payload: {
+    bookingId: string;
+  }): Promise<void> {
     const adminClient = SupabaseFactory.createAdminClient();
     const { data: booking, error } = await adminClient
       .schema('booking')
       .from('bookings')
-      .select('booking_id, status, service_type_id, booking_date, appointment_time')
+      .select(
+        'booking_id, status, service_type_id, booking_date, appointment_time',
+      )
       .eq('booking_id', payload.bookingId)
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!booking) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+    if (!booking)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Booking not found.',
+      });
 
     if (booking.status === 'cancelled') {
-      throw new RpcException({ statusCode: 409, message: 'This booking has been cancelled and can no longer accept payment proof.' });
+      throw new RpcException({
+        statusCode: 409,
+        message:
+          'This booking has been cancelled and can no longer accept payment proof.',
+      });
     }
 
     // GAP FIX (caught live, before shipping -- not a stale-test issue):
@@ -317,7 +422,8 @@ export class BookingService {
     if (conflict) {
       throw new RpcException({
         statusCode: 409,
-        message: 'This time slot is no longer available (the reservation window passed and someone else booked it). Please submit a new booking.',
+        message:
+          'This time slot is no longer available (the reservation window passed and someone else booked it). Please submit a new booking.',
       });
     }
 
@@ -326,13 +432,22 @@ export class BookingService {
     const { error: reinstateError } = await adminClient
       .schema('booking')
       .from('bookings')
-      .update({ status: 'pending', payment_deadline: null, updated_at: new Date().toISOString() })
+      .update({
+        status: 'pending',
+        payment_deadline: null,
+        updated_at: new Date().toISOString(),
+      })
       .eq('booking_id', booking.booking_id);
     if (reinstateError) throw new RpcException(reinstateError.message);
   }
 
-  private async assignBalancedStaff(adminClient: any, serviceTypeId: number, bookingDate: string): Promise<string | null> {
-    const specialization = BookingService.SPECIALIZATION_BY_SERVICE_TYPE[serviceTypeId];
+  private async assignBalancedStaff(
+    adminClient: any,
+    serviceTypeId: number,
+    bookingDate: string,
+  ): Promise<string | null> {
+    const specialization =
+      BookingService.SPECIALIZATION_BY_SERVICE_TYPE[serviceTypeId];
     if (!specialization) return null;
 
     // GAP FIX: this candidate pool had no is_active filter at all, so a
@@ -359,9 +474,16 @@ export class BookingService {
       .select('staff_id')
       .eq('day_of_week', dayOfWeek)
       .eq('is_day_off', true)
-      .in('staff_id', eligibleStaff.map((s: any) => s.user_id));
-    const excludedStaffIds = new Set((daysOff || []).map((d: any) => d.staff_id));
-    const schedulableStaff = eligibleStaff.filter((s: any) => !excludedStaffIds.has(s.user_id));
+      .in(
+        'staff_id',
+        eligibleStaff.map((s: any) => s.user_id),
+      );
+    const excludedStaffIds = new Set(
+      (daysOff || []).map((d: any) => d.staff_id),
+    );
+    const schedulableStaff = eligibleStaff.filter(
+      (s: any) => !excludedStaffIds.has(s.user_id),
+    );
     if (schedulableStaff.length === 0) return null;
 
     const { data: activeBookings, error: loadError } = await adminClient
@@ -369,20 +491,30 @@ export class BookingService {
       .from('bookings')
       .select('assigned_staff_id')
       .in('status', ['pending', 'confirmed'])
-      .in('assigned_staff_id', schedulableStaff.map((s: any) => s.user_id));
+      .in(
+        'assigned_staff_id',
+        schedulableStaff.map((s: any) => s.user_id),
+      );
 
     if (loadError) return null;
 
-    const loadByStaff = new Map<string, number>(schedulableStaff.map((s: any) => [s.user_id, 0]));
+    const loadByStaff = new Map<string, number>(
+      schedulableStaff.map((s: any) => [s.user_id, 0]),
+    );
     for (const b of activeBookings || []) {
-      if (b.assigned_staff_id) loadByStaff.set(b.assigned_staff_id, (loadByStaff.get(b.assigned_staff_id) || 0) + 1);
+      if (b.assigned_staff_id)
+        loadByStaff.set(
+          b.assigned_staff_id,
+          (loadByStaff.get(b.assigned_staff_id) || 0) + 1,
+        );
     }
 
-    const sorted = [...loadByStaff.entries()].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+    const sorted = [...loadByStaff.entries()].sort(
+      (a, b) => a[1] - b[1] || a[0].localeCompare(b[0]),
+    );
     const winner = sorted[0];
     return winner ? winner[0] : null;
   }
-
 
   private static readonly WAIVER_SCANS_BUCKET = 'waiver-scans';
 
@@ -407,7 +539,10 @@ export class BookingService {
     scanBase64: string;
     mimeType?: string;
   }) {
-    const buffer = Buffer.from(payload.scanBase64.replace(/^data:.*;base64,/, ''), 'base64');
+    const buffer = Buffer.from(
+      payload.scanBase64.replace(/^data:.*;base64,/, ''),
+      'base64',
+    );
     const contentType = payload.mimeType || 'image/jpeg';
     const ext = contentType.split('/')[1] || 'jpg';
     const path = `${payload.bookingId}.${ext}`;
@@ -416,12 +551,17 @@ export class BookingService {
     const { error: uploadError } = await adminClient.storage
       .from(BookingService.WAIVER_SCANS_BUCKET)
       .upload(path, buffer, { contentType, upsert: true });
-    if (uploadError) throw new RpcException(`Waiver scan upload failed: ${uploadError.message}`);
+    if (uploadError)
+      throw new RpcException(
+        `Waiver scan upload failed: ${uploadError.message}`,
+      );
 
     // signature_data is NOT NULL at the DB level (pre-existing constraint,
     // unchanged) — the real flow now carries the scan instead, so this is
     // just a placeholder when the legacy field isn't sent.
-    const securedSignature = EncryptionUtil.encrypt(payload.signatureData || 'See uploaded scan.');
+    const securedSignature = EncryptionUtil.encrypt(
+      payload.signatureData || 'See uploaded scan.',
+    );
 
     // Explicit check-then-insert-or-update instead of PostgREST's
     // .upsert()/onConflict — this table's existing unique index doesn't
@@ -449,8 +589,15 @@ export class BookingService {
     if (existingError) throw new RpcException(existingError.message);
 
     const writeQuery = existing
-      ? adminClient.schema('booking').from('waivers').update(waiverRow).eq('waiver_id', existing.waiver_id)
-      : adminClient.schema('booking').from('waivers').insert({ ...waiverRow, booking_id: payload.bookingId });
+      ? adminClient
+          .schema('booking')
+          .from('waivers')
+          .update(waiverRow)
+          .eq('waiver_id', existing.waiver_id)
+      : adminClient
+          .schema('booking')
+          .from('waivers')
+          .insert({ ...waiverRow, booking_id: payload.bookingId });
 
     const { data, error } = await writeQuery.select().single();
 
@@ -469,22 +616,49 @@ export class BookingService {
 
   // Staff-only (gated in the controller). Signed URLs for the scan so the
   // review UI can actually display the image without a second round trip.
-  async listWaivers(payload: { status?: string; page?: string | number; pageSize?: string | number }) {
+  async listWaivers(payload: {
+    status?: string;
+    page?: string | number;
+    pageSize?: string | number;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+    const { page, pageSize, from, to } = parsePagination(
+      payload.page,
+      payload.pageSize,
+    );
 
-    let query = adminClient.schema('booking').from('waivers').select('*', { count: 'exact' });
+    let query = adminClient
+      .schema('booking')
+      .from('waivers')
+      .select('*', { count: 'exact' });
     if (payload.status) query = query.eq('status', payload.status);
-    const { data, error, count } = await query.order('created_at', { ascending: false }).range(from, to);
+    const { data, error, count } = await query
+      .order('created_at', { ascending: false })
+      .range(from, to);
     if (error) throw new RpcException(error.message);
 
-    const signedUrlByPath = await createSignedUrlMap(adminClient.storage, BookingService.WAIVER_SCANS_BUCKET, (data || []).map((row: any) => row.scan_path), 600);
-    const enriched = (data || []).map((row: any) => ({ ...row, scan_url: row.scan_path ? signedUrlByPath.get(row.scan_path) || null : null }));
+    const signedUrlByPath = await createSignedUrlMap(
+      adminClient.storage,
+      BookingService.WAIVER_SCANS_BUCKET,
+      (data || []).map((row: any) => row.scan_path),
+      600,
+    );
+    const enriched = (data || []).map((row: any) => ({
+      ...row,
+      scan_url: row.scan_path
+        ? signedUrlByPath.get(row.scan_path) || null
+        : null,
+    }));
 
     return {
       success: true,
       data: enriched,
-      pagination: { page, page_size: pageSize, total: count || 0, total_pages: Math.max(1, Math.ceil((count || 0) / Number(pageSize))) },
+      pagination: {
+        page,
+        page_size: pageSize,
+        total: count || 0,
+        total_pages: Math.max(1, Math.ceil((count || 0) / Number(pageSize))),
+      },
     };
   }
 
@@ -492,7 +666,12 @@ export class BookingService {
   // caller's staff role is already verified upstream by RolesGuard, and
   // the state check (pending_review only) happens explicitly here rather
   // than being leaned on RLS to also enforce.
-  async reviewWaiver(payload: { waiverId: string; reviewedBy: string; decision: 'verified' | 'rejected'; rejectReason?: string }) {
+  async reviewWaiver(payload: {
+    waiverId: string;
+    reviewedBy: string;
+    decision: 'verified' | 'rejected';
+    rejectReason?: string;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
 
     const { data: waiver, error: fetchError } = await adminClient
@@ -502,12 +681,19 @@ export class BookingService {
       .eq('waiver_id', payload.waiverId)
       .maybeSingle();
     if (fetchError) throw new RpcException(fetchError.message);
-    if (!waiver) throw new RpcException({ statusCode: 404, message: 'Waiver not found.' });
+    if (!waiver)
+      throw new RpcException({ statusCode: 404, message: 'Waiver not found.' });
     if (waiver.status !== 'pending_review') {
-      throw new RpcException({ statusCode: 409, message: `This waiver was already "${waiver.status}" — it can't be reviewed again.` });
+      throw new RpcException({
+        statusCode: 409,
+        message: `This waiver was already "${waiver.status}" — it can't be reviewed again.`,
+      });
     }
     if (payload.decision === 'rejected' && !payload.rejectReason?.trim()) {
-      throw new RpcException({ statusCode: 400, message: 'reject_reason is required when rejecting a waiver.' });
+      throw new RpcException({
+        statusCode: 400,
+        message: 'reject_reason is required when rejecting a waiver.',
+      });
     }
 
     const { data, error } = await adminClient
@@ -517,14 +703,22 @@ export class BookingService {
         status: payload.decision,
         reviewed_by: payload.reviewedBy,
         reviewed_at: new Date().toISOString(),
-        reject_reason: payload.decision === 'rejected' ? payload.rejectReason : null,
+        reject_reason:
+          payload.decision === 'rejected' ? payload.rejectReason : null,
       })
       .eq('waiver_id', payload.waiverId)
       .select()
       .single();
     if (error) throw new RpcException(error.message);
 
-    return { success: true, data, message: payload.decision === 'verified' ? 'Waiver verified.' : 'Waiver rejected.' };
+    return {
+      success: true,
+      data,
+      message:
+        payload.decision === 'verified'
+          ? 'Waiver verified.'
+          : 'Waiver rejected.',
+    };
   }
 
   // =====================================
@@ -540,11 +734,26 @@ export class BookingService {
   // synced, so a different customer/device could still see and book a
   // "closed" slot. Single source of truth now: same table
   // BookingAvailabilityPage.jsx's new write endpoints below write to.
-  async checkSlotAvailability(payload: { token: string; date: string; serviceType: string }) {
+  async checkSlotAvailability(payload: {
+    token: string;
+    date: string;
+    serviceType: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
-    const BUSINESS_HOUR_SLOTS = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
-    const serviceTypeId = BookingService.SERVICE_TYPE_IDS[payload.serviceType] || 1;
+    const BUSINESS_HOUR_SLOTS = [
+      '09:00',
+      '10:00',
+      '11:00',
+      '12:00',
+      '13:00',
+      '14:00',
+      '15:00',
+      '16:00',
+      '17:00',
+    ];
+    const serviceTypeId =
+      BookingService.SERVICE_TYPE_IDS[payload.serviceType] || 1;
 
     // GAP FIX: companion to expireStaleBookingForSlot in createPendingBooking
     // -- without this, a slot this check still shows as blocked (payment
@@ -553,21 +762,22 @@ export class BookingService {
     // succeed. Scoped to this date+service_type only, not a table sweep.
     await this.expireStaleBookingsForDate(serviceTypeId, payload.date);
 
-    const [{ data, error }, { data: blocks, error: blocksError }] = await Promise.all([
-      client
-        .schema('booking')
-        .from('bookings')
-        .select('appointment_time')
-        .eq('booking_date', payload.date)
-        .eq('service_type_id', serviceTypeId)
-        .in('status', ['pending', 'confirmed', 'in_progress']), // Blocks active conflicting bookings
-      client
-        .schema('booking')
-        .from('availability_blocks')
-        .select('service_type_id, time_slot, reason')
-        .eq('block_date', payload.date)
-        .or(`service_type_id.is.null,service_type_id.eq.${serviceTypeId}`),
-    ]);
+    const [{ data, error }, { data: blocks, error: blocksError }] =
+      await Promise.all([
+        client
+          .schema('booking')
+          .from('bookings')
+          .select('appointment_time')
+          .eq('booking_date', payload.date)
+          .eq('service_type_id', serviceTypeId)
+          .in('status', ['pending', 'confirmed', 'in_progress']), // Blocks active conflicting bookings
+        client
+          .schema('booking')
+          .from('availability_blocks')
+          .select('service_type_id, time_slot, reason')
+          .eq('block_date', payload.date)
+          .or(`service_type_id.is.null,service_type_id.eq.${serviceTypeId}`),
+      ]);
 
     if (error) throw new RpcException(error.message);
     if (blocksError) throw new RpcException(blocksError.message);
@@ -584,9 +794,15 @@ export class BookingService {
       };
     }
 
-    const bookedTimes = new Set((data || []).map((row: any) => String(row.appointment_time).slice(0, 5)));
-    const blockedTimes = new Set((blocks || []).map((b: any) => b.time_slot).filter(Boolean));
-    const availableSlots = BUSINESS_HOUR_SLOTS.filter((slot) => !bookedTimes.has(slot) && !blockedTimes.has(slot));
+    const bookedTimes = new Set(
+      (data || []).map((row: any) => String(row.appointment_time).slice(0, 5)),
+    );
+    const blockedTimes = new Set(
+      (blocks || []).map((b: any) => b.time_slot).filter(Boolean),
+    );
+    const availableSlots = BUSINESS_HOUR_SLOTS.filter(
+      (slot) => !bookedTimes.has(slot) && !blockedTimes.has(slot),
+    );
 
     return {
       success: true,
@@ -603,9 +819,17 @@ export class BookingService {
   // additive: never touches an already-confirmed booking in the blocked
   // slot/day, matching that page's existing "Booked" vs "Blocked" grid
   // distinction.
-  async createAvailabilityBlock(payload: { createdBy: string; date: string; service?: string; time?: string; reason?: string }) {
+  async createAvailabilityBlock(payload: {
+    createdBy: string;
+    date: string;
+    service?: string;
+    time?: string;
+    reason?: string;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const serviceTypeId = payload.service ? (BookingService.SERVICE_TYPE_IDS[payload.service] || null) : null;
+    const serviceTypeId = payload.service
+      ? BookingService.SERVICE_TYPE_IDS[payload.service] || null
+      : null;
 
     const { data, error } = await adminClient
       .schema('booking')
@@ -621,7 +845,11 @@ export class BookingService {
       .single();
     if (error) throw new RpcException(error.message);
 
-    return { success: true, data, message: payload.time ? 'Time slot blocked.' : 'Day closed.' };
+    return {
+      success: true,
+      data,
+      message: payload.time ? 'Time slot blocked.' : 'Day closed.',
+    };
   }
 
   async removeAvailabilityBlock(payload: { blockId: string }) {
@@ -634,9 +862,13 @@ export class BookingService {
       .select()
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Block not found.' });
+    if (!data)
+      throw new RpcException({ statusCode: 404, message: 'Block not found.' });
 
-    return { success: true, message: data.time_slot ? 'Time slot reopened.' : 'Day reopened.' };
+    return {
+      success: true,
+      message: data.time_slot ? 'Time slot reopened.' : 'Day reopened.',
+    };
   }
 
   // Staff-only listing (gated in the controller) — powers
@@ -670,10 +902,15 @@ export class BookingService {
 
     const rows = data || [];
     const totalKennels = rows.length;
-    const occupiedCount = rows.filter((k: any) => k.status === 'occupied').length;
-    const availableCount = rows.filter((k: any) => k.status === 'available').length;
+    const occupiedCount = rows.filter(
+      (k: any) => k.status === 'occupied',
+    ).length;
+    const availableCount = rows.filter(
+      (k: any) => k.status === 'available',
+    ).length;
 
-    const breakdown: { [type: string]: { total: number; available: number } } = {};
+    const breakdown: { [type: string]: { total: number; available: number } } =
+      {};
     for (const row of rows) {
       const type = row.animal_type ? `${row.animal_type}s` : 'unknown';
       breakdown[type] ??= { total: 0, available: 0 };
@@ -685,7 +922,7 @@ export class BookingService {
       total_kennels: totalKennels,
       occupied_count: occupiedCount,
       available_count: availableCount,
-      breakdown
+      breakdown,
     };
   }
 
@@ -706,11 +943,28 @@ export class BookingService {
     return {
       success: true,
       data: {
-        grooming: { sizes: GROOMING_SIZES, type_options: GROOMING_TYPES, pricing_table: GROOMING_PRICING, add_ons: addOnsForKeys(GROOMING_ADDON_KEYS) },
-        boarding: { sizes: GROOMING_SIZES, type_options: HOTEL_STAY_TYPES, pricing_table: HOTEL_PRICING, add_ons: addOnsForKeys(BOARDING_ADDON_KEYS) },
+        grooming: {
+          sizes: GROOMING_SIZES,
+          type_options: GROOMING_TYPES,
+          pricing_table: GROOMING_PRICING,
+          add_ons: addOnsForKeys(GROOMING_ADDON_KEYS),
+        },
+        boarding: {
+          sizes: GROOMING_SIZES,
+          type_options: HOTEL_STAY_TYPES,
+          pricing_table: HOTEL_PRICING,
+          add_ons: addOnsForKeys(BOARDING_ADDON_KEYS),
+        },
         training: { training_types: TRAINING_PRICING },
-        daycare: { base_price: DAYCARE_BASE_PRICE, add_ons: addOnsForKeys(DAYCARE_ADDON_KEYS) },
-        vet_consultations: { add_ons: addOnsForKeys(VET_ADDON_KEYS, { medication: VET_MEDICATION_PRICE }) },
+        daycare: {
+          base_price: DAYCARE_BASE_PRICE,
+          add_ons: addOnsForKeys(DAYCARE_ADDON_KEYS),
+        },
+        vet_consultations: {
+          add_ons: addOnsForKeys(VET_ADDON_KEYS, {
+            medication: VET_MEDICATION_PRICE,
+          }),
+        },
         // Deprecated: flat, pre-disambiguation shape -- kept only so an
         // existing caller reading add_ons.<key> directly (anything except
         // "medication") doesn't break outright while it migrates to the
@@ -726,26 +980,62 @@ export class BookingService {
   // Complexity) -- mutates `pricing` by reference, same as when this lived
   // inline, so the caller's own `pricing.total_price` still ends up priced
   // for an essentials booking exactly as before.
-  private static priceEssentialsBooking(serviceType: string, clientTotalPrice: unknown, pricing: { total_price: number }): void {
+  private static priceEssentialsBooking(
+    serviceType: string,
+    clientTotalPrice: unknown,
+    pricing: { total_price: number },
+  ): void {
     if (serviceType !== 'essentials') return;
     const essentialsPrice = Number(clientTotalPrice);
-    if (!clientTotalPrice || Number.isNaN(essentialsPrice) || essentialsPrice <= 0) {
-      throw new RpcException({ statusCode: 400, message: 'total_price (a positive number) is required for an essentials booking — it has no fixed pricing catalog.' });
+    if (
+      !clientTotalPrice ||
+      Number.isNaN(essentialsPrice) ||
+      essentialsPrice <= 0
+    ) {
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'total_price (a positive number) is required for an essentials booking — it has no fixed pricing catalog.',
+      });
     }
     pricing.total_price = essentialsPrice;
   }
 
   // Extracted from createPendingBooking (SonarQube S3776, Cognitive
   // Complexity) -- same three checks, same order, same messages.
-  private static validateRequiredSelections(serviceType: string, trainingType: unknown, size: unknown, typeOption: unknown, addOnKeys: unknown[] | undefined): void {
+  private static validateRequiredSelections(
+    serviceType: string,
+    trainingType: unknown,
+    size: unknown,
+    typeOption: unknown,
+    addOnKeys: unknown[] | undefined,
+  ): void {
     if (serviceType === 'training' && !trainingType) {
-      throw new RpcException({ statusCode: 400, message: 'training_type is required for a training booking (one of: basic, advanced, bundle).' });
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'training_type is required for a training booking (one of: basic, advanced, bundle).',
+      });
     }
-    if ((serviceType === 'grooming' || serviceType === 'boarding') && (!size || !typeOption)) {
-      throw new RpcException({ statusCode: 400, message: 'size and type_option are both required for a grooming or boarding booking.' });
+    if (
+      (serviceType === 'grooming' || serviceType === 'boarding') &&
+      (!size || !typeOption)
+    ) {
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'size and type_option are both required for a grooming or boarding booking.',
+      });
     }
-    if (serviceType === 'vet_consultations' && (!addOnKeys || addOnKeys.length === 0)) {
-      throw new RpcException({ statusCode: 400, message: 'At least one add_on_keys entry is required for a vet consultation booking.' });
+    if (
+      serviceType === 'vet_consultations' &&
+      (!addOnKeys || addOnKeys.length === 0)
+    ) {
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'At least one add_on_keys entry is required for a vet consultation booking.',
+      });
     }
   }
 
@@ -753,7 +1043,19 @@ export class BookingService {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     // 1. Destructure the mismatched fields out of the frontend payload
-    const { token, ownerId, service_type, time_slot, size, type_option, hourly_duration, training_type, add_on_keys, total_price: clientTotalPrice, ...bookingData } = payload;
+    const {
+      token,
+      ownerId,
+      service_type,
+      time_slot,
+      size,
+      type_option,
+      hourly_duration,
+      training_type,
+      add_on_keys,
+      total_price: clientTotalPrice,
+      ...bookingData
+    } = payload;
 
     // GAP FIX: total_price used to be trusted from the client, computed by
     // ServiceBookingPage.jsx's own hardcoded pricing config — any caller
@@ -784,13 +1086,23 @@ export class BookingService {
     // still accepts an explicit client-sent total_price — it was always
     // a manually-priced/miscellaneous booking type, not a gap this
     // migration is meant to close.
-    BookingService.priceEssentialsBooking(service_type, clientTotalPrice, pricing);
+    BookingService.priceEssentialsBooking(
+      service_type,
+      clientTotalPrice,
+      pricing,
+    );
 
     // Same required-selection rules ServiceBookingPage.jsx's own
     // `pricingComplete` already enforces client-side, now also enforced
     // here so a caller without that frontend can't submit an incomplete,
     // ambiguously-priced booking either.
-    BookingService.validateRequiredSelections(service_type, training_type, size, type_option, add_on_keys);
+    BookingService.validateRequiredSelections(
+      service_type,
+      training_type,
+      size,
+      type_option,
+      add_on_keys,
+    );
 
     // GAP FIX: a booking may only be made for a pet registered to the caller.
     // Previously any authenticated caller could submit a booking against any
@@ -805,13 +1117,20 @@ export class BookingService {
       .maybeSingle();
     if (ownershipError) throw new RpcException(ownershipError.message);
     if (!ownedPet || ownedPet.owner_id !== ownerId) {
-      throw new RpcException({ statusCode: 403, message: 'You can only book a pet that is registered to your account.' });
+      throw new RpcException({
+        statusCode: 403,
+        message: 'You can only book a pet that is registered to your account.',
+      });
     }
 
     // 2. Map frontend strings to Candice's database integer IDs
     const serviceTypeMap: { [key: string]: number } = {
-      'grooming': 1, 'boarding': 2, 'daycare': 3,
-      'training': 4, 'vet_consultations': 5, 'essentials': 6
+      grooming: 1,
+      boarding: 2,
+      daycare: 3,
+      training: 4,
+      vet_consultations: 5,
+      essentials: 6,
     };
 
     // 3. Insert using Candice's exact column names and strictly lowercase status
@@ -824,7 +1143,12 @@ export class BookingService {
     // below runs, or a genuinely new customer would still hit the same
     // false 409 the partial-index fix above was meant to close.
     const adminClient = SupabaseFactory.createAdminClient();
-    await this.expireStaleBookingForSlot(adminClient, resolvedServiceTypeId, bookingData.booking_date, time_slot);
+    await this.expireStaleBookingForSlot(
+      adminClient,
+      resolvedServiceTypeId,
+      bookingData.booking_date,
+      time_slot,
+    );
 
     // GAP FIX: every booking now collects a fixed reservation fee
     // upfront, same amount every time — set here, server-side, never
@@ -873,8 +1197,15 @@ export class BookingService {
     // it as a real 409 with a real message. Every other DB error still
     // falls through unchanged, still masked, exactly as before.
     if (error) {
-      if (error.code === '23505' && error.message?.includes('unique_booking_slot')) {
-        throw new RpcException({ statusCode: 409, message: 'This time slot is already booked. Please choose another time.' });
+      if (
+        error.code === '23505' &&
+        error.message?.includes('unique_booking_slot')
+      ) {
+        throw new RpcException({
+          statusCode: 409,
+          message:
+            'This time slot is already booked. Please choose another time.',
+        });
       }
       throw new RpcException(error.message);
     }
@@ -887,7 +1218,11 @@ export class BookingService {
     // to do. Never blocks booking creation — a failed/null assignment just
     // leaves assigned_staff_id null, same as if this feature didn't exist.
     // (adminClient already created above, before expireStaleBookingForSlot.)
-    const assignedStaffId = await this.assignBalancedStaff(adminClient, resolvedServiceTypeId, data.booking_date);
+    const assignedStaffId = await this.assignBalancedStaff(
+      adminClient,
+      resolvedServiceTypeId,
+      data.booking_date,
+    );
     if (assignedStaffId) {
       await adminClient
         .schema('booking')
@@ -900,7 +1235,9 @@ export class BookingService {
     // it when the service type is mapped (via inventory.service_type_supplies)
     // to an item whose projected capacity is already exceeded by demand.
     // Unmapped service types (no mapping defined yet) pass through untouched.
-    const inventoryWarning = await this.checkServiceSupplyCapacity(resolvedServiceTypeId);
+    const inventoryWarning = await this.checkServiceSupplyCapacity(
+      resolvedServiceTypeId,
+    );
 
     // Return formatted data matching Maxene's API contract
     return {
@@ -927,7 +1264,9 @@ export class BookingService {
       // weren't actually priced into total_price and still need a staff
       // follow-up — same "consult staff" convention the frontend's own
       // config already uses, not a new rule.
-      ...(pricing.unpriced_addons.length > 0 ? { unpriced_addons: pricing.unpriced_addons } : {}),
+      ...(pricing.unpriced_addons.length > 0
+        ? { unpriced_addons: pricing.unpriced_addons }
+        : {}),
       ...(inventoryWarning ? { inventory_warning: inventoryWarning } : {}),
     };
   }
@@ -962,7 +1301,8 @@ export class BookingService {
       .eq('service_type_id', serviceTypeId)
       .in('status', ['pending', 'confirmed']);
 
-    const warnings: { item_id: string; item_name: string; message: string }[] = [];
+    const warnings: { item_id: string; item_name: string; message: string }[] =
+      [];
     for (const m of mappings as any[]) {
       const item = itemsMap.get(m.item_id);
       if (!item || !m.uses_per_item) continue;
@@ -991,11 +1331,24 @@ export class BookingService {
   // request -- 20+ second waits and intermittent 500s at page_size >=
   // 1000 against the real, 3400+-row table. Same cap as getMyBookings,
   // for the same reason.
-  async getBookingList(token: string, date?: string, page?: string | number, pageSize?: string | number) {
+  async getBookingList(
+    token: string,
+    date?: string,
+    page?: string | number,
+    pageSize?: string | number,
+  ) {
     const client = SupabaseFactory.createUserClient(token);
-    const { page: p, pageSize: ps, from, to } = parsePagination(page, pageSize, 500);
+    const {
+      page: p,
+      pageSize: ps,
+      from,
+      to,
+    } = parsePagination(page, pageSize, 500);
 
-    let query = client.schema('booking').from('bookings').select('*', { count: 'exact' });
+    let query = client
+      .schema('booking')
+      .from('bookings')
+      .select('*', { count: 'exact' });
     if (date) query = query.eq('booking_date', date);
 
     // Added to fulfill Candice's "ORDER BY appointment_time ASC" requirement.
@@ -1010,13 +1363,20 @@ export class BookingService {
     const { data, error, count } = await query;
     if (error) throw new RpcException(error.message);
 
-    const enriched = await this.resolveNames(client, data || [], { owners: true });
+    const enriched = await this.resolveNames(client, data || [], {
+      owners: true,
+    });
 
     return {
       success: true,
       total_bookings: count || 0,
       bookings: enriched,
-      pagination: { page: p, page_size: ps, total: count || 0, total_pages: Math.max(1, Math.ceil((count || 0) / ps)) },
+      pagination: {
+        page: p,
+        page_size: ps,
+        total: count || 0,
+        total_pages: Math.max(1, Math.ceil((count || 0) / ps)),
+      },
     };
   }
 
@@ -1031,18 +1391,26 @@ export class BookingService {
     const { data, error } = await client
       .schema('booking')
       .from('bookings')
-      .select('booking_id, pet_id, service_type_id, appointment_time, booking_date, status, size, type_option, training_type, hourly_duration, add_on_keys')
+      .select(
+        'booking_id, pet_id, service_type_id, appointment_time, booking_date, status, size, type_option, training_type, hourly_duration, add_on_keys',
+      )
       .eq('booking_id', payload.bookingId)
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Booking not found.',
+      });
 
     return {
       success: true,
       data: {
         booking_id: data.booking_id,
         pet_id: data.pet_id,
-        service_type: BookingService.SERVICE_TYPE_NAMES[data.service_type_id] || String(data.service_type_id),
+        service_type:
+          BookingService.SERVICE_TYPE_NAMES[data.service_type_id] ||
+          String(data.service_type_id),
         appointment_time: data.appointment_time,
         booking_date: data.booking_date,
         status: data.status,
@@ -1065,7 +1433,10 @@ export class BookingService {
   // getBookingDetail -- the caller's own token already limits this to
   // bookings they can see (Attendant/Groomer RLS scopes to their own
   // assigned bookings), no separate ownership check needed.
-  async getBookingFieldsForRoutine(payload: { token: string; bookingIds: string[] }) {
+  async getBookingFieldsForRoutine(payload: {
+    token: string;
+    bookingIds: string[];
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const rows = await this.fetchChunked(
       () => client.schema('booking').from('bookings'),
@@ -1078,7 +1449,9 @@ export class BookingService {
       success: true,
       data: rows.map((b: any) => ({
         booking_id: b.booking_id,
-        service_type: BookingService.SERVICE_TYPE_NAMES[b.service_type_id] || String(b.service_type_id),
+        service_type:
+          BookingService.SERVICE_TYPE_NAMES[b.service_type_id] ||
+          String(b.service_type_id),
         type_option: b.type_option,
         add_on_keys: b.add_on_keys || [],
         appointment_time: b.appointment_time,
@@ -1101,9 +1474,18 @@ export class BookingService {
   // upcoming (>= today, soonest first) before past (< today, most-recent
   // first), stitched across the page boundary — so page 1 always leads with
   // what's actually next, without fetching the owner's whole history.
-  async getMyBookings(payload: { token: string; ownerId: string; page?: string | number; pageSize?: string | number }) {
+  async getMyBookings(payload: {
+    token: string;
+    ownerId: string;
+    page?: string | number;
+    pageSize?: string | number;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize, 500);
+    const { page, pageSize, from, to } = parsePagination(
+      payload.page,
+      payload.pageSize,
+      500,
+    );
 
     const authUser = await verifySupabaseUserRpc(client);
     const ownerId = authUser.id || payload.ownerId;
@@ -1126,28 +1508,44 @@ export class BookingService {
 
     // "Today" in Asia/Manila (UTC+8) — this business operates there regardless
     // of where the request originates.
-    const todayManila = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const todayManila = new Date(Date.now() + 8 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
 
     const { count: total, error: totalError } = await client
-      .schema('booking').from('bookings').select('*', { count: 'exact', head: true })
+      .schema('booking')
+      .from('bookings')
+      .select('*', { count: 'exact', head: true })
       .eq('owner_id', ownerId);
     if (totalError) throw new RpcException(totalError.message);
 
     const { count: upcomingCount, error: upcomingCountError } = await client
-      .schema('booking').from('bookings').select('*', { count: 'exact', head: true })
+      .schema('booking')
+      .from('bookings')
+      .select('*', { count: 'exact', head: true })
       .eq('owner_id', ownerId)
       .gte('booking_date', todayManila);
     if (upcomingCountError) throw new RpcException(upcomingCountError.message);
 
     let rows: any[] = [];
     const upcomingQuery = () =>
-      client.schema('booking').from('bookings').select('*')
-        .eq('owner_id', ownerId).gte('booking_date', todayManila)
-        .order('booking_date', { ascending: true }).order('booking_id', { ascending: true });
+      client
+        .schema('booking')
+        .from('bookings')
+        .select('*')
+        .eq('owner_id', ownerId)
+        .gte('booking_date', todayManila)
+        .order('booking_date', { ascending: true })
+        .order('booking_id', { ascending: true });
     const pastQuery = () =>
-      client.schema('booking').from('bookings').select('*')
-        .eq('owner_id', ownerId).lt('booking_date', todayManila)
-        .order('booking_date', { ascending: false }).order('booking_id', { ascending: true });
+      client
+        .schema('booking')
+        .from('bookings')
+        .select('*')
+        .eq('owner_id', ownerId)
+        .lt('booking_date', todayManila)
+        .order('booking_date', { ascending: false })
+        .order('booking_id', { ascending: true });
 
     if (to < (upcomingCount || 0)) {
       // Page lands entirely within "upcoming".
@@ -1164,9 +1562,13 @@ export class BookingService {
     } else {
       // Page straddles the upcoming/past boundary — take the tail of
       // upcoming and the head of past.
-      const { data: upcomingTail, error: upcomingErr } = await upcomingQuery().range(from, (upcomingCount || 0) - 1);
+      const { data: upcomingTail, error: upcomingErr } =
+        await upcomingQuery().range(from, (upcomingCount || 0) - 1);
       if (upcomingErr) throw new RpcException(upcomingErr.message);
-      const { data: pastHead, error: pastErr } = await pastQuery().range(0, to - (upcomingCount || 0));
+      const { data: pastHead, error: pastErr } = await pastQuery().range(
+        0,
+        to - (upcomingCount || 0),
+      );
       if (pastErr) throw new RpcException(pastErr.message);
       rows = [...(upcomingTail || []), ...(pastHead || [])];
     }
@@ -1175,12 +1577,20 @@ export class BookingService {
     // (POST /feedback requires it, and this is the only endpoint they can
     // read their own bookings from) — owner_name stays off, it's just
     // their own name, redundant here.
-    const enriched = await this.resolveNames(client, rows, { owners: false, serviceRequest: true });
+    const enriched = await this.resolveNames(client, rows, {
+      owners: false,
+      serviceRequest: true,
+    });
 
     return {
       success: true,
       data: enriched,
-      pagination: { page, page_size: pageSize, total: total || 0, total_pages: Math.max(1, Math.ceil((total || 0) / pageSize)) },
+      pagination: {
+        page,
+        page_size: pageSize,
+        total: total || 0,
+        total_pages: Math.max(1, Math.ceil((total || 0) / pageSize)),
+      },
     };
   }
 
@@ -1212,14 +1622,30 @@ export class BookingService {
       .maybeSingle();
 
     if (bookingError) {
-      if (bookingError.code === '23505' && bookingError.message?.includes('unique_booking_slot')) {
-        throw new RpcException({ statusCode: 409, message: 'This time slot is no longer available -- another active booking already claimed it.' });
+      if (
+        bookingError.code === '23505' &&
+        bookingError.message?.includes('unique_booking_slot')
+      ) {
+        throw new RpcException({
+          statusCode: 409,
+          message:
+            'This time slot is no longer available -- another active booking already claimed it.',
+        });
       }
       throw new RpcException(bookingError.message);
     }
     if (!bookingUpdate) {
-      const { data: current } = await client.schema('booking').from('bookings').select('status').eq('booking_id', bookingId).maybeSingle();
-      if (!current) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+      const { data: current } = await client
+        .schema('booking')
+        .from('bookings')
+        .select('status')
+        .eq('booking_id', bookingId)
+        .maybeSingle();
+      if (!current)
+        throw new RpcException({
+          statusCode: 404,
+          message: 'Booking not found.',
+        });
       throw new RpcException({
         statusCode: 409,
         message: `This booking can't be confirmed -- its status is '${current.status}', not 'pending'.${current.status === 'expired' ? ' An expired booking is only reinstated by the customer uploading payment proof, not by confirming it directly.' : ''}`,
@@ -1256,13 +1682,20 @@ export class BookingService {
       // TEST_RECEIVER_EMAIL only if that lookup genuinely finds nothing —
       // never blocks the real confirm action over a missing email.
       const adminClient = SupabaseFactory.createAdminClient();
-      const { data: owner } = await adminClient.schema('core').from('users').select('email').eq('user_id', bookingUpdate.owner_id).maybeSingle();
+      const { data: owner } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('email')
+        .eq('user_id', bookingUpdate.owner_id)
+        .maybeSingle();
       const recipientEmail = owner?.email || process.env.TEST_RECEIVER_EMAIL;
 
       if (!apiKey || apiKey.startsWith('re_your_actual')) {
-        console.warn('⚠️ Resend API Key is missing or unconfigured in .env file.');
+        console.warn(
+          '⚠️ Resend API Key is missing or unconfigured in .env file.',
+        );
       } else {
-        const resend = new Resend(apiKey); 
+        const resend = new Resend(apiKey);
 
         const sendResult = await resend.emails.send({
           from: 'Pawsitive Pet Hotel <noreply@mail.pawsitivemakaticity.com>',
@@ -1297,24 +1730,31 @@ export class BookingService {
         // failure for any recipient other than the Resend account's own
         // verified address.
         if (sendResult?.error) {
-          console.error(`⚠️ Booking confirmation email to ${recipientEmail} was rejected by Resend:`, sendResult.error.message);
+          console.error(
+            `⚠️ Booking confirmation email to ${recipientEmail} was rejected by Resend:`,
+            sendResult.error.message,
+          );
         } else {
-          console.log(`✅ Automated confirmation email successfully dispatched to ${recipientEmail} (id: ${sendResult?.data?.id})`);
+          console.log(
+            `✅ Automated confirmation email successfully dispatched to ${recipientEmail} (id: ${sendResult?.data?.id})`,
+          );
         }
       }
     } catch (emailError) {
       // Safely extract the message from an unknown type error
-      const errorMessage = emailError instanceof Error ? emailError.message : String(emailError);
+      const errorMessage =
+        emailError instanceof Error ? emailError.message : String(emailError);
       console.error('⚠️ Email dispatch skipped or failed:', errorMessage);
     }
-    
+
     return {
       success: true,
       booking_id: bookingUpdate.booking_id,
-      status: "Confirmed",
+      status: 'Confirmed',
       service_request_id: requestData.request_id,
       owner_id: bookingUpdate.owner_id,
-      message: "Booking confirmed. ITIL Service Request generated and Email dispatched."
+      message:
+        'Booking confirmed. ITIL Service Request generated and Email dispatched.',
     };
   }
 
@@ -1347,7 +1787,11 @@ export class BookingService {
       .eq('booking_id', payload.bookingId)
       .maybeSingle();
     if (bookingError) throw new RpcException(bookingError.message);
-    if (!booking) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+    if (!booking)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Booking not found.',
+      });
 
     const { data: request } = await adminClient
       .schema('qr_tracking')
@@ -1356,7 +1800,11 @@ export class BookingService {
       .eq('booking_id', payload.bookingId)
       .maybeSingle();
     if (request && ['completed', 'closed'].includes(request.status)) {
-      throw new RpcException({ statusCode: 409, message: 'This booking is already completed — staff assignment can no longer be changed.' });
+      throw new RpcException({
+        statusCode: 409,
+        message:
+          'This booking is already completed — staff assignment can no longer be changed.',
+      });
     }
 
     let assignedSpecialization: string | null = null;
@@ -1369,14 +1817,19 @@ export class BookingService {
         .maybeSingle();
       if (staffError) throw new RpcException(staffError.message);
       if (staff?.role_id !== 3 || !staff?.is_active) {
-        throw new RpcException({ statusCode: 400, message: 'staff_id must be a real, active Attendant/Groomer account.' });
+        throw new RpcException({
+          statusCode: 400,
+          message: 'staff_id must be a real, active Attendant/Groomer account.',
+        });
       }
       assignedSpecialization = staff.specialization || null;
 
       // Same day-off check as the auto-balancer, for consistency — only
       // excludes an explicit day-off, never requires proof of being
       // scheduled (see assignBalancedStaff's own comment on why).
-      const dayOfWeek = new Date(`${booking.booking_date}T00:00:00Z`).getUTCDay();
+      const dayOfWeek = new Date(
+        `${booking.booking_date}T00:00:00Z`,
+      ).getUTCDay();
       const { data: dayOff } = await adminClient
         .schema('staff')
         .from('shift_schedule')
@@ -1386,21 +1839,38 @@ export class BookingService {
         .eq('is_day_off', true)
         .maybeSingle();
       if (dayOff) {
-        throw new RpcException({ statusCode: 409, message: 'This staff member has a scheduled day off on this booking\'s date.' });
+        throw new RpcException({
+          statusCode: 409,
+          message:
+            "This staff member has a scheduled day off on this booking's date.",
+        });
       }
     }
 
     const { data, error } = await adminClient
       .schema('booking')
       .from('bookings')
-      .update({ assigned_staff_id: payload.staffId || null, updated_at: new Date().toISOString() })
+      .update({
+        assigned_staff_id: payload.staffId || null,
+        updated_at: new Date().toISOString(),
+      })
       .eq('booking_id', payload.bookingId)
       .select('booking_id, assigned_staff_id')
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Booking not found.',
+      });
 
-    return { success: true, booking_id: data.booking_id, assigned_staff_id: data.assigned_staff_id, assigned_specialization: assignedSpecialization, message: data.assigned_staff_id ? 'Staff assigned.' : 'Staff unassigned.' };
+    return {
+      success: true,
+      booking_id: data.booking_id,
+      assigned_staff_id: data.assigned_staff_id,
+      assigned_specialization: assignedSpecialization,
+      message: data.assigned_staff_id ? 'Staff assigned.' : 'Staff unassigned.',
+    };
   }
 
   async updateBookingStatus(token: string, bookingId: string, status: string) {
@@ -1408,7 +1878,7 @@ export class BookingService {
     const { data, error } = await client
       .schema('booking')
       .from('bookings')
-      .update({ status: status.toLowerCase() }) 
+      .update({ status: status.toLowerCase() })
       .eq('booking_id', bookingId)
       .select()
       .single();
@@ -1426,19 +1896,33 @@ export class BookingService {
   // already key off those exact values). Admin client: this is a
   // system-internal write triggered by a Front Desk/Manager/BO review
   // action, not something the submitting Pet Owner's own session does.
-  async setBookingPaymentStatus(payload: { bookingId: string; paymentStatus: string }) {
+  async setBookingPaymentStatus(payload: {
+    bookingId: string;
+    paymentStatus: string;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
     const { data, error } = await adminClient
       .schema('booking')
       .from('bookings')
-      .update({ payment_status: payload.paymentStatus, updated_at: new Date().toISOString() })
+      .update({
+        payment_status: payload.paymentStatus,
+        updated_at: new Date().toISOString(),
+      })
       .eq('booking_id', payload.bookingId)
       .select('booking_id, payment_status')
       .maybeSingle();
 
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
-    return { success: true, booking_id: data.booking_id, payment_status: data.payment_status };
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Booking not found.',
+      });
+    return {
+      success: true,
+      booking_id: data.booking_id,
+      payment_status: data.payment_status,
+    };
   }
 
   async rescheduleBooking(payload: any) {
@@ -1446,23 +1930,23 @@ export class BookingService {
     const { data, error } = await client
       .schema('booking')
       .from('bookings')
-      .update({ 
-        booking_date: payload.new_date, 
-        appointment_time: payload.new_time_slot, 
-        status: 'pending' 
+      .update({
+        booking_date: payload.new_date,
+        appointment_time: payload.new_time_slot,
+        status: 'pending',
       })
       .eq('booking_id', payload.bookingId)
-      .select() 
+      .select()
       .single();
 
     if (error) throw new RpcException(error.message);
-    
+
     return {
       success: true,
       booking_id: data.booking_id,
       status: 'Pending',
       booking_date: data.booking_date,
-      time_slot: data.appointment_time
+      time_slot: data.appointment_time,
     };
   }
 
@@ -1474,7 +1958,13 @@ export class BookingService {
   // same pattern as payment-proof amounts/the reservation fee earlier.
   // Discretionary, no server-side % cap — Business Owner's own approval
   // below is the real control (confirmed business decision).
-  async requestDiscount(payload: { token: string; bookingId: string; requestedBy: string; percent: number; reason: string }) {
+  async requestDiscount(payload: {
+    token: string;
+    bookingId: string;
+    requestedBy: string;
+    percent: number;
+    reason: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const { data: booking, error: fetchError } = await client
@@ -1485,19 +1975,34 @@ export class BookingService {
       .maybeSingle();
 
     if (fetchError) throw new RpcException(fetchError.message);
-    if (!booking) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+    if (!booking)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Booking not found.',
+      });
 
     if (!['pending', 'confirmed'].includes(booking.status)) {
-      throw new RpcException({ statusCode: 409, message: `Cannot request a discount on a booking that is "${booking.status}" — only pending or confirmed bookings are eligible.` });
+      throw new RpcException({
+        statusCode: 409,
+        message: `Cannot request a discount on a booking that is "${booking.status}" — only pending or confirmed bookings are eligible.`,
+      });
     }
     if (booking.discount_status === 'pending') {
-      throw new RpcException({ statusCode: 409, message: 'This booking already has a discount request awaiting Business Owner review.' });
+      throw new RpcException({
+        statusCode: 409,
+        message:
+          'This booking already has a discount request awaiting Business Owner review.',
+      });
     }
     if (!booking.total_price || booking.total_price <= 0) {
-      throw new RpcException({ statusCode: 400, message: 'This booking has no total_price on record — contact support.' });
+      throw new RpcException({
+        statusCode: 400,
+        message: 'This booking has no total_price on record — contact support.',
+      });
     }
 
-    const discountAmount = Math.round(booking.total_price * (payload.percent / 100) * 100) / 100;
+    const discountAmount =
+      Math.round(booking.total_price * (payload.percent / 100) * 100) / 100;
 
     const { error: updateError } = await client
       .schema('booking')
@@ -1529,7 +2034,13 @@ export class BookingService {
 
   // Business Owner only (enforced at the gateway) — re-review guarded the
   // same way payments' approve/reject already is (billing-service.service.ts).
-  async reviewDiscount(payload: { token: string; bookingId: string; reviewedBy: string; decision: 'approved' | 'rejected'; note?: string }) {
+  async reviewDiscount(payload: {
+    token: string;
+    bookingId: string;
+    reviewedBy: string;
+    decision: 'approved' | 'rejected';
+    note?: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const { data: booking, error: fetchError } = await client
@@ -1540,9 +2051,16 @@ export class BookingService {
       .maybeSingle();
 
     if (fetchError) throw new RpcException(fetchError.message);
-    if (!booking) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
+    if (!booking)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Booking not found.',
+      });
     if (booking.discount_status !== 'pending') {
-      throw new RpcException({ statusCode: 409, message: `This booking has no pending discount request to review (current: "${booking.discount_status || 'none'}").` });
+      throw new RpcException({
+        statusCode: 409,
+        message: `This booking has no pending discount request to review (current: "${booking.discount_status || 'none'}").`,
+      });
     }
 
     const { error: updateError } = await client
@@ -1559,14 +2077,21 @@ export class BookingService {
 
     if (updateError) throw new RpcException(updateError.message);
 
-    const discountedTotal = payload.decision === 'approved' ? Math.round((booking.total_price - booking.discount_amount) * 100) / 100 : null;
+    const discountedTotal =
+      payload.decision === 'approved'
+        ? Math.round((booking.total_price - booking.discount_amount) * 100) /
+          100
+        : null;
 
     return {
       success: true,
       booking_id: payload.bookingId,
       discount_status: payload.decision,
       discounted_total: discountedTotal,
-      message: payload.decision === 'approved' ? 'Discount approved.' : 'Discount rejected.',
+      message:
+        payload.decision === 'approved'
+          ? 'Discount approved.'
+          : 'Discount rejected.',
     };
   }
 }

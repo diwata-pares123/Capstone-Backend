@@ -17,14 +17,32 @@ export const GROOMING_SIZES = [
   'Cat',
 ] as const;
 
-export const GROOMING_TYPES = ['Bath & Blow-Dry / Full Shave Only', 'Full Grooming'] as const;
+export const GROOMING_TYPES = [
+  'Bath & Blow-Dry / Full Shave Only',
+  'Full Grooming',
+] as const;
 
 export const GROOMING_PRICING: Record<string, Record<string, number>> = {
-  'Dog Small (7kg & Below)': { 'Bath & Blow-Dry / Full Shave Only': 330, 'Full Grooming': 600 },
-  'Dog Medium (7.01kg - 12kg)': { 'Bath & Blow-Dry / Full Shave Only': 440, 'Full Grooming': 700 },
-  'Dog Large (12.01 kg - 19kg)': { 'Bath & Blow-Dry / Full Shave Only': 550, 'Full Grooming': 940 },
-  'Dog XL (19.01kg- 25kg)': { 'Bath & Blow-Dry / Full Shave Only': 660, 'Full Grooming': 1050 },
-  'Dog Giant (25.01kg - up)': { 'Bath & Blow-Dry / Full Shave Only': 770, 'Full Grooming': 1150 },
+  'Dog Small (7kg & Below)': {
+    'Bath & Blow-Dry / Full Shave Only': 330,
+    'Full Grooming': 600,
+  },
+  'Dog Medium (7.01kg - 12kg)': {
+    'Bath & Blow-Dry / Full Shave Only': 440,
+    'Full Grooming': 700,
+  },
+  'Dog Large (12.01 kg - 19kg)': {
+    'Bath & Blow-Dry / Full Shave Only': 550,
+    'Full Grooming': 940,
+  },
+  'Dog XL (19.01kg- 25kg)': {
+    'Bath & Blow-Dry / Full Shave Only': 660,
+    'Full Grooming': 1050,
+  },
+  'Dog Giant (25.01kg - up)': {
+    'Bath & Blow-Dry / Full Shave Only': 770,
+    'Full Grooming': 1150,
+  },
   Cat: { 'Bath & Blow-Dry / Full Shave Only': 550, 'Full Grooming': 820 },
 };
 
@@ -132,16 +150,59 @@ export const VET_MEDICATION_PRICE = 300;
 // booking.service.ts), same shape pricing_table already uses. Boundaries
 // match ADDON_PRICES' own comment sections above exactly.
 export const GROOMING_ADDON_KEYS = [
-  'styled_cut', 'creative_cut', 'nail_trim_file', 'ear_cleaning', 'paw_pads_trim',
-  'face_head_trim', 'sanitary_trim', 'anal_sac', 'toothbrush_service', 'toothbrush',
-  'detangle_light', 'detangle_moderate', 'detangle_heavy', 'detangle_extreme',
-  'keratin', 'volumizing', 'detox_mud', 'whitening', 'medicated_bath',
-  'aromatherapy', 'hand_massage', 'cozy_dryer', 'hydro_spa',
-  'dye_one_partial', 'dye_one_full', 'dye_ombre_partial', 'dye_ombre_full', 'dye_creative',
+  'styled_cut',
+  'creative_cut',
+  'nail_trim_file',
+  'ear_cleaning',
+  'paw_pads_trim',
+  'face_head_trim',
+  'sanitary_trim',
+  'anal_sac',
+  'toothbrush_service',
+  'toothbrush',
+  'detangle_light',
+  'detangle_moderate',
+  'detangle_heavy',
+  'detangle_extreme',
+  'keratin',
+  'volumizing',
+  'detox_mud',
+  'whitening',
+  'medicated_bath',
+  'aromatherapy',
+  'hand_massage',
+  'cozy_dryer',
+  'hydro_spa',
+  'dye_one_partial',
+  'dye_one_full',
+  'dye_ombre_partial',
+  'dye_ombre_full',
+  'dye_creative',
 ];
-export const BOARDING_ADDON_KEYS = ['wet_food_refrigeration', 'food_reheating', 'vitamins', 'medication', 'inhouse_food'];
-export const VET_ADDON_KEYS = ['general_consult', 'routine_exam', 'vaccination', 'health_certificate', 'lab_tests', 'xray', 'dental_cleaning', 'minor_procedures', 'medication'];
-export const DAYCARE_ADDON_KEYS = ['extended_hours', 'lunch_meal', 'group_play', 'nap_time'];
+export const BOARDING_ADDON_KEYS = [
+  'wet_food_refrigeration',
+  'food_reheating',
+  'vitamins',
+  'medication',
+  'inhouse_food',
+];
+export const VET_ADDON_KEYS = [
+  'general_consult',
+  'routine_exam',
+  'vaccination',
+  'health_certificate',
+  'lab_tests',
+  'xray',
+  'dental_cleaning',
+  'minor_procedures',
+  'medication',
+];
+export const DAYCARE_ADDON_KEYS = [
+  'extended_hours',
+  'lunch_meal',
+  'group_play',
+  'nap_time',
+];
 
 export function computeBookingPrice(payload: {
   serviceType: string;
@@ -155,13 +216,22 @@ export function computeBookingPrice(payload: {
   let basePrice = 0;
 
   if (payload.serviceType === 'training') {
-    basePrice = payload.trainingType ? TRAINING_PRICING[payload.trainingType] ?? 0 : 0;
+    basePrice = payload.trainingType
+      ? (TRAINING_PRICING[payload.trainingType] ?? 0)
+      : 0;
   } else if (payload.serviceType === 'grooming') {
-    basePrice = (payload.size && payload.typeOption ? GROOMING_PRICING[payload.size]?.[payload.typeOption] : undefined) ?? 0;
+    basePrice =
+      (payload.size && payload.typeOption
+        ? GROOMING_PRICING[payload.size]?.[payload.typeOption]
+        : undefined) ?? 0;
   } else if (payload.serviceType === 'boarding') {
-    const perUnit = (payload.size && payload.typeOption ? HOTEL_PRICING[payload.size]?.[payload.typeOption] : undefined) ?? 0;
+    const perUnit =
+      (payload.size && payload.typeOption
+        ? HOTEL_PRICING[payload.size]?.[payload.typeOption]
+        : undefined) ?? 0;
     const isHourly = payload.typeOption === 'Hourly';
-    basePrice = perUnit * (isHourly ? Math.max(1, payload.hourlyDuration || 1) : 1);
+    basePrice =
+      perUnit * (isHourly ? Math.max(1, payload.hourlyDuration || 1) : 1);
   } else if (payload.serviceType === 'daycare') {
     basePrice = DAYCARE_BASE_PRICE;
   }
@@ -173,7 +243,10 @@ export function computeBookingPrice(payload: {
   const unpriced_addons: string[] = [];
   let addon_total = 0;
   for (const key of addOnKeys) {
-    const price = payload.serviceType === 'vet_consultations' && key === 'medication' ? VET_MEDICATION_PRICE : ADDON_PRICES[key];
+    const price =
+      payload.serviceType === 'vet_consultations' && key === 'medication'
+        ? VET_MEDICATION_PRICE
+        : ADDON_PRICES[key];
     if (typeof price === 'number') {
       addon_total += price;
     } else {

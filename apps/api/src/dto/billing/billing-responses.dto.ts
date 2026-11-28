@@ -14,7 +14,10 @@ export class CompileBillResponseDto {
   @ApiProperty() service_request_id!: string;
   @ApiProperty() pet_name!: string;
   @ApiProperty({ type: [BillLineItemDto] }) line_items!: BillLineItemDto[];
-  @ApiProperty({ description: "Genuine add-ons/extras scanned during the visit only — a booking's base price is recognized separately, automatically, via total_price at completion. Fully additive, nothing to offset here." })
+  @ApiProperty({
+    description:
+      "Genuine add-ons/extras scanned during the visit only — a booking's base price is recognized separately, automatically, via total_price at completion. Fully additive, nothing to offset here.",
+  })
   total_amount!: number;
   @ApiProperty() status!: string;
 }

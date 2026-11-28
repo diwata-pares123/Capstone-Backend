@@ -1,6 +1,10 @@
 // apps/api/src/common/supabase.factory.ts
-import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
-import { UnauthorizedException, ServiceUnavailableException } from '@nestjs/common';
+import type { SupabaseClient, User } from '@supabase/supabase-js';
+import { createClient } from '@supabase/supabase-js';
+import {
+  UnauthorizedException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
 
 // GAP FIX: client.auth.getUser() can fail two genuinely different ways that
@@ -22,10 +26,18 @@ import { RpcException } from '@nestjs/microservices';
 // classification — and recursion lets TypeScript prove every path returns
 // or throws on its own, so the old "unreachable" trailing throw is gone
 // too, not just moved.
-export async function verifySupabaseUser(adminClient: SupabaseClient, token: string, attempt = 0): Promise<User> {
+export async function verifySupabaseUser(
+  adminClient: SupabaseClient,
+  token: string,
+  attempt = 0,
+): Promise<User> {
   try {
-    const { data: { user }, error } = await adminClient.auth.getUser(token);
-    if (error || !user) throw new UnauthorizedException('Invalid or expired token');
+    const {
+      data: { user },
+      error,
+    } = await adminClient.auth.getUser(token);
+    if (error || !user)
+      throw new UnauthorizedException('Invalid or expired token');
     return user;
   } catch (err) {
     if (err instanceof UnauthorizedException) throw err;
@@ -33,7 +45,9 @@ export async function verifySupabaseUser(adminClient: SupabaseClient, token: str
       await new Promise((resolve) => setTimeout(resolve, 300));
       return verifySupabaseUser(adminClient, token, attempt + 1);
     }
-    throw new ServiceUnavailableException('Authentication service temporarily unavailable. Please try again.');
+    throw new ServiceUnavailableException(
+      'Authentication service temporarily unavailable. Please try again.',
+    );
   }
 }
 
@@ -50,11 +64,21 @@ export async function verifySupabaseUser(adminClient: SupabaseClient, token: str
 // Same recursion-instead-of-loop fix as verifySupabaseUser above, for the
 // same SonarQube typescript:S9382 reason — identical 2-attempt/300ms-delay
 // behavior, just without a loop construct.
-export async function verifySupabaseUserRpc(client: SupabaseClient, token?: string, attempt = 0): Promise<User> {
+export async function verifySupabaseUserRpc(
+  client: SupabaseClient,
+  token?: string,
+  attempt = 0,
+): Promise<User> {
   try {
-    const { data: { user }, error } = await client.auth.getUser(token);
+    const {
+      data: { user },
+      error,
+    } = await client.auth.getUser(token);
     if (error || !user) {
-      throw new RpcException({ statusCode: 401, message: 'Invalid or expired authentication session.' });
+      throw new RpcException({
+        statusCode: 401,
+        message: 'Invalid or expired authentication session.',
+      });
     }
     return user;
   } catch (err) {
@@ -63,7 +87,11 @@ export async function verifySupabaseUserRpc(client: SupabaseClient, token?: stri
       await new Promise((resolve) => setTimeout(resolve, 300));
       return verifySupabaseUserRpc(client, token, attempt + 1);
     }
-    throw new RpcException({ statusCode: 503, message: 'Authentication service temporarily unavailable. Please try again.' });
+    throw new RpcException({
+      statusCode: 503,
+      message:
+        'Authentication service temporarily unavailable. Please try again.',
+    });
   }
 }
 
@@ -77,9 +105,15 @@ export async function verifySupabaseUserRpc(client: SupabaseClient, token?: stri
 // frontend-only PIN that any direct API caller could simply skip.
 // Returns quietly on success; throws RpcException(401) on a wrong
 // password, matching changePassword's own 401 for the same failure.
-export async function verifyUserPassword(email: string, password: string): Promise<void> {
+export async function verifyUserPassword(
+  email: string,
+  password: string,
+): Promise<void> {
   const throwaway = SupabaseFactory.createAdminClient();
-  const { error } = await throwaway.auth.signInWithPassword({ email, password });
+  const { error } = await throwaway.auth.signInWithPassword({
+    email,
+    password,
+  });
   if (error) {
     throw new RpcException({ statusCode: 401, message: 'Incorrect password.' });
   }
@@ -116,9 +150,16 @@ export async function verifyUserPassword(email: string, password: string): Promi
 const FETCH_RETRY_MAX_ATTEMPTS = 2;
 const FETCH_RETRY_PER_ATTEMPT_TIMEOUT_MS = 12000; // two attempts + backoff still lands well under a typical 30s client timeout
 
-async function fetchWithRetry(input: RequestInfo | URL, init?: RequestInit, attempt = 0): Promise<Response> {
+async function fetchWithRetry(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  attempt = 0,
+): Promise<Response> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), FETCH_RETRY_PER_ATTEMPT_TIMEOUT_MS);
+  const timeoutId = setTimeout(
+    () => controller.abort(),
+    FETCH_RETRY_PER_ATTEMPT_TIMEOUT_MS,
+  );
   try {
     const response = await fetch(input, { ...init, signal: controller.signal });
     clearTimeout(timeoutId);
@@ -138,9 +179,13 @@ export class SupabaseFactory {
       process.env.SUPABASE_URL || '',
       process.env.SUPABASE_SERVICE_ROLE_KEY || '',
       {
-        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+        },
         global: { fetch: fetchWithRetry },
-      }
+      },
     );
   }
 
@@ -151,8 +196,11 @@ export class SupabaseFactory {
       process.env.SUPABASE_ANON_KEY || '',
       {
         auth: { persistSession: false, autoRefreshToken: false },
-        global: { headers: { Authorization: `Bearer ${accessToken}` }, fetch: fetchWithRetry },
-      }
+        global: {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          fetch: fetchWithRetry,
+        },
+      },
     );
   }
 }

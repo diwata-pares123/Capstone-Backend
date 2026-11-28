@@ -61,7 +61,8 @@ export class DeactivatePetResponseDto {
 export class UpdatePetResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: PetRecordDto }) data!: PetRecordDto;
-  @ApiProperty({ example: 'Pet profile updated successfully.' }) message!: string;
+  @ApiProperty({ example: 'Pet profile updated successfully.' })
+  message!: string;
 }
 
 // Matches ManagerPetProfilesPage.jsx's table columns exactly (Pet ID, Pet,
@@ -69,7 +70,9 @@ export class UpdatePetResponseDto {
 // page needs and the per-owner pet endpoint has no reason to resolve.
 export class StaffPetRecordDto extends PetRecordDto {
   @ApiProperty() owner_name!: string;
-  @ApiPropertyOptional({ type: String, nullable: true }) owner_contact_number?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) owner_contact_number?:
+    | string
+    | null;
 }
 
 export class GetAllPetsResponseDto {
@@ -116,8 +119,10 @@ export class CheckInKennelSummaryDto {
 
 export class ProcessCheckInDataDto {
   @ApiProperty({ type: PetRecordDto }) pet_profile!: PetRecordDto;
-  @ApiProperty({ type: CheckInKennelSummaryDto }) assigned_kennel!: CheckInKennelSummaryDto;
-  @ApiProperty({ type: ServiceRequestRecordDto }) service_request!: ServiceRequestRecordDto;
+  @ApiProperty({ type: CheckInKennelSummaryDto })
+  assigned_kennel!: CheckInKennelSummaryDto;
+  @ApiProperty({ type: ServiceRequestRecordDto })
+  service_request!: ServiceRequestRecordDto;
 }
 
 export class ProcessCheckInResponseDto {
@@ -142,7 +147,8 @@ export class CheckOutBulkResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() released_count!: number;
   @ApiProperty() failed_count!: number;
-  @ApiProperty({ type: [CheckOutBulkResultItemDto] }) results!: CheckOutBulkResultItemDto[];
+  @ApiProperty({ type: [CheckOutBulkResultItemDto] })
+  results!: CheckOutBulkResultItemDto[];
 }
 
 export class GetKennelListResponseDto {
@@ -196,7 +202,8 @@ export class GetActivityFeedResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() pet_id!: string;
   @ApiProperty() current_status!: string;
-  @ApiProperty({ type: [ActivityFeedItemDto] }) activity_feed!: ActivityFeedItemDto[];
+  @ApiProperty({ type: [ActivityFeedItemDto] })
+  activity_feed!: ActivityFeedItemDto[];
 }
 
 export class LiveUpdateRecordDto {
@@ -204,10 +211,17 @@ export class LiveUpdateRecordDto {
   @ApiProperty() booking_id!: string;
   @ApiPropertyOptional({ type: String, nullable: true }) pet_id?: string | null;
   @ApiProperty() title!: string;
-  @ApiPropertyOptional({ type: String, nullable: true }) caption?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) caption?:
+    | string
+    | null;
   @ApiProperty() sent_by!: string;
   @ApiProperty() created_at!: string;
-  @ApiPropertyOptional({ type: String, nullable: true, description: 'Signed URL to the photo, valid 10 minutes.' }) media_url?: string | null;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: 'Signed URL to the photo, valid 10 minutes.',
+  })
+  media_url?: string | null;
 }
 
 export class CreateLiveUpdateResponseDto {
@@ -244,9 +258,12 @@ export class PendingPhotoCheckDto {
   @ApiProperty() update_id!: string;
   @ApiProperty() booking_id!: string;
   @ApiProperty() pet_id!: string;
-  @ApiPropertyOptional({ type: String, nullable: true }) pet_species?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) pet_species?:
+    | string
+    | null;
   @ApiProperty() title!: string;
-  @ApiProperty({ description: 'Signed URL to the photo, valid 10 minutes.' }) media_url!: string;
+  @ApiProperty({ description: 'Signed URL to the photo, valid 10 minutes.' })
+  media_url!: string;
   @ApiProperty() created_at!: string;
 }
 
@@ -266,14 +283,24 @@ export class PhotoAiCheckRecordDto {
   @ApiPropertyOptional() reason?: string;
   @ApiPropertyOptional() model?: string;
   @ApiPropertyOptional({ enum: ['shadow', 'on'] }) mode_at_check?: string;
-  @ApiPropertyOptional({ type: String, nullable: true, enum: ['confirmed_issue', 'false_alarm'] }) review_outcome?: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true }) reviewed_by?: string | null;
-  @ApiPropertyOptional({ type: String, nullable: true }) reviewed_at?: string | null;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    enum: ['confirmed_issue', 'false_alarm'],
+  })
+  review_outcome?: string | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) reviewed_by?:
+    | string
+    | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) reviewed_at?:
+    | string
+    | null;
   @ApiProperty() created_at!: string;
 }
 
 export class GetAiCheckQueueResponseDto {
-  @ApiProperty({ type: [PhotoAiCheckRecordDto] }) data!: PhotoAiCheckRecordDto[];
+  @ApiProperty({ type: [PhotoAiCheckRecordDto] })
+  data!: PhotoAiCheckRecordDto[];
   @ApiProperty({ type: PaginationMetaDto }) pagination!: PaginationMetaDto;
 }
 
@@ -283,7 +310,11 @@ export class ReviewAiCheckResponseDto {
 
 export class AiCheckReportDataDto {
   @ApiProperty() total!: number;
-  @ApiProperty({ type: 'object', additionalProperties: { type: 'number' }, example: { passed: 10, needs_review: 2, flagged: 1 } })
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: { type: 'number' },
+    example: { passed: 10, needs_review: 2, flagged: 1 },
+  })
   by_status!: Record<string, number>;
   @ApiProperty() confirmed_issues!: number;
   @ApiProperty() false_alarms!: number;
@@ -304,12 +335,14 @@ export class LiveUpdateAiCheckSummaryDto {
 // roles 3/4 get LiveUpdateRecordDto with no ai_check field at all
 // (enforced in the service layer, not just this doc).
 export class LiveUpdateRecordWithAiCheckDto extends LiveUpdateRecordDto {
-  @ApiPropertyOptional({ type: LiveUpdateAiCheckSummaryDto, nullable: true }) ai_check?: LiveUpdateAiCheckSummaryDto | null;
+  @ApiPropertyOptional({ type: LiveUpdateAiCheckSummaryDto, nullable: true })
+  ai_check?: LiveUpdateAiCheckSummaryDto | null;
 }
 
 export class ListLiveUpdatesWithAiCheckResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiProperty({ type: [LiveUpdateRecordWithAiCheckDto] }) data!: LiveUpdateRecordWithAiCheckDto[];
+  @ApiProperty({ type: [LiveUpdateRecordWithAiCheckDto] })
+  data!: LiveUpdateRecordWithAiCheckDto[];
 }
 
 export class SubmitFeedbackResponseDto {
@@ -376,7 +409,8 @@ export class GetPhotoTaskComplianceResponseDto {
   @ApiProperty() photo_task_met_count!: number;
   @ApiProperty() photo_task_breached_count!: number;
   @ApiProperty() compliance_rate_percentage!: number;
-  @ApiProperty({ type: [PhotoTaskBreachItemDto] }) data!: PhotoTaskBreachItemDto[];
+  @ApiProperty({ type: [PhotoTaskBreachItemDto] })
+  data!: PhotoTaskBreachItemDto[];
 }
 
 export class ExecutiveOverviewDto {
@@ -384,11 +418,20 @@ export class ExecutiveOverviewDto {
   @ApiProperty() average_customer_rating!: number;
   @ApiProperty() previous_clients_count!: number;
   @ApiProperty() new_clients_this_month!: number;
-  @ApiProperty({ description: 'Paid billing invoices + non-cancelled shop orders, for the given month/year.' })
+  @ApiProperty({
+    description:
+      'Paid billing invoices + non-cancelled shop orders, for the given month/year.',
+  })
   total_revenue!: number;
-  @ApiProperty({ description: 'Bookings whose booking_date falls within the given month/year (scheduled for, not submitted during).' })
+  @ApiProperty({
+    description:
+      'Bookings whose booking_date falls within the given month/year (scheduled for, not submitted during).',
+  })
   total_bookings!: number;
-  @ApiProperty({ description: 'total_revenue divided by (paid invoices + non-cancelled orders) for the period. 0 if no transactions.' })
+  @ApiProperty({
+    description:
+      'total_revenue divided by (paid invoices + non-cancelled orders) for the period. 0 if no transactions.',
+  })
   average_order_value!: number;
 }
 
@@ -405,10 +448,17 @@ export class MonthlyRevenueTrendItemDto {
 }
 
 export class RevenueBreakdownItemDto {
-  @ApiProperty({ example: 'grooming', description: 'Real service_type name (grooming/boarding/daycare/training/vet_consultations/essentials) or "shop". Only categories with actual revenue in the period are included.' })
+  @ApiProperty({
+    example: 'grooming',
+    description:
+      'Real service_type name (grooming/boarding/daycare/training/vet_consultations/essentials) or "shop". Only categories with actual revenue in the period are included.',
+  })
   category!: string;
   @ApiProperty() amount!: number;
-  @ApiProperty({ description: 'Percentage of total_revenue, one decimal place.' }) percentage!: number;
+  @ApiProperty({
+    description: 'Percentage of total_revenue, one decimal place.',
+  })
+  percentage!: number;
 }
 
 export class TopProductItemDto {
@@ -422,10 +472,19 @@ export class GetExecutiveDashboardResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() period!: string;
   @ApiProperty({ type: ExecutiveOverviewDto }) overview!: ExecutiveOverviewDto;
-  @ApiProperty({ type: [MonthlyTrendItemDto] }) monthly_trend!: MonthlyTrendItemDto[];
-  @ApiProperty({ type: [MonthlyRevenueTrendItemDto], description: '6-month trailing window ending at the requested month/year.' })
+  @ApiProperty({ type: [MonthlyTrendItemDto] })
+  monthly_trend!: MonthlyTrendItemDto[];
+  @ApiProperty({
+    type: [MonthlyRevenueTrendItemDto],
+    description: '6-month trailing window ending at the requested month/year.',
+  })
   monthly_revenue_trend!: MonthlyRevenueTrendItemDto[];
-  @ApiProperty({ type: [RevenueBreakdownItemDto] }) revenue_breakdown!: RevenueBreakdownItemDto[];
-  @ApiProperty({ type: [TopProductItemDto], description: 'Top 5 shop products by quantity sold, for the requested month/year. Empty array if no sales.' })
+  @ApiProperty({ type: [RevenueBreakdownItemDto] })
+  revenue_breakdown!: RevenueBreakdownItemDto[];
+  @ApiProperty({
+    type: [TopProductItemDto],
+    description:
+      'Top 5 shop products by quantity sold, for the requested month/year. Empty array if no sales.',
+  })
   top_products!: TopProductItemDto[];
 }

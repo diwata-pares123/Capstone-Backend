@@ -1,6 +1,6 @@
 // apps/api/src/main.ts
 import { NestFactory } from '@nestjs/core';
-import { NestExpressApplication } from '@nestjs/platform-express';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
@@ -51,7 +51,10 @@ async function bootstrap() {
   // interceptors/idempotency.interceptor.ts. No-op unless a caller sends it.
   // 1d. Audit trail for every mutating request — see
   // interceptors/action-log.interceptor.ts.
-  app.useGlobalInterceptors(new IdempotencyInterceptor(), new ActionLogInterceptor());
+  app.useGlobalInterceptors(
+    new IdempotencyInterceptor(),
+    new ActionLogInterceptor(),
+  );
 
   // 1e. GAP FIX: framework-level input validation — previously zero, DTOs
   // were decorator-only for Swagger docs with nothing enforcing them at
@@ -65,7 +68,13 @@ async function bootstrap() {
   // get rejected even though it worked fine before this pipe existed. With
   // it, a genuinely convertible value still passes; only a truly invalid
   // value (e.g. "not-a-number") gets rejected.
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true, transformOptions: { enableImplicitConversion: true } }));
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      transformOptions: { enableImplicitConversion: true },
+    }),
+  );
 
   // 2. Enable CORS so Maxene's frontend can actually talk to this Gateway.
   // GAP FIX: origin: '*' combined with credentials: true is both invalid
@@ -89,11 +98,18 @@ async function bootstrap() {
   // (not *.vercel.app broadly -- that would accept any Vercel-hosted
   // site, not just this project's own test deployments) lets that CI's
   // smoke tests reach this API the same way the real deployed site does.
-  const vercelPreviewPattern = /^https:\/\/capstone-frontend-prod-[a-z0-9]+-pawsitive-pet-hotel\.vercel\.app$/;
-  const allowedOrigins = new Set((process.env.FRONTEND_URL || 'http://localhost:5173').split(','));
+  const vercelPreviewPattern =
+    /^https:\/\/capstone-frontend-prod-[a-z0-9]+-pawsitive-pet-hotel\.vercel\.app$/;
+  const allowedOrigins = new Set(
+    (process.env.FRONTEND_URL || 'http://localhost:5173').split(','),
+  );
   app.enableCors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.has(origin) || vercelPreviewPattern.test(origin)) {
+      if (
+        !origin ||
+        allowedOrigins.has(origin) ||
+        vercelPreviewPattern.test(origin)
+      ) {
         callback(null, true);
       } else {
         callback(new Error('Not allowed by CORS'));
@@ -106,7 +122,9 @@ async function bootstrap() {
   // ValidationPipe above (see 1e), not decorator-only anymore.
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Pawsitive API Gateway')
-    .setDescription('HTTP contract for all Gateway endpoints consumed by the frontend')
+    .setDescription(
+      'HTTP contract for all Gateway endpoints consumed by the frontend',
+    )
     .setVersion('1.0')
     .addBearerAuth()
     .build();
@@ -117,7 +135,9 @@ async function bootstrap() {
   const port = process.env.PORT || 3000;
   await app.listen(port);
   console.log(`🚀 API Gateway is running on: http://localhost:${port}/api`);
-  console.log(`📘 Swagger docs available at: http://localhost:${port}/api-docs`);
+  console.log(
+    `📘 Swagger docs available at: http://localhost:${port}/api-docs`,
+  );
 }
 bootstrap().catch((err) => {
   console.error('Fatal error during Gateway startup:', err);

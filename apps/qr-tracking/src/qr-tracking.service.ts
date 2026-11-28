@@ -1,6 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, EncryptionUtil, buildPaginatedResponse, parsePagination, verifySupabaseUserRpc, createSignedUrlMap, mapPhotoAiStatus, shouldNotifyFlagged } from '@app/common'; // 👈 Added EncryptionUtil
+import {
+  SupabaseFactory,
+  EncryptionUtil,
+  buildPaginatedResponse,
+  parsePagination,
+  verifySupabaseUserRpc,
+  createSignedUrlMap,
+  mapPhotoAiStatus,
+  shouldNotifyFlagged,
+} from '@app/common'; // 👈 Added EncryptionUtil
 import * as crypto from 'node:crypto';
 
 @Injectable()
@@ -26,7 +35,11 @@ export class QrTrackingService {
     let finalOwnerId = authUser.id;
     if (payload.on_behalf_of_owner_id) {
       if (payload.roleId === 4) {
-        throw new RpcException({ statusCode: 403, message: 'Pet Owner cannot register a pet on behalf of another customer.' });
+        throw new RpcException({
+          statusCode: 403,
+          message:
+            'Pet Owner cannot register a pet on behalf of another customer.',
+        });
       }
       const adminClient = SupabaseFactory.createAdminClient();
       const { data: targetOwner, error: ownerLookupError } = await adminClient
@@ -37,29 +50,62 @@ export class QrTrackingService {
         .maybeSingle();
       if (ownerLookupError) throw new RpcException(ownerLookupError.message);
       if (targetOwner?.role_id !== 4) {
-        throw new RpcException({ statusCode: 400, message: 'on_behalf_of_owner_id must be a real Pet Owner account.' });
+        throw new RpcException({
+          statusCode: 400,
+          message: 'on_behalf_of_owner_id must be a real Pet Owner account.',
+        });
       }
       finalOwnerId = targetOwner.user_id;
     }
     const weightValue = payload.weight || payload.weight_kg;
 
-    const { token, callerId, roleId, on_behalf_of_owner_id, weight, weight_kg, ...petData } = payload;
+    const {
+      token,
+      callerId,
+      roleId,
+      on_behalf_of_owner_id,
+      weight,
+      weight_kg,
+      ...petData
+    } = payload;
 
     if (!petData.species) {
-      throw new RpcException({ statusCode: 400, message: 'species is required (e.g., "Dog" or "Cat") — it is used later to match the pet to an available kennel during check-in.' });
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'species is required (e.g., "Dog" or "Cat") — it is used later to match the pet to an available kennel during check-in.',
+      });
     }
 
     const weightNum = Number(weightValue);
-    if (weightValue === undefined || weightValue === null || weightValue === '' || Number.isNaN(weightNum)) {
-      throw new RpcException({ statusCode: 400, message: 'weight must be a plain number in kilograms (e.g., 8.5) — do not include units like "lbs" or "kg" in the value.' });
+    if (
+      weightValue === undefined ||
+      weightValue === null ||
+      weightValue === '' ||
+      Number.isNaN(weightNum)
+    ) {
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'weight must be a plain number in kilograms (e.g., 8.5) — do not include units like "lbs" or "kg" in the value.',
+      });
     }
 
     // 🔒 AES-256 ENCRYPTION INTERCEPTOR 🔒
-    if (petData.vaccination_status) petData.vaccination_status = EncryptionUtil.encrypt(petData.vaccination_status);
-    if (petData.allergies) petData.allergies = EncryptionUtil.encrypt(petData.allergies);
-    if (petData.medications) petData.medications = EncryptionUtil.encrypt(petData.medications);
-    if (petData.dietary_restrictions) petData.dietary_restrictions = EncryptionUtil.encrypt(petData.dietary_restrictions);
-    if (petData.triggers) petData.triggers = EncryptionUtil.encrypt(petData.triggers);
+    if (petData.vaccination_status)
+      petData.vaccination_status = EncryptionUtil.encrypt(
+        petData.vaccination_status,
+      );
+    if (petData.allergies)
+      petData.allergies = EncryptionUtil.encrypt(petData.allergies);
+    if (petData.medications)
+      petData.medications = EncryptionUtil.encrypt(petData.medications);
+    if (petData.dietary_restrictions)
+      petData.dietary_restrictions = EncryptionUtil.encrypt(
+        petData.dietary_restrictions,
+      );
+    if (petData.triggers)
+      petData.triggers = EncryptionUtil.encrypt(petData.triggers);
 
     // GAP FIX: QR generation used to be a separate follow-up call the FE
     // made right after creation (MyPetPage.jsx's generateQrCode), wrapped
@@ -83,26 +129,40 @@ export class QrTrackingService {
         weight_kg: weightNum,
         qr_code_id: qrCodeId,
         qr_code_url: qrCodeUrl,
-        ...petData
+        ...petData,
       })
       .select()
       .single();
 
     if (error) {
-      this.logger.error(`[createPetProfile] Database Insert Failed: ${error.message}`);
+      this.logger.error(
+        `[createPetProfile] Database Insert Failed: ${error.message}`,
+      );
       throw new RpcException(error.message);
     }
 
-    return { success: true, pet_id: data.pet_id, message: 'Pet profile created successfully.' };
+    return {
+      success: true,
+      pet_id: data.pet_id,
+      message: 'Pet profile created successfully.',
+    };
   }
 
   // =====================================
   // GAP FIX: List My Pets (real UUIDs for the logged-in Pet Owner)
   // =====================================
   // GAP FIX: paginated, page 1/20 by default.
-  async getMyPets(payload: { token: string; ownerId: string; page?: string | number; pageSize?: string | number }) {
+  async getMyPets(payload: {
+    token: string;
+    ownerId: string;
+    page?: string | number;
+    pageSize?: string | number;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+    const { page, pageSize, from, to } = parsePagination(
+      payload.page,
+      payload.pageSize,
+    );
 
     const authUser = await verifySupabaseUserRpc(client);
 
@@ -123,15 +183,23 @@ export class QrTrackingService {
 
     // 🔓 AES-256 DECRYPTION INTERCEPTOR 🔓
     const decrypted = (data || []).map((pet) => {
-      if (pet.vaccination_status) pet.vaccination_status = EncryptionUtil.decrypt(pet.vaccination_status);
+      if (pet.vaccination_status)
+        pet.vaccination_status = EncryptionUtil.decrypt(pet.vaccination_status);
       if (pet.allergies) pet.allergies = EncryptionUtil.decrypt(pet.allergies);
-      if (pet.medications) pet.medications = EncryptionUtil.decrypt(pet.medications);
-      if (pet.dietary_restrictions) pet.dietary_restrictions = EncryptionUtil.decrypt(pet.dietary_restrictions);
+      if (pet.medications)
+        pet.medications = EncryptionUtil.decrypt(pet.medications);
+      if (pet.dietary_restrictions)
+        pet.dietary_restrictions = EncryptionUtil.decrypt(
+          pet.dietary_restrictions,
+        );
       if (pet.triggers) pet.triggers = EncryptionUtil.decrypt(pet.triggers);
       return pet;
     });
 
-    return { success: true, ...buildPaginatedResponse(decrypted, page, pageSize, count || 0) };
+    return {
+      success: true,
+      ...buildPaginatedResponse(decrypted, page, pageSize, count || 0),
+    };
   }
 
   // GAP FIX: the FE's "Delete Pet" button was local-only — no backend
@@ -150,16 +218,30 @@ export class QrTrackingService {
     const authUser = await verifySupabaseUserRpc(client);
 
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data: pet, error: fetchError } = await adminClient.schema('core').from('pets').select('pet_id, owner_id, is_active').eq('pet_id', payload.petId).maybeSingle();
+    const { data: pet, error: fetchError } = await adminClient
+      .schema('core')
+      .from('pets')
+      .select('pet_id, owner_id, is_active')
+      .eq('pet_id', payload.petId)
+      .maybeSingle();
     if (fetchError) throw new RpcException(fetchError.message);
-    if (!pet) throw new RpcException({ statusCode: 404, message: 'Pet not found.' });
-    if (pet.owner_id !== authUser.id) throw new RpcException({ statusCode: 403, message: 'You can only delete your own pet.' });
+    if (!pet)
+      throw new RpcException({ statusCode: 404, message: 'Pet not found.' });
+    if (pet.owner_id !== authUser.id)
+      throw new RpcException({
+        statusCode: 403,
+        message: 'You can only delete your own pet.',
+      });
 
     if (!pet.is_active) {
       return { success: true, message: 'Pet profile already deleted.' };
     }
 
-    const { error: updateError } = await adminClient.schema('core').from('pets').update({ is_active: false, updated_at: new Date().toISOString() }).eq('pet_id', payload.petId);
+    const { error: updateError } = await adminClient
+      .schema('core')
+      .from('pets')
+      .update({ is_active: false, updated_at: new Date().toISOString() })
+      .eq('pet_id', payload.petId);
     if (updateError) throw new RpcException(updateError.message);
 
     return { success: true, message: 'Pet profile deleted.' };
@@ -171,35 +253,71 @@ export class QrTrackingService {
   // admin-client pattern as deactivatePet above (Pet Owner has no UPDATE
   // rights on core.pets via RLS either). Partial update: only fields
   // actually present on the payload are changed.
-  async updatePetProfile(payload: { token: string; petId: string } & Record<string, any>) {
+  async updatePetProfile(
+    payload: { token: string; petId: string } & Record<string, any>,
+  ) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
 
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data: pet, error: fetchError } = await adminClient.schema('core').from('pets').select('pet_id, owner_id, is_active').eq('pet_id', payload.petId).maybeSingle();
+    const { data: pet, error: fetchError } = await adminClient
+      .schema('core')
+      .from('pets')
+      .select('pet_id, owner_id, is_active')
+      .eq('pet_id', payload.petId)
+      .maybeSingle();
     if (fetchError) throw new RpcException(fetchError.message);
-    if (!pet) throw new RpcException({ statusCode: 404, message: 'Pet not found.' });
-    if (pet.owner_id !== authUser.id) throw new RpcException({ statusCode: 403, message: 'You can only update your own pet.' });
-    if (!pet.is_active) throw new RpcException({ statusCode: 409, message: 'Cannot update a deactivated pet profile.' });
+    if (!pet)
+      throw new RpcException({ statusCode: 404, message: 'Pet not found.' });
+    if (pet.owner_id !== authUser.id)
+      throw new RpcException({
+        statusCode: 403,
+        message: 'You can only update your own pet.',
+      });
+    if (!pet.is_active)
+      throw new RpcException({
+        statusCode: 409,
+        message: 'Cannot update a deactivated pet profile.',
+      });
 
     const { token, petId, weight, ...rest } = payload;
     const updateData: Record<string, any> = { ...rest };
     if (weight !== undefined) updateData.weight_kg = Number(weight);
 
-    const encryptedFields = ['vaccination_status', 'allergies', 'medications', 'dietary_restrictions', 'triggers'];
+    const encryptedFields = [
+      'vaccination_status',
+      'allergies',
+      'medications',
+      'dietary_restrictions',
+      'triggers',
+    ];
     for (const field of encryptedFields) {
-      if (updateData[field]) updateData[field] = EncryptionUtil.encrypt(updateData[field]);
+      if (updateData[field])
+        updateData[field] = EncryptionUtil.encrypt(updateData[field]);
     }
 
     if (Object.keys(updateData).length === 0) {
-      throw new RpcException({ statusCode: 400, message: 'No fields to update were provided.' });
+      throw new RpcException({
+        statusCode: 400,
+        message: 'No fields to update were provided.',
+      });
     }
     updateData.updated_at = new Date().toISOString();
 
-    const { data, error } = await adminClient.schema('core').from('pets').update(updateData).eq('pet_id', payload.petId).select().single();
+    const { data, error } = await adminClient
+      .schema('core')
+      .from('pets')
+      .update(updateData)
+      .eq('pet_id', payload.petId)
+      .select()
+      .single();
     if (error) throw new RpcException(error.message);
 
-    return { success: true, data, message: 'Pet profile updated successfully.' };
+    return {
+      success: true,
+      data,
+      message: 'Pet profile updated successfully.',
+    };
   }
 
   // =====================================
@@ -232,13 +350,18 @@ export class QrTrackingService {
       .maybeSingle();
 
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 403, message: 'Pet not found, or you do not have permission to generate a QR code for it.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 403,
+        message:
+          'Pet not found, or you do not have permission to generate a QR code for it.',
+      });
     return { success: true, qr_string: uniqueQrString, pet: data };
   }
 
   async lookupPetByQr(accessToken: string, qrString: string) {
     const client = SupabaseFactory.createUserClient(accessToken);
-    
+
     const { data, error } = await client
       .schema('core')
       .from('pets')
@@ -247,13 +370,22 @@ export class QrTrackingService {
       .eq('is_active', true)
       .single();
 
-    if (error || !data) throw new RpcException({ statusCode: 404, message: 'Invalid QR Code or inactive pet' });
+    if (error || !data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Invalid QR Code or inactive pet',
+      });
 
-    //  AES-256 DECRYPTION INTERCEPTOR 
-    if (data.vaccination_status) data.vaccination_status = EncryptionUtil.decrypt(data.vaccination_status);
+    //  AES-256 DECRYPTION INTERCEPTOR
+    if (data.vaccination_status)
+      data.vaccination_status = EncryptionUtil.decrypt(data.vaccination_status);
     if (data.allergies) data.allergies = EncryptionUtil.decrypt(data.allergies);
-    if (data.medications) data.medications = EncryptionUtil.decrypt(data.medications);
-    if (data.dietary_restrictions) data.dietary_restrictions = EncryptionUtil.decrypt(data.dietary_restrictions);
+    if (data.medications)
+      data.medications = EncryptionUtil.decrypt(data.medications);
+    if (data.dietary_restrictions)
+      data.dietary_restrictions = EncryptionUtil.decrypt(
+        data.dietary_restrictions,
+      );
     if (data.triggers) data.triggers = EncryptionUtil.decrypt(data.triggers);
 
     return { success: true, data };
@@ -270,20 +402,39 @@ export class QrTrackingService {
   // data is usually empty), behavior is byte-identical to the old
   // lowest-kennel-number logic — zero regression risk for the common case.
   private static readonly SENSITIVE_TRIGGER_KEYWORDS = [
-    'loud', 'noise', 'barking', 'other dogs', 'other animals', 'strangers', 'children',
+    'loud',
+    'noise',
+    'barking',
+    'other dogs',
+    'other animals',
+    'strangers',
+    'children',
   ];
   private static readonly HIGH_STIMULATION_KEYWORDS = [
-    'energetic', 'vocal', 'aggressive', 'reactive', 'boisterous', 'dominant', 'loud',
+    'energetic',
+    'vocal',
+    'aggressive',
+    'reactive',
+    'boisterous',
+    'dominant',
+    'loud',
   ];
 
   // Same values as booking.service.ts's own copy — no shared constants
   // file exists across apps yet, so this is kept in sync manually.
   private static readonly SERVICE_TYPE_NAMES: { [id: number]: string } = {
-    1: 'grooming', 2: 'boarding', 3: 'daycare',
-    4: 'training', 5: 'vet_consultations', 6: 'essentials',
+    1: 'grooming',
+    2: 'boarding',
+    3: 'daycare',
+    4: 'training',
+    5: 'vet_consultations',
+    6: 'essentials',
   };
 
-  private hasAnyKeyword(text: string | null | undefined, keywords: string[]): boolean {
+  private hasAnyKeyword(
+    text: string | null | undefined,
+    keywords: string[],
+  ): boolean {
     if (!text) return false;
     const lower = text.toLowerCase();
     return keywords.some((k) => lower.includes(k));
@@ -319,9 +470,18 @@ export class QrTrackingService {
     if (!candidates || candidates.length === 0) return null;
 
     const isSensitive =
-      this.hasAnyKeyword(newPetTriggers, QrTrackingService.SENSITIVE_TRIGGER_KEYWORDS) ||
-      this.hasAnyKeyword(newPetTemperament, QrTrackingService.HIGH_STIMULATION_KEYWORDS) ||
-      this.hasAnyKeyword(newPetSocialPreference, QrTrackingService.HIGH_STIMULATION_KEYWORDS);
+      this.hasAnyKeyword(
+        newPetTriggers,
+        QrTrackingService.SENSITIVE_TRIGGER_KEYWORDS,
+      ) ||
+      this.hasAnyKeyword(
+        newPetTemperament,
+        QrTrackingService.HIGH_STIMULATION_KEYWORDS,
+      ) ||
+      this.hasAnyKeyword(
+        newPetSocialPreference,
+        QrTrackingService.HIGH_STIMULATION_KEYWORDS,
+      );
     if (!isSensitive) return candidates[0];
 
     const rooms = [...new Set(candidates.map((k: any) => k.room))];
@@ -334,7 +494,9 @@ export class QrTrackingService {
       .not('current_pet_id', 'is', null);
     if (occError) throw new RpcException(occError.message);
 
-    const occupantPetIds = [...new Set((occupied || []).map((k: any) => k.current_pet_id))];
+    const occupantPetIds = [
+      ...new Set((occupied || []).map((k: any) => k.current_pet_id)),
+    ];
     let petsMap = new Map<string, any>();
     if (occupantPetIds.length > 0) {
       const { data: occupantPets, error: petsError } = await client
@@ -350,19 +512,36 @@ export class QrTrackingService {
     for (const k of occupied || []) {
       const occupantPet = petsMap.get(k.current_pet_id);
       const isHighStim =
-        this.hasAnyKeyword(occupantPet?.temperament, QrTrackingService.HIGH_STIMULATION_KEYWORDS) ||
-        this.hasAnyKeyword(occupantPet?.social_preference, QrTrackingService.HIGH_STIMULATION_KEYWORDS);
+        this.hasAnyKeyword(
+          occupantPet?.temperament,
+          QrTrackingService.HIGH_STIMULATION_KEYWORDS,
+        ) ||
+        this.hasAnyKeyword(
+          occupantPet?.social_preference,
+          QrTrackingService.HIGH_STIMULATION_KEYWORDS,
+        );
       if (isHighStim) {
         roomConflictCount.set(k.room, (roomConflictCount.get(k.room) || 0) + 1);
       }
     }
 
-    const scored = candidates.map((k: any) => ({ kennel: k, conflicts: roomConflictCount.get(k.room) || 0 }));
-    scored.sort((a: any, b: any) => a.conflicts - b.conflicts || a.kennel.kennel_number - b.kennel.kennel_number);
+    const scored = candidates.map((k: any) => ({
+      kennel: k,
+      conflicts: roomConflictCount.get(k.room) || 0,
+    }));
+    scored.sort(
+      (a: any, b: any) =>
+        a.conflicts - b.conflicts ||
+        a.kennel.kennel_number - b.kennel.kennel_number,
+    );
     return scored[0].kennel;
   }
 
-  async masterCheckInWorkflow(accessToken: string, qrString: string, serviceRequestId: string) {
+  async masterCheckInWorkflow(
+    accessToken: string,
+    qrString: string,
+    serviceRequestId: string,
+  ) {
     const client = SupabaseFactory.createUserClient(accessToken);
 
     // GAP FIX (confirmed business decision, updated): Pet Owner picks
@@ -374,12 +553,13 @@ export class QrTrackingService {
     // often happens days ahead). No waiver row at all (every
     // pre-existing booking, or a deliberately-manual one) is unaffected.
     const waiverCheckAdminClient = SupabaseFactory.createAdminClient();
-    const { data: requestForWaiverCheck, error: requestLookupError } = await waiverCheckAdminClient
-      .schema('qr_tracking')
-      .from('service_requests')
-      .select('booking_id')
-      .eq('request_id', serviceRequestId)
-      .maybeSingle();
+    const { data: requestForWaiverCheck, error: requestLookupError } =
+      await waiverCheckAdminClient
+        .schema('qr_tracking')
+        .from('service_requests')
+        .select('booking_id')
+        .eq('request_id', serviceRequestId)
+        .maybeSingle();
     if (requestLookupError) throw new RpcException(requestLookupError.message);
 
     if (requestForWaiverCheck?.booking_id) {
@@ -390,14 +570,24 @@ export class QrTrackingService {
         .eq('booking_id', requestForWaiverCheck.booking_id)
         .maybeSingle();
       if (waiver?.status === 'pending_review') {
-        throw new RpcException({ statusCode: 409, message: 'This booking\'s waiver is still pending review — check-in requires it to be verified or reviewed first.' });
+        throw new RpcException({
+          statusCode: 409,
+          message:
+            "This booking's waiver is still pending review — check-in requires it to be verified or reviewed first.",
+        });
       }
     }
 
     const petData = await this.lookupPetByQr(accessToken, qrString); // Automatically decrypted by lookupPetByQr
     const pet = petData.data;
 
-    const kennel = await this.selectBestKennel(client, pet.species, pet.triggers, pet.temperament, pet.social_preference);
+    const kennel = await this.selectBestKennel(
+      client,
+      pet.species,
+      pet.triggers,
+      pet.temperament,
+      pet.social_preference,
+    );
 
     if (!kennel) {
       // GAP FIX: this was a bare-string RpcException, which defaults to a
@@ -405,7 +595,10 @@ export class QrTrackingService {
       // business state (capacity full), not a server error. Confirmed via
       // the FE's reproduction: the message itself was correct, just
       // surfaced as a crash instead of a clean, non-retryable 409.
-      throw new RpcException({ statusCode: 409, message: `No available kennels for a ${pet.species}.` });
+      throw new RpcException({
+        statusCode: 409,
+        message: `No available kennels for a ${pet.species}.`,
+      });
     }
 
     const { error: assignError } = await client
@@ -414,7 +607,8 @@ export class QrTrackingService {
       .update({ status: 'occupied', current_pet_id: pet.pet_id })
       .eq('kennel_id', kennel.kennel_id);
 
-    if (assignError) throw new RpcException(assignError.message || 'Failed to assign kennel');
+    if (assignError)
+      throw new RpcException(assignError.message || 'Failed to assign kennel');
 
     const { data: requestUpdate, error: requestError } = await client
       .schema('qr_tracking')
@@ -422,7 +616,7 @@ export class QrTrackingService {
       .update({
         check_in_timestamp: new Date().toISOString(),
         status: 'checked_in',
-        kennel_id: kennel.kennel_id
+        kennel_id: kennel.kennel_id,
       })
       .eq('request_id', serviceRequestId)
       .select()
@@ -433,7 +627,11 @@ export class QrTrackingService {
     return {
       success: true,
       message: 'Check-in complete under 2 minutes.',
-      data: { pet_profile: pet, assigned_kennel: kennel, service_request: requestUpdate }
+      data: {
+        pet_profile: pet,
+        assigned_kennel: kennel,
+        service_request: requestUpdate,
+      },
     };
   }
 
@@ -454,9 +652,13 @@ export class QrTrackingService {
       .eq('kennel_id', payload.kennel_id)
       .single();
 
-    if (kennelError || !kennel) throw new RpcException({ statusCode: 404, message: 'Kennel not found.' });
+    if (kennelError || !kennel)
+      throw new RpcException({ statusCode: 404, message: 'Kennel not found.' });
     if (kennel.status !== 'occupied' || !kennel.current_pet_id) {
-      throw new RpcException({ statusCode: 409, message: 'Kennel is not currently occupied — nothing to check out.' });
+      throw new RpcException({
+        statusCode: 409,
+        message: 'Kennel is not currently occupied — nothing to check out.',
+      });
     }
 
     const { error: releaseError } = await client
@@ -499,11 +701,18 @@ export class QrTrackingService {
       await client
         .schema('qr_tracking')
         .from('service_requests')
-        .update({ check_out_timestamp: new Date().toISOString(), status: 'completed' })
+        .update({
+          check_out_timestamp: new Date().toISOString(),
+          status: 'completed',
+        })
         .eq('request_id', request.request_id);
     }
 
-    return { success: true, kennel_id: payload.kennel_id, message: 'Kennel checked out and released.' };
+    return {
+      success: true,
+      kennel_id: payload.kennel_id,
+      message: 'Kennel checked out and released.',
+    };
   }
 
   // GAP FIX: clearing N stuck kennels previously required N sequential
@@ -518,7 +727,11 @@ export class QrTrackingService {
   // instead of throwing on the first problem.
   async checkOutKennelBulk(payload: { token: string; kennel_ids: string[] }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const results: Array<{ kennel_id: string; success: boolean; message: string }> = [];
+    const results: Array<{
+      kennel_id: string;
+      success: boolean;
+      message: string;
+    }> = [];
 
     for (const kennelId of payload.kennel_ids) {
       const { data: kennel, error: kennelError } = await client
@@ -529,15 +742,27 @@ export class QrTrackingService {
         .maybeSingle();
 
       if (kennelError) {
-        results.push({ kennel_id: kennelId, success: false, message: kennelError.message });
+        results.push({
+          kennel_id: kennelId,
+          success: false,
+          message: kennelError.message,
+        });
         continue;
       }
       if (!kennel) {
-        results.push({ kennel_id: kennelId, success: false, message: 'Kennel not found.' });
+        results.push({
+          kennel_id: kennelId,
+          success: false,
+          message: 'Kennel not found.',
+        });
         continue;
       }
       if (kennel.status !== 'occupied' || !kennel.current_pet_id) {
-        results.push({ kennel_id: kennelId, success: false, message: 'Not currently occupied -- nothing to check out.' });
+        results.push({
+          kennel_id: kennelId,
+          success: false,
+          message: 'Not currently occupied -- nothing to check out.',
+        });
         continue;
       }
 
@@ -548,7 +773,11 @@ export class QrTrackingService {
         .eq('kennel_id', kennelId);
 
       if (releaseError) {
-        results.push({ kennel_id: kennelId, success: false, message: releaseError.message });
+        results.push({
+          kennel_id: kennelId,
+          success: false,
+          message: releaseError.message,
+        });
         continue;
       }
 
@@ -568,11 +797,18 @@ export class QrTrackingService {
         await client
           .schema('qr_tracking')
           .from('service_requests')
-          .update({ check_out_timestamp: new Date().toISOString(), status: 'completed' })
+          .update({
+            check_out_timestamp: new Date().toISOString(),
+            status: 'completed',
+          })
           .eq('request_id', request.request_id);
       }
 
-      results.push({ kennel_id: kennelId, success: true, message: 'Kennel checked out and released.' });
+      results.push({
+        kennel_id: kennelId,
+        success: true,
+        message: 'Kennel checked out and released.',
+      });
     }
 
     return {
@@ -589,14 +825,25 @@ export class QrTrackingService {
   // above, instead of only via direct DB access. Optional status filter is
   // the actual use case (?status=occupied to find stuck ones); paginated
   // per this session's pagination convention.
-  async getKennelList(payload: { token: string; status?: string; page?: string; pageSize?: string }) {
+  async getKennelList(payload: {
+    token: string;
+    status?: string;
+    page?: string;
+    pageSize?: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+    const { page, pageSize, from, to } = parsePagination(
+      payload.page,
+      payload.pageSize,
+    );
 
     let query = client
       .schema('core')
       .from('kennels')
-      .select('kennel_id, kennel_number, room, animal_type, status, current_pet_id', { count: 'exact' })
+      .select(
+        'kennel_id, kennel_number, room, animal_type, status, current_pet_id',
+        { count: 'exact' },
+      )
       .order('kennel_number', { ascending: true })
       .order('kennel_id', { ascending: true }) // unique tiebreaker: kennel_number is not unique across rooms
       .range(from, to);
@@ -611,35 +858,48 @@ export class QrTrackingService {
     // {success: true, ...}, this was the one outlier. Confirmed live by
     // the FE: no top-level `success` field existed on this response at
     // all, unlike its siblings.
-    return { success: true, ...buildPaginatedResponse(data || [], page, pageSize, count || 0) };
+    return {
+      success: true,
+      ...buildPaginatedResponse(data || [], page, pageSize, count || 0),
+    };
   }
 
   // =====================================
   // SPRINT 5: REAL-TIME TRACKING API
   // =====================================
 
-  private async validateKennelPetChain(client: any, kennel_id: string, pet_id: string): Promise<boolean> {
-    this.logger.debug(`[Integrity Check] Validating Kennel: ${kennel_id} against Pet: ${pet_id}`);
+  private async validateKennelPetChain(
+    client: any,
+    kennel_id: string,
+    pet_id: string,
+  ): Promise<boolean> {
+    this.logger.debug(
+      `[Integrity Check] Validating Kennel: ${kennel_id} against Pet: ${pet_id}`,
+    );
 
     const { data: kennelData, error: kennelError } = await client
-      .schema('core') 
+      .schema('core')
       .from('kennels')
       .select('current_pet_id')
       .eq('kennel_id', kennel_id)
       .single();
 
     if (kennelError) {
-      this.logger.error(`[Integrity Check] DB Query Failed: ${kennelError.message}`);
-      return false; 
+      this.logger.error(
+        `[Integrity Check] DB Query Failed: ${kennelError.message}`,
+      );
+      return false;
     }
 
-    this.logger.debug(`[Integrity Check] DB returned current_pet_id: ${kennelData?.current_pet_id}`);
+    this.logger.debug(
+      `[Integrity Check] DB returned current_pet_id: ${kennelData?.current_pet_id}`,
+    );
     return kennelData?.current_pet_id === pet_id;
   }
 
   async scanKennel(payload: { token: string; kennel_id: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    
+
     const { data: kennel, error: kennelError } = await client
       .schema('core')
       .from('kennels')
@@ -648,7 +908,10 @@ export class QrTrackingService {
       .single();
 
     if (kennelError || !kennel?.current_pet_id) {
-        return { success: false, message: 'Invalid scan: Kennel is empty or unregistered.' };
+      return {
+        success: false,
+        message: 'Invalid scan: Kennel is empty or unregistered.',
+      };
     }
 
     const { data: pet, error: petError } = await client
@@ -659,7 +922,7 @@ export class QrTrackingService {
       .single();
 
     if (petError || !pet) {
-       return { success: false, message: 'Invalid scan: Pet data not found.' };
+      return { success: false, message: 'Invalid scan: Pet data not found.' };
     }
 
     let ownerName = 'Unknown Owner';
@@ -674,18 +937,23 @@ export class QrTrackingService {
     }
 
     const { data: requests, error: reqError } = await client
-      .schema('qr_tracking') 
+      .schema('qr_tracking')
       .from('service_requests')
       .select('request_id, status')
       .eq('pet_id', pet.pet_id);
 
     if (reqError) {
-      throw new RpcException(`Database Error on service_requests query: ${reqError.message}`);
+      throw new RpcException(
+        `Database Error on service_requests query: ${reqError.message}`,
+      );
     }
 
     const request = requests.at(-1);
     if (!request) {
-      throw new RpcException({ statusCode: 404, message: `No service request found for Pet ID: ${pet.pet_id}.` });
+      throw new RpcException({
+        statusCode: 404,
+        message: `No service request found for Pet ID: ${pet.pet_id}.`,
+      });
     }
 
     return {
@@ -695,21 +963,33 @@ export class QrTrackingService {
         pet_id: pet.pet_id,
         name: pet.name,
         owner_id: pet.owner_id,
-        owner_name: ownerName
+        owner_name: ownerName,
       },
-      current_status: request.status
+      current_status: request.status,
     };
   }
 
-  async logActivity(payload: { token: string; service_request_id: string; pet_id: string; kennel_id: string; activity_type: string; notes?: string }) {
+  async logActivity(payload: {
+    token: string;
+    service_request_id: string;
+    pet_id: string;
+    kennel_id: string;
+    activity_type: string;
+    notes?: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
-    const isChainValid = await this.validateKennelPetChain(client, payload.kennel_id, payload.pet_id);
-    
+    const isChainValid = await this.validateKennelPetChain(
+      client,
+      payload.kennel_id,
+      payload.pet_id,
+    );
+
     if (!isChainValid) {
       throw new RpcException({
         statusCode: 409,
-        message: 'Data Integrity Failure: Scanned kennel does not match the active pet. Realtime push blocked.'
+        message:
+          'Data Integrity Failure: Scanned kennel does not match the active pet. Realtime push blocked.',
       });
     }
 
@@ -724,7 +1004,7 @@ export class QrTrackingService {
         kennel_id: payload.kennel_id,
         activity_type: payload.activity_type,
         notes: payload.notes || '',
-        logged_by: authUser.id
+        logged_by: authUser.id,
       })
       .select()
       .single();
@@ -735,12 +1015,21 @@ export class QrTrackingService {
       success: true,
       log_id: data.log_id,
       activity_type: data.activity_type,
-      timestamp: data.created_at || data.inserted_at || data.timestamp || new Date().toISOString(),
-      message: 'Activity securely logged. Supabase Realtime broadcast triggered.'
+      timestamp:
+        data.created_at ||
+        data.inserted_at ||
+        data.timestamp ||
+        new Date().toISOString(),
+      message:
+        'Activity securely logged. Supabase Realtime broadcast triggered.',
     };
   }
 
-  async updateStatus(payload: { token: string; service_request_id: string; new_status: string }) {
+  async updateStatus(payload: {
+    token: string;
+    service_request_id: string;
+    new_status: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const { data: prev } = await client
@@ -764,7 +1053,7 @@ export class QrTrackingService {
       success: true,
       previous_status: prev?.status || 'Unknown',
       new_status: data.status,
-      message: 'ITIL Service Request status updated.'
+      message: 'ITIL Service Request status updated.',
     };
   }
 
@@ -782,42 +1071,52 @@ export class QrTrackingService {
     const { data: logs, error } = await client
       .schema('qr_tracking')
       .from('activity_logs')
-      .select('*') 
+      .select('*')
       .eq('pet_id', payload.pet_id);
 
     if (error) throw new RpcException(error.message);
 
     const sortedLogs = (logs || []).sort((a: any, b: any) => {
-      const timeA = new Date(a.created_at || a.inserted_at || a.timestamp || 0).getTime();
-      const timeB = new Date(b.created_at || b.inserted_at || b.timestamp || 0).getTime();
+      const timeA = new Date(
+        a.created_at || a.inserted_at || a.timestamp || 0,
+      ).getTime();
+      const timeB = new Date(
+        b.created_at || b.inserted_at || b.timestamp || 0,
+      ).getTime();
       return timeB - timeA;
     });
 
-    const loggerIds = [...new Set(sortedLogs.map((l: any) => l.logged_by).filter(Boolean))];
+    const loggerIds = [
+      ...new Set(sortedLogs.map((l: any) => l.logged_by).filter(Boolean)),
+    ];
     let userMap = new Map();
-    
+
     if (loggerIds.length > 0) {
       const { data: users } = await client
         .schema('core')
         .from('users')
         .select('user_id, name')
         .in('user_id', loggerIds);
-        
+
       userMap = new Map((users || []).map((u: any) => [u.user_id, u.name]));
     }
 
     const formattedFeed = sortedLogs.map((log: any) => ({
       log_id: log.log_id,
       activity_type: log.activity_type,
-      timestamp: log.created_at || log.inserted_at || log.timestamp || new Date().toISOString(),
-      logged_by_name: userMap.get(log.logged_by) || 'Staff Member'
+      timestamp:
+        log.created_at ||
+        log.inserted_at ||
+        log.timestamp ||
+        new Date().toISOString(),
+      logged_by_name: userMap.get(log.logged_by) || 'Staff Member',
     }));
 
     return {
       success: true,
       pet_id: payload.pet_id,
       current_status: request?.status || 'Unknown',
-      activity_feed: formattedFeed
+      activity_feed: formattedFeed,
     };
   }
 
@@ -832,7 +1131,11 @@ export class QrTrackingService {
   // (no scheduler anywhere else in this codebase, so this doesn't add one).
   // =====================================
   private static readonly LIVE_UPDATE_MEDIA_BUCKET = 'live-update-media';
-  private static readonly LIVE_UPDATE_ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
+  private static readonly LIVE_UPDATE_ALLOWED_MIME = [
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+  ];
   private static readonly LIVE_UPDATE_GRACE_PERIOD_DAYS = 7;
 
   async createLiveUpdate(payload: {
@@ -845,13 +1148,20 @@ export class QrTrackingService {
     mime: string;
   }) {
     if (!QrTrackingService.LIVE_UPDATE_ALLOWED_MIME.includes(payload.mime)) {
-      throw new RpcException({ statusCode: 400, message: 'Live updates accept photos only (image/jpeg, image/png, image/webp) -- not video.' });
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'Live updates accept photos only (image/jpeg, image/png, image/webp) -- not video.',
+      });
     }
 
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
 
-    const buffer = Buffer.from(payload.mediaBase64.replace(/^data:.*;base64,/, ''), 'base64');
+    const buffer = Buffer.from(
+      payload.mediaBase64.replace(/^data:.*;base64,/, ''),
+      'base64',
+    );
     const ext = payload.mime.split('/')[1];
     const path = `${payload.bookingId}/${Date.now()}.${ext}`;
 
@@ -859,7 +1169,10 @@ export class QrTrackingService {
     const { error: uploadError } = await adminClient.storage
       .from(QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET)
       .upload(path, buffer, { contentType: payload.mime });
-    if (uploadError) throw new RpcException(`Live update photo upload failed: ${uploadError.message}`);
+    if (uploadError)
+      throw new RpcException(
+        `Live update photo upload failed: ${uploadError.message}`,
+      );
 
     const { data, error } = await client
       .schema('qr_tracking')
@@ -883,7 +1196,10 @@ export class QrTrackingService {
 
     return {
       success: true,
-      data: { ...this.formatLiveUpdate(data), media_url: signed?.signedUrl || null },
+      data: {
+        ...this.formatLiveUpdate(data),
+        media_url: signed?.signedUrl || null,
+      },
     };
   }
 
@@ -908,24 +1224,46 @@ export class QrTrackingService {
       .from('service_requests')
       .select('booking_id, check_out_timestamp')
       .in('booking_id', bookingIds);
-    const checkoutMap = new Map((checkouts || []).map((r: any) => [r.booking_id, r.check_out_timestamp]));
+    const checkoutMap = new Map(
+      (checkouts || []).map((r: any) => [r.booking_id, r.check_out_timestamp]),
+    );
 
-    const cutoff = Date.now() - QrTrackingService.LIVE_UPDATE_GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000;
+    const cutoff =
+      Date.now() -
+      QrTrackingService.LIVE_UPDATE_GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000;
     const expired: any[] = [];
     const live: any[] = [];
     for (const row of candidates) {
       const checkoutAt = checkoutMap.get(row.booking_id);
-      if (checkoutAt && new Date(checkoutAt).getTime() < cutoff) expired.push(row);
+      if (checkoutAt && new Date(checkoutAt).getTime() < cutoff)
+        expired.push(row);
       else live.push(row);
     }
 
     if (expired.length > 0) {
-      await adminClient.storage.from(QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET).remove(expired.map((r) => r.media_path));
-      await adminClient.schema('qr_tracking').from('live_updates').delete().in('update_id', expired.map((r) => r.update_id));
+      await adminClient.storage
+        .from(QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET)
+        .remove(expired.map((r) => r.media_path));
+      await adminClient
+        .schema('qr_tracking')
+        .from('live_updates')
+        .delete()
+        .in(
+          'update_id',
+          expired.map((r) => r.update_id),
+        );
     }
 
-    const signedUrlByPath = await createSignedUrlMap(adminClient.storage, QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET, live.map((row: any) => row.media_path), 600);
-    const enriched = live.map((row: any) => ({ ...this.formatLiveUpdate(row), media_url: signedUrlByPath.get(row.media_path) || null }));
+    const signedUrlByPath = await createSignedUrlMap(
+      adminClient.storage,
+      QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET,
+      live.map((row: any) => row.media_path),
+      600,
+    );
+    const enriched = live.map((row: any) => ({
+      ...this.formatLiveUpdate(row),
+      media_url: signedUrlByPath.get(row.media_path) || null,
+    }));
 
     return { success: true, data: enriched };
   }
@@ -956,14 +1294,22 @@ export class QrTrackingService {
 
   async getAiCheckSettings() {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data, error } = await adminClient.schema('qr_tracking').from('photo_ai_settings').select('mode').eq('id', 1).maybeSingle();
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('photo_ai_settings')
+      .select('mode')
+      .eq('id', 1)
+      .maybeSingle();
     if (error) throw new RpcException(error.message);
     return { mode: data?.mode || 'off' };
   }
 
   async setAiCheckSettings(payload: { token: string; mode: string }) {
     if (!['off', 'shadow', 'on'].includes(payload.mode)) {
-      throw new RpcException({ statusCode: 400, message: "mode must be 'off', 'shadow', or 'on'." });
+      throw new RpcException({
+        statusCode: 400,
+        message: "mode must be 'off', 'shadow', or 'on'.",
+      });
     }
 
     const client = SupabaseFactory.createUserClient(payload.token);
@@ -973,12 +1319,20 @@ export class QrTrackingService {
     const { data, error } = await adminClient
       .schema('qr_tracking')
       .from('photo_ai_settings')
-      .update({ mode: payload.mode, updated_by: authUser.id, updated_at: new Date().toISOString() })
+      .update({
+        mode: payload.mode,
+        updated_by: authUser.id,
+        updated_at: new Date().toISOString(),
+      })
       .eq('id', 1)
       .select('mode')
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Photo AI settings row is missing.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Photo AI settings row is missing.',
+      });
 
     return { success: true, status: data.mode };
   }
@@ -989,11 +1343,19 @@ export class QrTrackingService {
   async getPendingPhotoChecks(payload: { limit?: number }) {
     const adminClient = SupabaseFactory.createAdminClient();
 
-    const { data: settings } = await adminClient.schema('qr_tracking').from('photo_ai_settings').select('mode').eq('id', 1).maybeSingle();
+    const { data: settings } = await adminClient
+      .schema('qr_tracking')
+      .from('photo_ai_settings')
+      .select('mode')
+      .eq('id', 1)
+      .maybeSingle();
     if (!settings || settings.mode === 'off') return [];
 
     const limit = Math.min(Math.max(Number(payload.limit) || 10, 1), 50);
-    const cutoff = new Date(Date.now() - QrTrackingService.PHOTO_AI_PENDING_WINDOW_HOURS * 60 * 60 * 1000).toISOString();
+    const cutoff = new Date(
+      Date.now() -
+        QrTrackingService.PHOTO_AI_PENDING_WINDOW_HOURS * 60 * 60 * 1000,
+    ).toISOString();
 
     // GAP FIX (found while building this): PendingPhotoCheck on the AI side
     // requires a real, non-null pet_id (strict Pydantic model, not
@@ -1019,19 +1381,37 @@ export class QrTrackingService {
       .schema('qr_tracking')
       .from('photo_ai_checks')
       .select('update_id')
-      .in('update_id', candidates.map((r: any) => r.update_id));
+      .in(
+        'update_id',
+        candidates.map((r: any) => r.update_id),
+      );
     if (checksError) throw new RpcException(checksError.message);
-    const alreadyChecked = new Set((existingChecks || []).map((r: any) => r.update_id));
+    const alreadyChecked = new Set(
+      (existingChecks || []).map((r: any) => r.update_id),
+    );
 
-    const pending = candidates.filter((r: any) => !alreadyChecked.has(r.update_id)).slice(0, limit);
+    const pending = candidates
+      .filter((r: any) => !alreadyChecked.has(r.update_id))
+      .slice(0, limit);
     if (pending.length === 0) return [];
 
     const petIds = [...new Set(pending.map((r: any) => r.pet_id))];
-    const { data: pets, error: petsError } = await adminClient.schema('core').from('pets').select('pet_id, species').in('pet_id', petIds);
+    const { data: pets, error: petsError } = await adminClient
+      .schema('core')
+      .from('pets')
+      .select('pet_id, species')
+      .in('pet_id', petIds);
     if (petsError) throw new RpcException(petsError.message);
-    const speciesByPetId = new Map((pets || []).map((p: any) => [p.pet_id, p.species]));
+    const speciesByPetId = new Map(
+      (pets || []).map((p: any) => [p.pet_id, p.species]),
+    );
 
-    const signedUrlByPath = await createSignedUrlMap(adminClient.storage, QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET, pending.map((r: any) => r.media_path), 600);
+    const signedUrlByPath = await createSignedUrlMap(
+      adminClient.storage,
+      QrTrackingService.LIVE_UPDATE_MEDIA_BUCKET,
+      pending.map((r: any) => r.media_path),
+      600,
+    );
 
     return pending
       .map((r: any) => ({
@@ -1049,20 +1429,53 @@ export class QrTrackingService {
   // Consumed by the worker's own POST .../result -- the one place a verdict
   // enters the system. The worker never computes a status itself; it only
   // ever sends the raw {match, confidence, observed, reason, model} it saw.
-  async postPhotoCheckResult(payload: { update_id: string; match: boolean; confidence: number; observed: string; reason: string; model: string }) {
+  async postPhotoCheckResult(payload: {
+    update_id: string;
+    match: boolean;
+    confidence: number;
+    observed: string;
+    reason: string;
+    model: string;
+  }) {
     const { update_id, match, confidence, observed, reason, model } = payload;
 
-    if (typeof confidence !== 'number' || Number.isNaN(confidence) || confidence < 0 || confidence > 1) {
-      throw new RpcException({ statusCode: 400, message: 'confidence must be a number between 0 and 1.' });
+    if (
+      typeof confidence !== 'number' ||
+      Number.isNaN(confidence) ||
+      confidence < 0 ||
+      confidence > 1
+    ) {
+      throw new RpcException({
+        statusCode: 400,
+        message: 'confidence must be a number between 0 and 1.',
+      });
     }
-    if (typeof observed !== 'string' || observed.length === 0 || observed.length > 120) {
-      throw new RpcException({ statusCode: 400, message: 'observed must be a non-empty string of at most 120 characters.' });
+    if (
+      typeof observed !== 'string' ||
+      observed.length === 0 ||
+      observed.length > 120
+    ) {
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'observed must be a non-empty string of at most 120 characters.',
+      });
     }
-    if (typeof reason !== 'string' || reason.length === 0 || reason.length > 200) {
-      throw new RpcException({ statusCode: 400, message: 'reason must be a non-empty string of at most 200 characters.' });
+    if (
+      typeof reason !== 'string' ||
+      reason.length === 0 ||
+      reason.length > 200
+    ) {
+      throw new RpcException({
+        statusCode: 400,
+        message: 'reason must be a non-empty string of at most 200 characters.',
+      });
     }
     if (typeof match !== 'boolean') {
-      throw new RpcException({ statusCode: 400, message: 'match must be a boolean.' });
+      throw new RpcException({
+        statusCode: 400,
+        message: 'match must be a boolean.',
+      });
     }
 
     const adminClient = SupabaseFactory.createAdminClient();
@@ -1074,9 +1487,18 @@ export class QrTrackingService {
       .eq('update_id', update_id)
       .maybeSingle();
     if (luError) throw new RpcException(luError.message);
-    if (!liveUpdate) throw new RpcException({ statusCode: 404, message: 'No such live update.' });
+    if (!liveUpdate)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'No such live update.',
+      });
 
-    const { data: settingsRow } = await adminClient.schema('qr_tracking').from('photo_ai_settings').select('mode').eq('id', 1).maybeSingle();
+    const { data: settingsRow } = await adminClient
+      .schema('qr_tracking')
+      .from('photo_ai_settings')
+      .select('mode')
+      .eq('id', 1)
+      .maybeSingle();
     // mode_at_check only ever records 'shadow'/'on' -- a result arriving
     // while mode is 'off' still gets scored and stored (the worker itself
     // already refuses to call /pending or /result at all while mode is
@@ -1107,28 +1529,61 @@ export class QrTrackingService {
     };
 
     if (existing) {
-      const { error } = await adminClient.schema('qr_tracking').from('photo_ai_checks').update(row).eq('update_id', update_id);
+      const { error } = await adminClient
+        .schema('qr_tracking')
+        .from('photo_ai_checks')
+        .update(row)
+        .eq('update_id', update_id);
       if (error) throw new RpcException(error.message);
     } else {
-      const { error } = await adminClient.schema('qr_tracking').from('photo_ai_checks').insert(row);
+      const { error } = await adminClient
+        .schema('qr_tracking')
+        .from('photo_ai_checks')
+        .insert(row);
       if (error) throw new RpcException(error.message);
     }
 
     if (shouldNotifyFlagged(status, mode)) {
       const title = `Photo check flagged — update ${update_id}`;
       const body = `An AI check flagged a Live Update photo (booking ${liveUpdate.booking_id}) as a possible mismatch: ${reason}`;
-      await this.ensureNotificationOnce(adminClient, 'frontdesk', title, body, 'Photo Checks');
-      await this.ensureNotificationOnce(adminClient, 'bussowner', title, body, 'Photo Checks');
+      await this.ensureNotificationOnce(
+        adminClient,
+        'frontdesk',
+        title,
+        body,
+        'Photo Checks',
+      );
+      await this.ensureNotificationOnce(
+        adminClient,
+        'bussowner',
+        title,
+        body,
+        'Photo Checks',
+      );
     }
 
     return { success: true, status };
   }
 
-  async getAiCheckQueue(payload: { status?: string; from?: string; to?: string; page?: string; pageSize?: string }) {
+  async getAiCheckQueue(payload: {
+    status?: string;
+    from?: string;
+    to?: string;
+    page?: string;
+    pageSize?: string;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize, 100);
+    const { page, pageSize, from, to } = parsePagination(
+      payload.page,
+      payload.pageSize,
+      100,
+    );
 
-    let query = adminClient.schema('qr_tracking').from('photo_ai_checks').select('*', { count: 'exact' }).order('created_at', { ascending: false });
+    let query = adminClient
+      .schema('qr_tracking')
+      .from('photo_ai_checks')
+      .select('*', { count: 'exact' })
+      .order('created_at', { ascending: false });
     if (payload.status) query = query.eq('status', payload.status);
     if (payload.from) query = query.gte('created_at', payload.from);
     if (payload.to) query = query.lte('created_at', payload.to);
@@ -1139,9 +1594,16 @@ export class QrTrackingService {
     return buildPaginatedResponse(data || [], page, pageSize, count || 0);
   }
 
-  async reviewAiCheck(payload: { token: string; update_id: string; review_outcome: string }) {
+  async reviewAiCheck(payload: {
+    token: string;
+    update_id: string;
+    review_outcome: string;
+  }) {
     if (!['confirmed_issue', 'false_alarm'].includes(payload.review_outcome)) {
-      throw new RpcException({ statusCode: 400, message: "review_outcome must be 'confirmed_issue' or 'false_alarm'." });
+      throw new RpcException({
+        statusCode: 400,
+        message: "review_outcome must be 'confirmed_issue' or 'false_alarm'.",
+      });
     }
 
     const client = SupabaseFactory.createUserClient(payload.token);
@@ -1151,19 +1613,30 @@ export class QrTrackingService {
     const { data, error } = await adminClient
       .schema('qr_tracking')
       .from('photo_ai_checks')
-      .update({ review_outcome: payload.review_outcome, reviewed_by: authUser.id, reviewed_at: new Date().toISOString() })
+      .update({
+        review_outcome: payload.review_outcome,
+        reviewed_by: authUser.id,
+        reviewed_at: new Date().toISOString(),
+      })
       .eq('update_id', payload.update_id)
       .select('update_id')
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'No such photo check.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'No such photo check.',
+      });
 
     return { success: true };
   }
 
   async getAiCheckReport(payload: { from?: string; to?: string }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    let query = adminClient.schema('qr_tracking').from('photo_ai_checks').select('status, review_outcome, created_at');
+    let query = adminClient
+      .schema('qr_tracking')
+      .from('photo_ai_checks')
+      .select('status, review_outcome, created_at');
     if (payload.from) query = query.gte('created_at', payload.from);
     if (payload.to) query = query.lte('created_at', payload.to);
 
@@ -1172,9 +1645,14 @@ export class QrTrackingService {
 
     const rows = data || [];
     const byStatus: Record<string, number> = {};
-    for (const row of rows) byStatus[row.status] = (byStatus[row.status] || 0) + 1;
-    const falseAlarms = rows.filter((r: any) => r.review_outcome === 'false_alarm').length;
-    const confirmedIssues = rows.filter((r: any) => r.review_outcome === 'confirmed_issue').length;
+    for (const row of rows)
+      byStatus[row.status] = (byStatus[row.status] || 0) + 1;
+    const falseAlarms = rows.filter(
+      (r: any) => r.review_outcome === 'false_alarm',
+    ).length;
+    const confirmedIssues = rows.filter(
+      (r: any) => r.review_outcome === 'confirmed_issue',
+    ).length;
 
     return {
       success: true,
@@ -1191,7 +1669,11 @@ export class QrTrackingService {
   // allow-list on the role actually making the call), not left to the
   // gateway alone, so a future gateway route that forgets the role check
   // can never leak this to roles 3/4/5 through this shared method.
-  async listLiveUpdatesForPetWithAiCheck(payload: { token: string; petId: string; roleId: number }) {
+  async listLiveUpdatesForPetWithAiCheck(payload: {
+    token: string;
+    petId: string;
+    roleId: number;
+  }) {
     const base = await this.listLiveUpdatesForPet(payload);
     if (![1, 2].includes(payload.roleId) || !base.success) return base;
 
@@ -1206,17 +1688,25 @@ export class QrTrackingService {
       .in('update_id', updateIds);
     if (error) throw new RpcException(error.message);
 
-    const checkByUpdateId = new Map((checks || []).map((c: any) => [c.update_id, { status: c.status, confidence: c.confidence, reason: c.reason }]));
+    const checkByUpdateId = new Map(
+      (checks || []).map((c: any) => [
+        c.update_id,
+        { status: c.status, confidence: c.confidence, reason: c.reason },
+      ]),
+    );
     return {
       success: true,
-      data: base.data.map((d: any) => ({ ...d, ai_check: checkByUpdateId.get(d.update_id) || null })),
+      data: base.data.map((d: any) => ({
+        ...d,
+        ai_check: checkByUpdateId.get(d.update_id) || null,
+      })),
     };
   }
 
   // =====================================
   // SPRINT 6: FEEDBACK & REPORTS
   // =====================================
-  
+
   // GAP FIX: this never verified the caller actually owned the booking
   // behind service_request_id — any authenticated caller could attribute
   // feedback to themselves for any service_request_id they could learn.
@@ -1227,7 +1717,14 @@ export class QrTrackingService {
   // on_behalf_of_owner_id at all (business decision: would otherwise let
   // a Pet Owner who doesn't own this booking impersonate the real owner
   // simply by supplying their id).
-  async submitFeedback(payload: { token: string; roleId?: number; service_request_id: string; rating: number; comments: string; on_behalf_of_owner_id?: string }) {
+  async submitFeedback(payload: {
+    token: string;
+    roleId?: number;
+    service_request_id: string;
+    rating: number;
+    comments: string;
+    on_behalf_of_owner_id?: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const authUser = await verifySupabaseUserRpc(client);
@@ -1239,14 +1736,22 @@ export class QrTrackingService {
       .eq('request_id', payload.service_request_id)
       .single();
 
-    if (reqError || !request) throw new RpcException({ statusCode: 404, message: 'Invalid Service Request ID' });
+    if (reqError || !request)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Invalid Service Request ID',
+      });
 
     // GAP FIX: no server-side check existed at all — only the frontend's
     // "Leave Feedback" gate prevented premature submission, bypassable by
     // any direct API call. Feedback is only meaningful once the service
     // actually happened.
     if (request.status !== 'completed' && request.status !== 'closed') {
-      throw new RpcException({ statusCode: 409, message: 'Feedback can only be submitted once this service has been completed.' });
+      throw new RpcException({
+        statusCode: 409,
+        message:
+          'Feedback can only be submitted once this service has been completed.',
+      });
     }
 
     const { data: booking, error: bookingError } = await client
@@ -1256,20 +1761,35 @@ export class QrTrackingService {
       .eq('booking_id', request.booking_id)
       .maybeSingle();
 
-    if (bookingError || !booking) throw new RpcException({ statusCode: 404, message: 'Booking not found for this service request.' });
+    if (bookingError || !booking)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Booking not found for this service request.',
+      });
 
     let ownerId: string;
     if (payload.on_behalf_of_owner_id) {
       if (payload.roleId === 4) {
-        throw new RpcException({ statusCode: 403, message: 'Pet Owner cannot submit feedback on behalf of another customer.' });
+        throw new RpcException({
+          statusCode: 403,
+          message:
+            'Pet Owner cannot submit feedback on behalf of another customer.',
+        });
       }
       if (payload.on_behalf_of_owner_id !== booking.owner_id) {
-        throw new RpcException({ statusCode: 403, message: 'on_behalf_of_owner_id does not match the real owner of this booking.' });
+        throw new RpcException({
+          statusCode: 403,
+          message:
+            'on_behalf_of_owner_id does not match the real owner of this booking.',
+        });
       }
       ownerId = payload.on_behalf_of_owner_id;
     } else {
       if (authUser.id !== booking.owner_id) {
-        throw new RpcException({ statusCode: 403, message: 'You can only submit feedback for your own bookings.' });
+        throw new RpcException({
+          statusCode: 403,
+          message: 'You can only submit feedback for your own bookings.',
+        });
       }
       ownerId = authUser.id;
     }
@@ -1282,7 +1802,7 @@ export class QrTrackingService {
         owner_id: ownerId,
         pet_id: request.pet_id,
         rating: payload.rating,
-        comments: payload.comments
+        comments: payload.comments,
       })
       .select()
       .single();
@@ -1292,7 +1812,7 @@ export class QrTrackingService {
     return {
       success: true,
       feedback_id: data.feedback_id,
-      message: 'Thank you for your feedback! ITIL loop closed.'
+      message: 'Thank you for your feedback! ITIL loop closed.',
     };
   }
 
@@ -1312,11 +1832,23 @@ export class QrTrackingService {
     const petIds = [...new Set(safeFeedbackList.map((f: any) => f.pet_id))];
     const ownerIds = [...new Set(safeFeedbackList.map((f: any) => f.owner_id))];
 
-    const { data: pets } = await client.schema('core').from('pets').select('pet_id, name').in('pet_id', petIds);
-    const { data: owners } = await client.schema('core').from('users').select('user_id, name').in('user_id', ownerIds);
+    const { data: pets } = await client
+      .schema('core')
+      .from('pets')
+      .select('pet_id, name')
+      .in('pet_id', petIds);
+    const { data: owners } = await client
+      .schema('core')
+      .from('users')
+      .select('user_id, name')
+      .in('user_id', ownerIds);
 
-    const petMap = new Map(((pets as any[]) || []).map((p: any) => [p.pet_id, p.name]));
-    const ownerMap = new Map(((owners as any[]) || []).map((o: any) => [o.user_id, o.name]));
+    const petMap = new Map(
+      ((pets as any[]) || []).map((p: any) => [p.pet_id, p.name]),
+    );
+    const ownerMap = new Map(
+      ((owners as any[]) || []).map((o: any) => [o.user_id, o.name]),
+    );
 
     const formattedData = safeFeedbackList.map((f: any) => ({
       feedback_id: f.feedback_id,
@@ -1324,7 +1856,7 @@ export class QrTrackingService {
       owner_name: ownerMap.get(f.owner_id) || 'Unknown Owner',
       rating: f.rating,
       comments: f.comments,
-      submitted_at: f.created_at
+      submitted_at: f.created_at,
     }));
 
     return { success: true, data: formattedData };
@@ -1332,7 +1864,7 @@ export class QrTrackingService {
 
   async getDailyActivity(payload: { token: string; target_date: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    
+
     const startOfDay = `${payload.target_date}T00:00:00.000Z`;
     const endOfDay = `${payload.target_date}T23:59:59.999Z`;
 
@@ -1340,46 +1872,70 @@ export class QrTrackingService {
       .schema('qr_tracking')
       .from('activity_logs')
       .select('*')
-      .gte('timestamp', startOfDay) 
+      .gte('timestamp', startOfDay)
       .lte('timestamp', endOfDay);
 
     if (error) throw new RpcException(error.message);
 
     const safeLogs = logs || [];
-    
+
     const petIds = [...new Set(safeLogs.map((l: any) => l.pet_id))];
     const staffIds = [...new Set(safeLogs.map((l: any) => l.logged_by))];
 
-    const { data: pets } = await client.schema('core').from('pets').select('pet_id, name').in('pet_id', petIds);
-    const { data: staff } = await client.schema('core').from('users').select('user_id, name').in('user_id', staffIds);
+    const { data: pets } = await client
+      .schema('core')
+      .from('pets')
+      .select('pet_id, name')
+      .in('pet_id', petIds);
+    const { data: staff } = await client
+      .schema('core')
+      .from('users')
+      .select('user_id, name')
+      .in('user_id', staffIds);
 
-    const petMap = new Map(((pets as any[]) || []).map((p: any) => [p.pet_id, p.name]));
-    const staffMap = new Map(((staff as any[]) || []).map((s: any) => [s.user_id, s.name]));
+    const petMap = new Map(
+      ((pets as any[]) || []).map((p: any) => [p.pet_id, p.name]),
+    );
+    const staffMap = new Map(
+      ((staff as any[]) || []).map((s: any) => [s.user_id, s.name]),
+    );
 
     const formattedData = safeLogs.map((log: any) => ({
       log_id: log.log_id,
-      time: log.timestamp, 
+      time: log.timestamp,
       pet_name: petMap.get(log.pet_id) || 'Unknown Pet',
       activity_type: log.activity_type,
-      logged_by: staffMap.get(log.logged_by) || 'Attendant'
+      logged_by: staffMap.get(log.logged_by) || 'Attendant',
     }));
 
     return {
       success: true,
       report_date: payload.target_date,
       total_activities_logged: formattedData.length,
-      data: formattedData
+      data: formattedData,
     };
   }
 
-  async getSlaCompliance(payload: { token: string; month: string; year: string }) {
+  async getSlaCompliance(payload: {
+    token: string;
+    month: string;
+    year: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    
+
     const yearNum = Number.parseInt(payload.year, 10);
     const monthNum = Number.parseInt(payload.month, 10);
-    
+
     const startDate = new Date(yearNum, monthNum - 1, 1).toISOString();
-    const endDate = new Date(yearNum, monthNum, 0, 23, 59, 59, 999).toISOString(); 
+    const endDate = new Date(
+      yearNum,
+      monthNum,
+      0,
+      23,
+      59,
+      59,
+      999,
+    ).toISOString();
 
     const { data: requests, error } = await client
       .schema('qr_tracking')
@@ -1397,14 +1953,22 @@ export class QrTrackingService {
     const petMap = new Map();
     const allPetIds = [...new Set((requests || []).map((r: any) => r.pet_id))];
     if (allPetIds.length > 0) {
-       const { data: pets } = await client.schema('core').from('pets').select('pet_id, name').in('pet_id', allPetIds);
-       (pets || []).forEach((p: any) => petMap.set(p.pet_id, p.name));
+      const { data: pets } = await client
+        .schema('core')
+        .from('pets')
+        .select('pet_id, name')
+        .in('pet_id', allPetIds);
+      (pets || []).forEach((p: any) => petMap.set(p.pet_id, p.name));
     }
 
     (requests || []).forEach((req: any) => {
       if (!req.check_in_timestamp) {
         slaBreached++;
-        breachedData.push({ request_id: req.request_id, pet_name: petMap.get(req.pet_id), breach_reason: 'Never checked in' });
+        breachedData.push({
+          request_id: req.request_id,
+          pet_name: petMap.get(req.pet_id),
+          breach_reason: 'Never checked in',
+        });
         return;
       }
 
@@ -1416,10 +1980,10 @@ export class QrTrackingService {
         slaMet++;
       } else {
         slaBreached++;
-        breachedData.push({ 
-          request_id: req.request_id, 
-          pet_name: petMap.get(req.pet_id), 
-          breach_reason: `Check-in exceeded 2 minutes (${Math.floor(timeDiffMs / 60000)} mins)` 
+        breachedData.push({
+          request_id: req.request_id,
+          pet_name: petMap.get(req.pet_id),
+          breach_reason: `Check-in exceeded 2 minutes (${Math.floor(timeDiffMs / 60000)} mins)`,
         });
       }
     });
@@ -1434,7 +1998,7 @@ export class QrTrackingService {
       sla_met_count: slaMet,
       sla_breached_count: slaBreached,
       compliance_rate_percentage: Number.parseFloat(complianceRate.toFixed(1)),
-      data: breachedData
+      data: breachedData,
     };
   }
 
@@ -1447,13 +2011,25 @@ export class QrTrackingService {
   // in progress at all, so (same reasoning as getSlaCompliance's "Never
   // checked in" case) it's excluded here rather than counted as a breach
   // of a task that was never reachable.
-  async getPhotoTaskCompliance(payload: { token: string; month: string; year: string }) {
+  async getPhotoTaskCompliance(payload: {
+    token: string;
+    month: string;
+    year: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const yearNum = Number.parseInt(payload.year, 10);
     const monthNum = Number.parseInt(payload.month, 10);
     const startDate = new Date(yearNum, monthNum - 1, 1).toISOString();
-    const endDate = new Date(yearNum, monthNum, 0, 23, 59, 59, 999).toISOString();
+    const endDate = new Date(
+      yearNum,
+      monthNum,
+      0,
+      23,
+      59,
+      59,
+      999,
+    ).toISOString();
 
     const { data: requests, error } = await client
       .schema('qr_tracking')
@@ -1465,7 +2041,11 @@ export class QrTrackingService {
     if (error) throw new RpcException(error.message);
 
     const checkedInRequests = requests || [];
-    const bookingIds = [...new Set(checkedInRequests.map((r: any) => r.booking_id).filter(Boolean))];
+    const bookingIds = [
+      ...new Set(
+        checkedInRequests.map((r: any) => r.booking_id).filter(Boolean),
+      ),
+    ];
 
     const liveUpdateBookingIds = new Set<string>();
     if (bookingIds.length > 0) {
@@ -1475,13 +2055,19 @@ export class QrTrackingService {
         .select('booking_id')
         .in('booking_id', bookingIds);
       if (updatesError) throw new RpcException(updatesError.message);
-      (updates || []).forEach((u: any) => liveUpdateBookingIds.add(u.booking_id));
+      (updates || []).forEach((u: any) =>
+        liveUpdateBookingIds.add(u.booking_id),
+      );
     }
 
     const petMap = new Map();
     const allPetIds = [...new Set(checkedInRequests.map((r: any) => r.pet_id))];
     if (allPetIds.length > 0) {
-      const { data: pets } = await client.schema('core').from('pets').select('pet_id, name').in('pet_id', allPetIds);
+      const { data: pets } = await client
+        .schema('core')
+        .from('pets')
+        .select('pet_id, name')
+        .in('pet_id', allPetIds);
       (pets || []).forEach((p: any) => petMap.set(p.pet_id, p.name));
     }
 
@@ -1493,7 +2079,11 @@ export class QrTrackingService {
         met++;
       } else {
         breached++;
-        breachedData.push({ booking_id: req.booking_id, pet_name: petMap.get(req.pet_id), breach_reason: 'No Live Update photo sent for this booking' });
+        breachedData.push({
+          booking_id: req.booking_id,
+          pet_name: petMap.get(req.pet_id),
+          breach_reason: 'No Live Update photo sent for this booking',
+        });
       }
     });
 
@@ -1507,11 +2097,16 @@ export class QrTrackingService {
       photo_task_met_count: met,
       photo_task_breached_count: breached,
       compliance_rate_percentage: Number.parseFloat(complianceRate.toFixed(1)),
-      data: breachedData
+      data: breachedData,
     };
   }
 
-  async getExecutiveDashboard(payload: { token: string; roleId?: number; month: string; year: string }) {
+  async getExecutiveDashboard(payload: {
+    token: string;
+    roleId?: number;
+    month: string;
+    year: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     // GAP FIX: confirmed live — billing.invoices, inventory.orders, and
     // booking.bookings only grant Business Owner read access via RLS, not
@@ -1529,7 +2124,15 @@ export class QrTrackingService {
     const monthNum = Number.parseInt(payload.month, 10);
 
     const startOfMonth = new Date(yearNum, monthNum - 1, 1).toISOString();
-    const endOfMonth = new Date(yearNum, monthNum, 0, 23, 59, 59, 999).toISOString();
+    const endOfMonth = new Date(
+      yearNum,
+      monthNum,
+      0,
+      23,
+      59,
+      59,
+      999,
+    ).toISOString();
 
     const { count: activeCount } = await overviewClient
       .schema('qr_tracking')
@@ -1537,10 +2140,16 @@ export class QrTrackingService {
       .select('*', { count: 'exact', head: true })
       .in('status', ['checked_in', 'under_care']);
 
-    const { data: feedbackData } = await overviewClient.schema('qr_tracking').from('feedback').select('rating');
+    const { data: feedbackData } = await overviewClient
+      .schema('qr_tracking')
+      .from('feedback')
+      .select('rating');
     let avgRating = 0;
     if (feedbackData && feedbackData.length > 0) {
-      const sum = feedbackData.reduce((acc: number, curr: any) => acc + curr.rating, 0);
+      const sum = feedbackData.reduce(
+        (acc: number, curr: any) => acc + curr.rating,
+        0,
+      );
       avgRating = sum / feedbackData.length;
     }
 
@@ -1613,9 +2222,16 @@ export class QrTrackingService {
       .gte('check_out_timestamp', startOfMonth)
       .lte('check_out_timestamp', endOfMonth);
 
-    const completedBookingIds = [...new Set((completedRequests || []).map((r: any) => r.booking_id))];
+    const completedBookingIds = [
+      ...new Set((completedRequests || []).map((r: any) => r.booking_id)),
+    ];
     const { data: completedBookings } = completedBookingIds.length
-      ? await overviewClient.schema('booking').from('bookings').select('booking_id, total_price, discount_status, discount_amount').in('booking_id', completedBookingIds).not('total_price', 'is', null)
+      ? await overviewClient
+          .schema('booking')
+          .from('bookings')
+          .select('booking_id, total_price, discount_status, discount_amount')
+          .in('booking_id', completedBookingIds)
+          .not('total_price', 'is', null)
       : { data: [] as any[] };
 
     const lastDayOfMonth = new Date(yearNum, monthNum, 0).getDate();
@@ -1623,15 +2239,35 @@ export class QrTrackingService {
       .schema('booking')
       .from('bookings')
       .select('*', { count: 'exact', head: true })
-      .gte('booking_date', `${payload.year}-${String(monthNum).padStart(2, '0')}-01`)
-      .lte('booking_date', `${payload.year}-${String(monthNum).padStart(2, '0')}-${String(lastDayOfMonth).padStart(2, '0')}`);
+      .gte(
+        'booking_date',
+        `${payload.year}-${String(monthNum).padStart(2, '0')}-01`,
+      )
+      .lte(
+        'booking_date',
+        `${payload.year}-${String(monthNum).padStart(2, '0')}-${String(lastDayOfMonth).padStart(2, '0')}`,
+      );
 
-    const invoiceRevenue = (invoices || []).reduce((sum: number, i: any) => sum + (Number(i.total_amount) || 0), 0);
-    const orderRevenue = (orders || []).reduce((sum: number, o: any) => sum + (Number(o.total) || 0), 0);
-    const completedBookingRevenue = (completedBookings || []).reduce((sum: number, b: any) => sum + this.netBookingTotal(b), 0);
-    const totalRevenue = invoiceRevenue + orderRevenue + completedBookingRevenue;
-    const transactionCount = (invoices?.length || 0) + (orders?.length || 0) + (completedBookings?.length || 0);
-    const averageOrderValue = transactionCount > 0 ? totalRevenue / transactionCount : 0;
+    const invoiceRevenue = (invoices || []).reduce(
+      (sum: number, i: any) => sum + (Number(i.total_amount) || 0),
+      0,
+    );
+    const orderRevenue = (orders || []).reduce(
+      (sum: number, o: any) => sum + (Number(o.total) || 0),
+      0,
+    );
+    const completedBookingRevenue = (completedBookings || []).reduce(
+      (sum: number, b: any) => sum + this.netBookingTotal(b),
+      0,
+    );
+    const totalRevenue =
+      invoiceRevenue + orderRevenue + completedBookingRevenue;
+    const transactionCount =
+      (invoices?.length || 0) +
+      (orders?.length || 0) +
+      (completedBookings?.length || 0);
+    const averageOrderValue =
+      transactionCount > 0 ? totalRevenue / transactionCount : 0;
 
     // GAP FIX: Manager (role_id 5) was added to this endpoint's @Roles,
     // but only for the operational overview — confirmed business decision.
@@ -1642,10 +2278,26 @@ export class QrTrackingService {
     // the frontend. Skipped entirely for Manager, not just stripped after
     // computing, so there's no wasted work either.
     const isFinancialDetailAllowed = payload.roleId !== 5;
-    const revenueBreakdown = isFinancialDetailAllowed ? await this.computeRevenueBreakdown(client, invoices || [], completedBookings || [], orderRevenue, totalRevenue) : [];
-    const monthlyRevenueTrend = isFinancialDetailAllowed ? await this.computeMonthlyRevenueTrend(client, yearNum, monthNum) : [];
-    const topProducts = isFinancialDetailAllowed ? await this.computeTopProducts(client, startOfMonth, endOfMonth) : [];
-    const monthlyTrend = await this.computeWeeklyTrend(overviewClient, startOfMonth, endOfMonth);
+    const revenueBreakdown = isFinancialDetailAllowed
+      ? await this.computeRevenueBreakdown(
+          client,
+          invoices || [],
+          completedBookings || [],
+          orderRevenue,
+          totalRevenue,
+        )
+      : [];
+    const monthlyRevenueTrend = isFinancialDetailAllowed
+      ? await this.computeMonthlyRevenueTrend(client, yearNum, monthNum)
+      : [];
+    const topProducts = isFinancialDetailAllowed
+      ? await this.computeTopProducts(client, startOfMonth, endOfMonth)
+      : [];
+    const monthlyTrend = await this.computeWeeklyTrend(
+      overviewClient,
+      startOfMonth,
+      endOfMonth,
+    );
 
     return {
       success: true,
@@ -1657,12 +2309,12 @@ export class QrTrackingService {
         new_clients_this_month: newClients || 0,
         total_revenue: Number.parseFloat(totalRevenue.toFixed(2)),
         total_bookings: totalBookings || 0,
-        average_order_value: Number.parseFloat(averageOrderValue.toFixed(2))
+        average_order_value: Number.parseFloat(averageOrderValue.toFixed(2)),
       },
       monthly_trend: monthlyTrend,
       monthly_revenue_trend: monthlyRevenueTrend,
       revenue_breakdown: revenueBreakdown,
-      top_products: topProducts
+      top_products: topProducts,
     };
   }
 
@@ -1670,14 +2322,26 @@ export class QrTrackingService {
   // under undici's header limit). Chunks run in parallel instead of one
   // awaited request per loop iteration. Callers aggregate the rows, so the
   // order of the combined result does not matter.
-  private async fetchInChunks(client: any, schema: string, table: string, select: string, column: string, ids: any[]): Promise<any[]> {
+  private async fetchInChunks(
+    client: any,
+    schema: string,
+    table: string,
+    select: string,
+    column: string,
+    ids: any[],
+  ): Promise<any[]> {
     const CHUNK_SIZE = 150;
     const chunks: any[][] = [];
-    for (let i = 0; i < ids.length; i += CHUNK_SIZE) chunks.push(ids.slice(i, i + CHUNK_SIZE));
+    for (let i = 0; i < ids.length; i += CHUNK_SIZE)
+      chunks.push(ids.slice(i, i + CHUNK_SIZE));
 
     const results = await Promise.all(
       chunks.map(async (chunk) => {
-        const { data, error } = await client.schema(schema).from(table).select(select).in(column, chunk);
+        const { data, error } = await client
+          .schema(schema)
+          .from(table)
+          .select(select)
+          .in(column, chunk);
         if (error) throw new RpcException(error.message);
         return data || [];
       }),
@@ -1696,16 +2360,40 @@ export class QrTrackingService {
   // pre-discount sticker price — total_price is never overwritten by an
   // approved discount (business decision), so every revenue read site has
   // to net it out here instead.
-  private netBookingTotal(b: { total_price: number; discount_status?: string | null; discount_amount?: number | null }): number {
+  private netBookingTotal(b: {
+    total_price: number;
+    discount_status?: string | null;
+    discount_amount?: number | null;
+  }): number {
     const total = Number(b.total_price) || 0;
-    if (b.discount_status === 'approved') return total - (Number(b.discount_amount) || 0);
+    if (b.discount_status === 'approved')
+      return total - (Number(b.discount_amount) || 0);
     return total;
   }
 
-  private async computeRevenueBreakdown(client: any, invoices: any[], completedBookings: any[], orderRevenue: number, totalRevenue: number) {
-    const serviceRequestIds = [...new Set(invoices.map((i: any) => i.service_request_id).filter(Boolean))];
-    const invoiceRequests = await this.fetchInChunks(client, 'qr_tracking', 'service_requests', 'request_id, booking_id', 'request_id', serviceRequestIds);
-    const requestToBooking = new Map(invoiceRequests.map((r: any) => [r.request_id, r.booking_id]));
+  private async computeRevenueBreakdown(
+    client: any,
+    invoices: any[],
+    completedBookings: any[],
+    orderRevenue: number,
+    totalRevenue: number,
+  ) {
+    const serviceRequestIds = [
+      ...new Set(
+        invoices.map((i: any) => i.service_request_id).filter(Boolean),
+      ),
+    ];
+    const invoiceRequests = await this.fetchInChunks(
+      client,
+      'qr_tracking',
+      'service_requests',
+      'request_id, booking_id',
+      'request_id',
+      serviceRequestIds,
+    );
+    const requestToBooking = new Map(
+      invoiceRequests.map((r: any) => [r.request_id, r.booking_id]),
+    );
 
     // Completed bookings' total_price is attributed to the same category
     // as a walk-in invoice would be (grooming/boarding/etc.) — recognized
@@ -1714,22 +2402,46 @@ export class QrTrackingService {
     // below rather than its own slice (keeps percentages summing to the
     // real totalRevenue instead of silently undercounting it).
     const categoryBookingIds = [
-      ...new Set([...requestToBooking.values(), ...completedBookings.map((b: any) => b.booking_id)].filter(Boolean)),
+      ...new Set(
+        [
+          ...requestToBooking.values(),
+          ...completedBookings.map((b: any) => b.booking_id),
+        ].filter(Boolean),
+      ),
     ];
-    const categoryBookings = await this.fetchInChunks(client, 'booking', 'bookings', 'booking_id, service_type_id', 'booking_id', categoryBookingIds);
-    const bookingToServiceType = new Map(categoryBookings.map((b: any) => [b.booking_id, b.service_type_id]));
+    const categoryBookings = await this.fetchInChunks(
+      client,
+      'booking',
+      'bookings',
+      'booking_id, service_type_id',
+      'booking_id',
+      categoryBookingIds,
+    );
+    const bookingToServiceType = new Map(
+      categoryBookings.map((b: any) => [b.booking_id, b.service_type_id]),
+    );
 
     const categoryRevenue: { [category: string]: number } = {};
     for (const inv of invoices) {
       const bookingId = requestToBooking.get(inv.service_request_id);
-      const serviceTypeId = bookingId ? bookingToServiceType.get(bookingId) : null;
-      const category = serviceTypeId ? QrTrackingService.SERVICE_TYPE_NAMES[serviceTypeId] || String(serviceTypeId) : 'unknown';
-      categoryRevenue[category] = (categoryRevenue[category] || 0) + (Number(inv.total_amount) || 0);
+      const serviceTypeId = bookingId
+        ? bookingToServiceType.get(bookingId)
+        : null;
+      const category = serviceTypeId
+        ? QrTrackingService.SERVICE_TYPE_NAMES[serviceTypeId] ||
+          String(serviceTypeId)
+        : 'unknown';
+      categoryRevenue[category] =
+        (categoryRevenue[category] || 0) + (Number(inv.total_amount) || 0);
     }
     for (const booking of completedBookings) {
       const serviceTypeId = bookingToServiceType.get(booking.booking_id);
-      const category = serviceTypeId ? QrTrackingService.SERVICE_TYPE_NAMES[serviceTypeId] || String(serviceTypeId) : 'unknown';
-      categoryRevenue[category] = (categoryRevenue[category] || 0) + this.netBookingTotal(booking);
+      const category = serviceTypeId
+        ? QrTrackingService.SERVICE_TYPE_NAMES[serviceTypeId] ||
+          String(serviceTypeId)
+        : 'unknown';
+      categoryRevenue[category] =
+        (categoryRevenue[category] || 0) + this.netBookingTotal(booking);
     }
     if (orderRevenue > 0) categoryRevenue['shop'] = orderRevenue;
 
@@ -1738,7 +2450,10 @@ export class QrTrackingService {
       .map(([category, amount]) => ({
         category,
         amount: Math.round(amount * 100) / 100,
-        percentage: totalRevenue > 0 ? Math.round((amount / totalRevenue) * 1000) / 10 : 0,
+        percentage:
+          totalRevenue > 0
+            ? Math.round((amount / totalRevenue) * 1000) / 10
+            : 0,
       }))
       .sort((a, b) => b.amount - a.amount);
   }
@@ -1747,7 +2462,11 @@ export class QrTrackingService {
   // the requested month, same paid-invoice + non-cancelled-order revenue
   // logic as total_revenue, bucketed per month. Two wide queries +
   // in-memory bucketing, not 12 narrow ones.
-  private async computeMonthlyRevenueTrend(client: any, yearNum: number, monthNum: number) {
+  private async computeMonthlyRevenueTrend(
+    client: any,
+    yearNum: number,
+    monthNum: number,
+  ) {
     const trendStart = new Date(yearNum, monthNum - 6, 1);
     const trendEnd = new Date(yearNum, monthNum, 0, 23, 59, 59, 999);
 
@@ -1780,34 +2499,88 @@ export class QrTrackingService {
       .gte('check_out_timestamp', trendStart.toISOString())
       .lte('check_out_timestamp', trendEnd.toISOString());
 
-    const trendBookingIds = [...new Set((trendCompletedRequests || []).map((r: any) => r.booking_id))];
+    const trendBookingIds = [
+      ...new Set((trendCompletedRequests || []).map((r: any) => r.booking_id)),
+    ];
     const { data: trendCompletedBookingRows } = trendBookingIds.length
-      ? await client.schema('booking').from('bookings').select('booking_id, total_price, discount_status, discount_amount').in('booking_id', trendBookingIds).not('total_price', 'is', null)
+      ? await client
+          .schema('booking')
+          .from('bookings')
+          .select('booking_id, total_price, discount_status, discount_amount')
+          .in('booking_id', trendBookingIds)
+          .not('total_price', 'is', null)
       : { data: [] as any[] };
-    const bookingPriceById = new Map((trendCompletedBookingRows || []).map((b: any) => [b.booking_id, this.netBookingTotal(b)]));
-    const trendCompletedBookings = (trendCompletedRequests || []).map((r: any) => ({
-      amount: bookingPriceById.get(r.booking_id) || 0,
-      check_out_timestamp: r.check_out_timestamp,
-    }));
+    const bookingPriceById = new Map(
+      (trendCompletedBookingRows || []).map((b: any) => [
+        b.booking_id,
+        this.netBookingTotal(b),
+      ]),
+    );
+    const trendCompletedBookings = (trendCompletedRequests || []).map(
+      (r: any) => ({
+        amount: bookingPriceById.get(r.booking_id) || 0,
+        check_out_timestamp: r.check_out_timestamp,
+      }),
+    );
 
-    const sumInMonth = (rows: any[], valueField: string, dateField: string, year: number, month: number) =>
+    const sumInMonth = (
+      rows: any[],
+      valueField: string,
+      dateField: string,
+      year: number,
+      month: number,
+    ) =>
       (rows || [])
         .filter((row: any) => {
           const d = new Date(row[dateField]);
           return d.getFullYear() === year && d.getMonth() === month;
         })
-        .reduce((sum: number, row: any) => sum + (Number(row[valueField]) || 0), 0);
+        .reduce(
+          (sum: number, row: any) => sum + (Number(row[valueField]) || 0),
+          0,
+        );
 
-    const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const monthLabels = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
     const monthlyRevenueTrend = [];
     for (let i = 5; i >= 0; i--) {
       const bucketDate = new Date(yearNum, monthNum - 1 - i, 1);
       const bucketYear = bucketDate.getFullYear();
       const bucketMonth = bucketDate.getMonth();
 
-      const invSum = sumInMonth(trendInvoices || [], 'total_amount', 'created_at', bucketYear, bucketMonth);
-      const ordSum = sumInMonth(trendOrders || [], 'total', 'created_at', bucketYear, bucketMonth);
-      const completedSum = sumInMonth(trendCompletedBookings, 'amount', 'check_out_timestamp', bucketYear, bucketMonth);
+      const invSum = sumInMonth(
+        trendInvoices || [],
+        'total_amount',
+        'created_at',
+        bucketYear,
+        bucketMonth,
+      );
+      const ordSum = sumInMonth(
+        trendOrders || [],
+        'total',
+        'created_at',
+        bucketYear,
+        bucketMonth,
+      );
+      const completedSum = sumInMonth(
+        trendCompletedBookings,
+        'amount',
+        'check_out_timestamp',
+        bucketYear,
+        bucketMonth,
+      );
 
       monthlyRevenueTrend.push({
         month: monthLabels[bucketMonth],
@@ -1827,7 +2600,11 @@ export class QrTrackingService {
   // authenticated-user path already works, same as checkout/
   // getCustomerPurchasePatterns use elsewhere). Sorted by quantity sold
   // descending, top 5 — FE can slice further if it only wants 3.
-  private async computeTopProducts(client: any, startOfMonth: string, endOfMonth: string) {
+  private async computeTopProducts(
+    client: any,
+    startOfMonth: string,
+    endOfMonth: string,
+  ) {
     const { data: monthOrders } = await client
       .schema('inventory')
       .from('orders')
@@ -1837,9 +2614,19 @@ export class QrTrackingService {
       .lte('created_at', endOfMonth);
 
     const monthOrderIds = (monthOrders || []).map((o: any) => o.order_id);
-    const monthOrderItems = await this.fetchInChunks(client, 'inventory', 'order_items', 'item_id, quantity, subtotal', 'order_id', monthOrderIds);
+    const monthOrderItems = await this.fetchInChunks(
+      client,
+      'inventory',
+      'order_items',
+      'item_id, quantity, subtotal',
+      'order_id',
+      monthOrderIds,
+    );
 
-    const productStats = new Map<string, { quantity: number; revenue: number }>();
+    const productStats = new Map<
+      string,
+      { quantity: number; revenue: number }
+    >();
     for (const row of monthOrderItems) {
       const stat = productStats.get(row.item_id) || { quantity: 0, revenue: 0 };
       stat.quantity += Number(row.quantity) || 0;
@@ -1847,8 +2634,17 @@ export class QrTrackingService {
       productStats.set(row.item_id, stat);
     }
 
-    const productNameRows = await this.fetchInChunks(client, 'inventory', 'inventory', 'item_id, name', 'item_id', [...productStats.keys()]);
-    const productNameMap = new Map(productNameRows.map((p: any) => [p.item_id, p.name]));
+    const productNameRows = await this.fetchInChunks(
+      client,
+      'inventory',
+      'inventory',
+      'item_id, name',
+      'item_id',
+      [...productStats.keys()],
+    );
+    const productNameMap = new Map(
+      productNameRows.map((p: any) => [p.item_id, p.name]),
+    );
 
     return [...productStats.entries()]
       .map(([itemId, stat]) => ({
@@ -1863,7 +2659,11 @@ export class QrTrackingService {
 
   // Weekly completed-service counts for the month, bucketed into four
   // 7-day windows, with the inventory cost estimate per week.
-  private async computeWeeklyTrend(client: any, startOfMonth: string, endOfMonth: string) {
+  private async computeWeeklyTrend(
+    client: any,
+    startOfMonth: string,
+    endOfMonth: string,
+  ) {
     const { data: monthRequests } = await client
       .schema('qr_tracking')
       .from('service_requests')
@@ -1873,23 +2673,42 @@ export class QrTrackingService {
       .lte('created_at', endOfMonth);
 
     const weeklyData = {
-      "Week 1": 0, "Week 2": 0, "Week 3": 0, "Week 4": 0
+      'Week 1': 0,
+      'Week 2': 0,
+      'Week 3': 0,
+      'Week 4': 0,
     };
 
     (monthRequests || []).forEach((req: any) => {
       const date = new Date(req.created_at);
       const day = date.getDate();
-      if (day <= 7) weeklyData["Week 1"]++;
-      else if (day <= 14) weeklyData["Week 2"]++;
-      else if (day <= 21) weeklyData["Week 3"]++;
-      else weeklyData["Week 4"]++;
+      if (day <= 7) weeklyData['Week 1']++;
+      else if (day <= 14) weeklyData['Week 2']++;
+      else if (day <= 21) weeklyData['Week 3']++;
+      else weeklyData['Week 4']++;
     });
 
     return [
-      { week: "Week 1", completed_services: weeklyData["Week 1"], inventory_cost_estimate: weeklyData["Week 1"] * 5.5 },
-      { week: "Week 2", completed_services: weeklyData["Week 2"], inventory_cost_estimate: weeklyData["Week 2"] * 5.5 },
-      { week: "Week 3", completed_services: weeklyData["Week 3"], inventory_cost_estimate: weeklyData["Week 3"] * 5.5 },
-      { week: "Week 4", completed_services: weeklyData["Week 4"], inventory_cost_estimate: weeklyData["Week 4"] * 5.5 }
+      {
+        week: 'Week 1',
+        completed_services: weeklyData['Week 1'],
+        inventory_cost_estimate: weeklyData['Week 1'] * 5.5,
+      },
+      {
+        week: 'Week 2',
+        completed_services: weeklyData['Week 2'],
+        inventory_cost_estimate: weeklyData['Week 2'] * 5.5,
+      },
+      {
+        week: 'Week 3',
+        completed_services: weeklyData['Week 3'],
+        inventory_cost_estimate: weeklyData['Week 3'] * 5.5,
+      },
+      {
+        week: 'Week 4',
+        completed_services: weeklyData['Week 4'],
+        inventory_cost_estimate: weeklyData['Week 4'] * 5.5,
+      },
     ];
   }
 
@@ -1903,7 +2722,12 @@ export class QrTrackingService {
   // own service layer the same way booking/inventory responses already are.
   // =====================================
 
-  private static readonly CARE_FREQUENCIES = ['daily', 'weekly', 'monthly', 'once'];
+  private static readonly CARE_FREQUENCIES = [
+    'daily',
+    'weekly',
+    'monthly',
+    'once',
+  ];
 
   // Business rule: which fields a frequency requires, enforced here rather
   // than in the DTO — easier to read as one place than scattered
@@ -1912,16 +2736,38 @@ export class QrTrackingService {
   // booking.service.ts).
   private validateCareTaskFrequency(task: any) {
     if (!QrTrackingService.CARE_FREQUENCIES.includes(task.frequency)) {
-      throw new RpcException({ statusCode: 400, message: `frequency must be one of ${QrTrackingService.CARE_FREQUENCIES.join(', ')}.` });
+      throw new RpcException({
+        statusCode: 400,
+        message: `frequency must be one of ${QrTrackingService.CARE_FREQUENCIES.join(', ')}.`,
+      });
     }
-    if (task.frequency === 'weekly' && (!Array.isArray(task.weekdays) || task.weekdays.length === 0)) {
-      throw new RpcException({ statusCode: 400, message: 'weekdays is required (and non-empty) when frequency is weekly.' });
+    if (
+      task.frequency === 'weekly' &&
+      (!Array.isArray(task.weekdays) || task.weekdays.length === 0)
+    ) {
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'weekdays is required (and non-empty) when frequency is weekly.',
+      });
     }
-    if (task.frequency === 'monthly' && (task.day_of_month == null || task.every_months == null || !task.start_date)) {
-      throw new RpcException({ statusCode: 400, message: 'day_of_month, every_months and start_date are all required when frequency is monthly.' });
+    if (
+      task.frequency === 'monthly' &&
+      (task.day_of_month == null ||
+        task.every_months == null ||
+        !task.start_date)
+    ) {
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'day_of_month, every_months and start_date are all required when frequency is monthly.',
+      });
     }
     if (task.frequency === 'once' && !task.once_date) {
-      throw new RpcException({ statusCode: 400, message: 'once_date is required when frequency is once.' });
+      throw new RpcException({
+        statusCode: 400,
+        message: 'once_date is required when frequency is once.',
+      });
     }
   }
 
@@ -1932,7 +2778,10 @@ export class QrTrackingService {
       title: row.title,
       area: row.area,
       assignee: row.assignee,
-      time: typeof row.time_of_day === 'string' ? row.time_of_day.slice(0, 5) : row.time_of_day,
+      time:
+        typeof row.time_of_day === 'string'
+          ? row.time_of_day.slice(0, 5)
+          : row.time_of_day,
       frequency: row.frequency,
       weekdays: row.weekdays ?? undefined,
       day_of_month: row.day_of_month,
@@ -1954,7 +2803,10 @@ export class QrTrackingService {
       .select('*')
       .order('time_of_day', { ascending: true });
     if (error) throw new RpcException(error.message);
-    return { success: true, data: (data || []).map((row: any) => this.formatCareTask(row)) };
+    return {
+      success: true,
+      data: (data || []).map((row: any) => this.formatCareTask(row)),
+    };
   }
 
   async createCareTask(payload: { token: string; task: any }) {
@@ -2012,7 +2864,11 @@ export class QrTrackingService {
       .select()
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Care task not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Care task not found.',
+      });
     return { success: true, data: this.formatCareTask(data) };
   }
 
@@ -2022,13 +2878,27 @@ export class QrTrackingService {
   // turns "0 rows matched" into an honest 404 instead.
   async deleteCareTask(payload: { token: string; taskId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { data, error } = await client.schema('facility').from('care_tasks').delete().eq('task_id', payload.taskId).select().maybeSingle();
+    const { data, error } = await client
+      .schema('facility')
+      .from('care_tasks')
+      .delete()
+      .eq('task_id', payload.taskId)
+      .select()
+      .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Care task not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Care task not found.',
+      });
     return { success: true };
   }
 
-  async listCareCompletions(payload: { token: string; from: string; to: string }) {
+  async listCareCompletions(payload: {
+    token: string;
+    from: string;
+    to: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const { data, error } = await client
       .schema('facility')
@@ -2039,7 +2909,9 @@ export class QrTrackingService {
     if (error) throw new RpcException(error.message);
 
     const rows = data || [];
-    const staffIds = [...new Set(rows.map((r: any) => r.completed_by).filter(Boolean))];
+    const staffIds = [
+      ...new Set(rows.map((r: any) => r.completed_by).filter(Boolean)),
+    ];
     let staffMap = new Map<string, string>();
     if (staffIds.length > 0) {
       // Admin client, not the caller's own: core.users RLS only lets a
@@ -2050,7 +2922,11 @@ export class QrTrackingService {
       // booking.service.ts's assigned_staff_name ("Unknown Staff"),
       // flagged separately rather than fixed here.
       const adminClient = SupabaseFactory.createAdminClient();
-      const { data: staff, error: staffError } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', staffIds);
+      const { data: staff, error: staffError } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('user_id, name')
+        .in('user_id', staffIds);
       if (staffError) throw new RpcException(staffError.message);
       staffMap = new Map((staff || []).map((s: any) => [s.user_id, s.name]));
     }
@@ -2066,7 +2942,10 @@ export class QrTrackingService {
     };
   }
 
-  async setCareCompletion(payload: { token: string; completion: { task_id: string; date: string; done: boolean } }) {
+  async setCareCompletion(payload: {
+    token: string;
+    completion: { task_id: string; date: string; done: boolean };
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
     const { task_id, date, done } = payload.completion;
@@ -2086,16 +2965,31 @@ export class QrTrackingService {
       .schema('facility')
       .from('care_completions')
       .upsert(
-        { task_id, occurrence_date: date, completed_by: authUser.id, completed_at: new Date().toISOString() },
-        { onConflict: 'task_id,occurrence_date' }
+        {
+          task_id,
+          occurrence_date: date,
+          completed_by: authUser.id,
+          completed_at: new Date().toISOString(),
+        },
+        { onConflict: 'task_id,occurrence_date' },
       )
       .select()
       .single();
     if (error) throw new RpcException(error.message);
-    const { data: staff } = await client.schema('core').from('users').select('name').eq('user_id', authUser.id).maybeSingle();
+    const { data: staff } = await client
+      .schema('core')
+      .from('users')
+      .select('name')
+      .eq('user_id', authUser.id)
+      .maybeSingle();
     return {
       success: true,
-      data: { task_id: data.task_id, date: data.occurrence_date, by: staff?.name || 'Staff Member', at: data.completed_at },
+      data: {
+        task_id: data.task_id,
+        date: data.occurrence_date,
+        by: staff?.name || 'Staff Member',
+        at: data.completed_at,
+      },
     };
   }
 
@@ -2134,11 +3028,17 @@ export class QrTrackingService {
     if (error) throw new RpcException(error.message);
 
     const rows = data || [];
-    const staffIds = [...new Set(rows.map((r: any) => r.completed_by).filter(Boolean))];
+    const staffIds = [
+      ...new Set(rows.map((r: any) => r.completed_by).filter(Boolean)),
+    ];
     let staffMap = new Map<string, string>();
     if (staffIds.length > 0) {
       const adminClient = SupabaseFactory.createAdminClient();
-      const { data: staff, error: staffError } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', staffIds);
+      const { data: staff, error: staffError } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('user_id, name')
+        .in('user_id', staffIds);
       if (staffError) throw new RpcException(staffError.message);
       staffMap = new Map((staff || []).map((s: any) => [s.user_id, s.name]));
     }
@@ -2188,22 +3088,42 @@ export class QrTrackingService {
   ): Promise<void> {
     const bookingIds = bookingMeta.map((b) => b.booking_id);
 
-    const [{ data: updates, error: updatesError }, { data: requests, error: requestsError }] = await Promise.all([
-      client.schema('qr_tracking').from('live_updates').select('booking_id').in('booking_id', bookingIds),
-      client.schema('qr_tracking').from('service_requests').select('booking_id, check_in_timestamp').in('booking_id', bookingIds),
+    const [
+      { data: updates, error: updatesError },
+      { data: requests, error: requestsError },
+    ] = await Promise.all([
+      client
+        .schema('qr_tracking')
+        .from('live_updates')
+        .select('booking_id')
+        .in('booking_id', bookingIds),
+      client
+        .schema('qr_tracking')
+        .from('service_requests')
+        .select('booking_id, check_in_timestamp')
+        .in('booking_id', bookingIds),
     ]);
     if (updatesError) throw new RpcException(updatesError.message);
     if (requestsError) throw new RpcException(requestsError.message);
 
-    const doneBookingIds = new Set((updates || []).map((u: any) => u.booking_id));
-    const checkedInBookingIds = new Set((requests || []).filter((r: any) => r.check_in_timestamp).map((r: any) => r.booking_id));
+    const doneBookingIds = new Set(
+      (updates || []).map((u: any) => u.booking_id),
+    );
+    const checkedInBookingIds = new Set(
+      (requests || [])
+        .filter((r: any) => r.check_in_timestamp)
+        .map((r: any) => r.booking_id),
+    );
 
     const now = Date.now();
     const tenMin = 10 * 60 * 1000;
     const adminClient = SupabaseFactory.createAdminClient();
 
     for (const meta of bookingMeta) {
-      if (!doneBookingIds.has(meta.booking_id) && checkedInBookingIds.has(meta.booking_id)) {
+      if (
+        !doneBookingIds.has(meta.booking_id) &&
+        checkedInBookingIds.has(meta.booking_id)
+      ) {
         // Intentionally sequential, not parallelized -- see this helper's own comment.
         await this.checkPhotoTaskDeadlineFor(adminClient, meta, now, tenMin);
       }
@@ -2220,21 +3140,39 @@ export class QrTrackingService {
   // calls for the same audience+title.
   private async checkPhotoTaskDeadlineFor(
     adminClient: any,
-    meta: { booking_id: string; service_type: string; type_option: string | null; add_on_keys: string[]; appointment_time: string; booking_date: string; assigned_staff_id: string | null },
+    meta: {
+      booking_id: string;
+      service_type: string;
+      type_option: string | null;
+      add_on_keys: string[];
+      appointment_time: string;
+      booking_date: string;
+      assigned_staff_id: string | null;
+    },
     now: number,
     tenMin: number,
   ): Promise<void> {
     if (!meta.assigned_staff_id) return;
 
-    const match = /^(\d{1,2}):(\d{2})/.exec(String(meta.appointment_time || ''));
+    const match = /^(\d{1,2}):(\d{2})/.exec(
+      String(meta.appointment_time || ''),
+    );
     const startMinutes = match ? Number(match[1]) * 60 + Number(match[2]) : 0;
-    const steps = QrTrackingService.buildRoutineSteps(meta.service_type, startMinutes, null, meta.type_option, meta.add_on_keys);
+    const steps = QrTrackingService.buildRoutineSteps(
+      meta.service_type,
+      startMinutes,
+      null,
+      meta.type_option,
+      meta.add_on_keys,
+    );
     const updateStep: any = steps.find((s: any) => s.category === 'update');
     if (!updateStep) return;
 
     // Manila (UTC+8) midnight of booking_date -- same business-timezone
     // convention as booking.service.ts's getMyBookings "todayManila" calc.
-    const manilaMidnight = new Date(`${meta.booking_date}T00:00:00+08:00`).getTime();
+    const manilaMidnight = new Date(
+      `${meta.booking_date}T00:00:00+08:00`,
+    ).getTime();
     const scheduledTime = manilaMidnight + updateStep.start * 60 * 1000;
 
     let tier: 'near' | 'late' | null = null;
@@ -2242,8 +3180,14 @@ export class QrTrackingService {
     else if (now >= scheduledTime - tenMin) tier = 'near';
     if (!tier) return;
 
-    const { data: staff } = await adminClient.schema('core').from('users').select('specialization').eq('user_id', meta.assigned_staff_id).maybeSingle();
-    const staffAudience = staff?.specialization === 'groomer' ? 'pet_groomer' : 'pet_attendant';
+    const { data: staff } = await adminClient
+      .schema('core')
+      .from('users')
+      .select('specialization')
+      .eq('user_id', meta.assigned_staff_id)
+      .maybeSingle();
+    const staffAudience =
+      staff?.specialization === 'groomer' ? 'pet_groomer' : 'pet_attendant';
     const dueClock = QrTrackingService.formatRoutineClock(updateStep.start);
 
     await this.ensureNotificationOnce(
@@ -2254,12 +3198,28 @@ export class QrTrackingService {
     );
     if (tier === 'late') {
       const lateTitle = `Photo update overdue — booking ${meta.booking_id}`;
-      await this.ensureNotificationOnce(adminClient, staffAudience, lateTitle, `This booking's photo update is overdue (was due around ${dueClock}) and still hasn't been sent.`);
-      await this.ensureNotificationOnce(adminClient, 'frontdesk', lateTitle, `A staff member's photo update for this booking is overdue — was due around ${dueClock}.`);
+      await this.ensureNotificationOnce(
+        adminClient,
+        staffAudience,
+        lateTitle,
+        `This booking's photo update is overdue (was due around ${dueClock}) and still hasn't been sent.`,
+      );
+      await this.ensureNotificationOnce(
+        adminClient,
+        'frontdesk',
+        lateTitle,
+        `A staff member's photo update for this booking is overdue — was due around ${dueClock}.`,
+      );
     }
   }
 
-  private async ensureNotificationOnce(adminClient: any, audience: string, title: string, body: string, link?: string | null): Promise<void> {
+  private async ensureNotificationOnce(
+    adminClient: any,
+    audience: string,
+    title: string,
+    body: string,
+    link?: string | null,
+  ): Promise<void> {
     const { data: existing, error: existingError } = await adminClient
       .schema('system')
       .from('notifications')
@@ -2270,10 +3230,18 @@ export class QrTrackingService {
     if (existingError) throw new RpcException(existingError.message);
     if (existing) return;
 
-    await this.createNotification({ audience, title, body, link: link ?? null });
+    await this.createNotification({
+      audience,
+      title,
+      body,
+      link: link ?? null,
+    });
   }
 
-  async setRoutineCompletion(payload: { token: string; completion: { booking_id: string; step_key: string; done: boolean } }) {
+  async setRoutineCompletion(payload: {
+    token: string;
+    completion: { booking_id: string; step_key: string; done: boolean };
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
     const { booking_id, step_key, done } = payload.completion;
@@ -2306,9 +3274,14 @@ export class QrTrackingService {
         .from('live_updates')
         .select('update_id', { count: 'exact', head: true })
         .eq('booking_id', booking_id);
-      if (liveUpdateCheckError) throw new RpcException(liveUpdateCheckError.message);
+      if (liveUpdateCheckError)
+        throw new RpcException(liveUpdateCheckError.message);
       if (!count) {
-        throw new RpcException({ statusCode: 400, message: 'Send a Live Update photo for this booking before marking this step done.' });
+        throw new RpcException({
+          statusCode: 400,
+          message:
+            'Send a Live Update photo for this booking before marking this step done.',
+        });
       }
     }
 
@@ -2316,16 +3289,31 @@ export class QrTrackingService {
       .schema('qr_tracking')
       .from('routine_completions')
       .upsert(
-        { booking_id, step_key, completed_by: authUser.id, completed_at: new Date().toISOString() },
-        { onConflict: 'booking_id,step_key' }
+        {
+          booking_id,
+          step_key,
+          completed_by: authUser.id,
+          completed_at: new Date().toISOString(),
+        },
+        { onConflict: 'booking_id,step_key' },
       )
       .select()
       .single();
     if (error) throw new RpcException(error.message);
-    const { data: staff } = await client.schema('core').from('users').select('name').eq('user_id', authUser.id).maybeSingle();
+    const { data: staff } = await client
+      .schema('core')
+      .from('users')
+      .select('name')
+      .eq('user_id', authUser.id)
+      .maybeSingle();
     return {
       success: true,
-      data: { booking_id: data.booking_id, step_key: data.step_key, by: staff?.name || 'Staff Member', at: data.completed_at },
+      data: {
+        booking_id: data.booking_id,
+        step_key: data.step_key,
+        by: staff?.name || 'Staff Member',
+        at: data.completed_at,
+      },
     };
   }
 
@@ -2365,79 +3353,245 @@ export class QrTrackingService {
     return !!v && !/^none/i.test(v.trim());
   }
 
-  private static routineStep(start: number, duration: number, category: string, title: string, note = '') {
+  private static routineStep(
+    start: number,
+    duration: number,
+    category: string,
+    title: string,
+    note = '',
+  ) {
     return { start, duration, category, title, note };
   }
 
   private static routineFeedingNote(pet: any, base: string): string {
     const notes = [base];
-    if (QrTrackingService.hasRoutineValue(pet?.dietary_restrictions)) notes.push(`Diet: ${pet.dietary_restrictions}`);
-    if (QrTrackingService.hasRoutineValue(pet?.allergies)) notes.push(`Avoid: ${pet.allergies}`);
+    if (QrTrackingService.hasRoutineValue(pet?.dietary_restrictions))
+      notes.push(`Diet: ${pet.dietary_restrictions}`);
+    if (QrTrackingService.hasRoutineValue(pet?.allergies))
+      notes.push(`Avoid: ${pet.allergies}`);
     return notes.filter(Boolean).join(' · ');
   }
 
   private static routineMedsStep(pet: any, start: number) {
     if (!QrTrackingService.hasRoutineValue(pet?.medications)) return null;
     const asNeeded = /as needed/i.test(pet.medications);
-    return QrTrackingService.routineStep(start, 10, 'health', asNeeded ? 'Medication check' : 'Give medication',
-      asNeeded ? `${pet.medications} — only if symptoms appear` : pet.medications);
+    return QrTrackingService.routineStep(
+      start,
+      10,
+      'health',
+      asNeeded ? 'Medication check' : 'Give medication',
+      asNeeded
+        ? `${pet.medications} — only if symptoms appear`
+        : pet.medications,
+    );
   }
 
   // fullCut = type_option === 'Full Grooming' is the real equivalent of
   // ScheduleView.jsx's `/full (shave|grooming)/i.test(booking.service)` --
   // type_option is the actual field that drives that distinction (see
   // booking-pricing.ts's GROOMING_TYPES), not an approximation of it.
-  private static buildGroomingRoutine(startMinutes: number, pet: any, typeOption?: string | null, addOnKeys?: string[] | null) {
+  private static buildGroomingRoutine(
+    startMinutes: number,
+    pet: any,
+    typeOption?: string | null,
+    addOnKeys?: string[] | null,
+  ) {
     const fullCut = typeOption === 'Full Grooming';
     const shampooNote = QrTrackingService.hasRoutineValue(pet?.allergies)
       ? `Use hypoallergenic shampoo — allergic to ${pet.allergies}`
       : 'Use regular coat shampoo & conditioner';
     const routine = [
-      QrTrackingService.routineStep(0, 10, 'arrival', 'Check-in & handover', 'Verify QR tag and confirm owner instructions'),
-      QrTrackingService.routineStep(10, 10, 'health', 'Pre-groom assessment',
-        ['Check skin, coat, ears & matting', QrTrackingService.hasRoutineValue(pet?.triggers) && `Trigger: ${pet.triggers}`].filter(Boolean).join(' · ')),
-      QrTrackingService.routineStep(20, 10, 'potty', 'Potty break', 'Short walk before bath'),
-      QrTrackingService.routineStep(30, 25, 'grooming', 'Bath & shampoo', shampooNote),
-      QrTrackingService.routineStep(55, 20, 'grooming', 'Blow-dry & brush-out', 'Low heat setting'),
+      QrTrackingService.routineStep(
+        0,
+        10,
+        'arrival',
+        'Check-in & handover',
+        'Verify QR tag and confirm owner instructions',
+      ),
+      QrTrackingService.routineStep(
+        10,
+        10,
+        'health',
+        'Pre-groom assessment',
+        [
+          'Check skin, coat, ears & matting',
+          QrTrackingService.hasRoutineValue(pet?.triggers) &&
+            `Trigger: ${pet.triggers}`,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      ),
+      QrTrackingService.routineStep(
+        20,
+        10,
+        'potty',
+        'Potty break',
+        'Short walk before bath',
+      ),
+      QrTrackingService.routineStep(
+        30,
+        25,
+        'grooming',
+        'Bath & shampoo',
+        shampooNote,
+      ),
+      QrTrackingService.routineStep(
+        55,
+        20,
+        'grooming',
+        'Blow-dry & brush-out',
+        'Low heat setting',
+      ),
     ];
     let t = 75;
     if (fullCut) {
-      routine.push(QrTrackingService.routineStep(t, 30, 'grooming', 'Haircut / full shave', typeOption || ''));
+      routine.push(
+        QrTrackingService.routineStep(
+          t,
+          30,
+          'grooming',
+          'Haircut / full shave',
+          typeOption || '',
+        ),
+      );
       t += 30;
     }
     (addOnKeys || []).forEach((key) => {
-      routine.push(QrTrackingService.routineStep(t, 10, 'grooming', key, 'Add-on service'));
+      routine.push(
+        QrTrackingService.routineStep(t, 10, 'grooming', key, 'Add-on service'),
+      );
       t += 10;
     });
     routine.push(
-      QrTrackingService.routineStep(t, 10, 'feeding', 'Water & treat', QrTrackingService.routineFeedingNote(pet, 'Fresh water, small reward treat')),
-      QrTrackingService.routineStep(t + 10, 5, 'update', 'Send "after" photo to owner', 'Upload finished look'),
-      QrTrackingService.routineStep(t + 15, 15, 'arrival', 'Ready for pick-up', 'Hand over to front desk'),
+      QrTrackingService.routineStep(
+        t,
+        10,
+        'feeding',
+        'Water & treat',
+        QrTrackingService.routineFeedingNote(
+          pet,
+          'Fresh water, small reward treat',
+        ),
+      ),
+      QrTrackingService.routineStep(
+        t + 10,
+        5,
+        'update',
+        'Send "after" photo to owner',
+        'Upload finished look',
+      ),
+      QrTrackingService.routineStep(
+        t + 15,
+        15,
+        'arrival',
+        'Ready for pick-up',
+        'Hand over to front desk',
+      ),
     );
     return routine.map((s) => ({ ...s, start: startMinutes + s.start }));
   }
 
   // groupPlay = addOnKeys.includes('group_play') -- real equivalent of
   // ScheduleView.jsx's `booking.addOns.some(a => /group play/i.test(a))`.
-  private static buildDaycareRoutine(startMinutes: number, pet: any, addOnKeys?: string[] | null) {
+  private static buildDaycareRoutine(
+    startMinutes: number,
+    pet: any,
+    addOnKeys?: string[] | null,
+  ) {
     const groupPlay = (addOnKeys || []).includes('group_play');
     const day = [
-      QrTrackingService.routineStep(startMinutes, 15, 'arrival', 'Arrival & check-in', 'Scan QR tag, receive belongings'),
-      QrTrackingService.routineStep(startMinutes + 15, 15, 'health', 'Morning health check', 'Check energy, appetite, eyes & coat'),
-      QrTrackingService.routineStep(startMinutes + 30, 15, 'potty', 'Potty break', 'Outdoor potty area'),
-      QrTrackingService.routineStep(startMinutes + 45, 45, 'play', groupPlay ? 'Group play session' : 'Free play & enrichment',
-        groupPlay ? 'Add-on: supervised group play' : 'Toys & puzzle feeders'),
+      QrTrackingService.routineStep(
+        startMinutes,
+        15,
+        'arrival',
+        'Arrival & check-in',
+        'Scan QR tag, receive belongings',
+      ),
+      QrTrackingService.routineStep(
+        startMinutes + 15,
+        15,
+        'health',
+        'Morning health check',
+        'Check energy, appetite, eyes & coat',
+      ),
+      QrTrackingService.routineStep(
+        startMinutes + 30,
+        15,
+        'potty',
+        'Potty break',
+        'Outdoor potty area',
+      ),
+      QrTrackingService.routineStep(
+        startMinutes + 45,
+        45,
+        'play',
+        groupPlay ? 'Group play session' : 'Free play & enrichment',
+        groupPlay ? 'Add-on: supervised group play' : 'Toys & puzzle feeders',
+      ),
       QrTrackingService.routineMedsStep(pet, 11 * 60 + 30),
-      QrTrackingService.routineStep(12 * 60, 30, 'feeding', 'Lunch', QrTrackingService.routineFeedingNote(pet, 'Owner-provided food')),
-      QrTrackingService.routineStep(12 * 60 + 30, 15, 'potty', 'Potty break', ''),
-      QrTrackingService.routineStep(13 * 60, 90, 'rest', 'Nap time', 'Quiet room, lights dimmed'),
-      QrTrackingService.routineStep(14 * 60 + 30, 30, 'play', 'Outdoor walk', QrTrackingService.hasRoutineValue(pet?.triggers) ? `Watch out: ${pet.triggers}` : 'Leashed walk'),
-      QrTrackingService.routineStep(15 * 60, 15, 'feeding', 'Afternoon snack & water', QrTrackingService.routineFeedingNote(pet, '')),
-      QrTrackingService.routineStep(15 * 60 + 30, 15, 'potty', 'Potty break & wipe-down', ''),
-      QrTrackingService.routineStep(16 * 60, 10, 'update', 'Photo update to owner', 'Share highlights of the day'),
-      QrTrackingService.routineStep(17 * 60, 15, 'arrival', 'Ready for pick-up', 'Return belongings, give day report'),
+      QrTrackingService.routineStep(
+        12 * 60,
+        30,
+        'feeding',
+        'Lunch',
+        QrTrackingService.routineFeedingNote(pet, 'Owner-provided food'),
+      ),
+      QrTrackingService.routineStep(
+        12 * 60 + 30,
+        15,
+        'potty',
+        'Potty break',
+        '',
+      ),
+      QrTrackingService.routineStep(
+        13 * 60,
+        90,
+        'rest',
+        'Nap time',
+        'Quiet room, lights dimmed',
+      ),
+      QrTrackingService.routineStep(
+        14 * 60 + 30,
+        30,
+        'play',
+        'Outdoor walk',
+        QrTrackingService.hasRoutineValue(pet?.triggers)
+          ? `Watch out: ${pet.triggers}`
+          : 'Leashed walk',
+      ),
+      QrTrackingService.routineStep(
+        15 * 60,
+        15,
+        'feeding',
+        'Afternoon snack & water',
+        QrTrackingService.routineFeedingNote(pet, ''),
+      ),
+      QrTrackingService.routineStep(
+        15 * 60 + 30,
+        15,
+        'potty',
+        'Potty break & wipe-down',
+        '',
+      ),
+      QrTrackingService.routineStep(
+        16 * 60,
+        10,
+        'update',
+        'Photo update to owner',
+        'Share highlights of the day',
+      ),
+      QrTrackingService.routineStep(
+        17 * 60,
+        15,
+        'arrival',
+        'Ready for pick-up',
+        'Return belongings, give day report',
+      ),
     ];
-    return day.filter(Boolean).filter((s: any) => s.start >= startMinutes).sort((a: any, b: any) => a.start - b.start);
+    return day
+      .filter(Boolean)
+      .filter((s: any) => s.start >= startMinutes)
+      .sort((a: any, b: any) => a.start - b.start);
   }
 
   // hourly = typeOption === 'Hourly' / reheat = addOnKeys.includes
@@ -2445,52 +3599,198 @@ export class QrTrackingService {
   // `/hourly/i.test(booking.service)` and `.some(a => /reheat/i.test(a))`.
   // Also catches training/vet bookings, same fallback
   // ScheduleView.jsx's own buildRoutine uses.
-  private static buildHotelRoutine(startMinutes: number, pet: any, typeOption?: string | null, addOnKeys?: string[] | null) {
+  private static buildHotelRoutine(
+    startMinutes: number,
+    pet: any,
+    typeOption?: string | null,
+    addOnKeys?: string[] | null,
+  ) {
     const hourly = typeOption === 'Hourly';
     const reheat = (addOnKeys || []).includes('food_reheating');
 
     if (hourly) {
       return [
-        QrTrackingService.routineStep(startMinutes, 15, 'arrival', 'Check-in', 'Scan QR tag, store owner-provided food'),
-        QrTrackingService.routineStep(startMinutes + 15, 15, 'potty', 'Potty break', ''),
-        QrTrackingService.routineStep(startMinutes + 30, 30, 'feeding', 'Breakfast', QrTrackingService.routineFeedingNote(pet, reheat ? 'Reheat refrigerated wet food (add-on)' : 'Owner-provided food')),
-        QrTrackingService.routineStep(startMinutes + 60, 45, 'play', 'Playtime & enrichment', QrTrackingService.hasRoutineValue(pet?.triggers) ? `Watch out: ${pet.triggers}` : ''),
-        QrTrackingService.routineStep(startMinutes + 105, 60, 'rest', 'Rest in suite', 'Fresh water available'),
-        QrTrackingService.routineStep(startMinutes + 165, 15, 'potty', 'Potty break', ''),
-        QrTrackingService.routineStep(startMinutes + 180, 10, 'update', 'Photo update to owner', ''),
-        QrTrackingService.routineStep(startMinutes + 210, 15, 'arrival', 'Check-out', 'Hand over to front desk'),
+        QrTrackingService.routineStep(
+          startMinutes,
+          15,
+          'arrival',
+          'Check-in',
+          'Scan QR tag, store owner-provided food',
+        ),
+        QrTrackingService.routineStep(
+          startMinutes + 15,
+          15,
+          'potty',
+          'Potty break',
+          '',
+        ),
+        QrTrackingService.routineStep(
+          startMinutes + 30,
+          30,
+          'feeding',
+          'Breakfast',
+          QrTrackingService.routineFeedingNote(
+            pet,
+            reheat
+              ? 'Reheat refrigerated wet food (add-on)'
+              : 'Owner-provided food',
+          ),
+        ),
+        QrTrackingService.routineStep(
+          startMinutes + 60,
+          45,
+          'play',
+          'Playtime & enrichment',
+          QrTrackingService.hasRoutineValue(pet?.triggers)
+            ? `Watch out: ${pet.triggers}`
+            : '',
+        ),
+        QrTrackingService.routineStep(
+          startMinutes + 105,
+          60,
+          'rest',
+          'Rest in suite',
+          'Fresh water available',
+        ),
+        QrTrackingService.routineStep(
+          startMinutes + 165,
+          15,
+          'potty',
+          'Potty break',
+          '',
+        ),
+        QrTrackingService.routineStep(
+          startMinutes + 180,
+          10,
+          'update',
+          'Photo update to owner',
+          '',
+        ),
+        QrTrackingService.routineStep(
+          startMinutes + 210,
+          15,
+          'arrival',
+          'Check-out',
+          'Hand over to front desk',
+        ),
       ];
     }
 
     const day = [
-      QrTrackingService.routineStep(startMinutes, 20, 'arrival', 'Check-in & suite setup', 'Scan QR tag, set up bed and bowls'),
-      QrTrackingService.routineStep(startMinutes + 20, 15, 'health', 'Intake health check', 'Check coat, eyes & energy'),
-      QrTrackingService.routineStep(startMinutes + 35, 15, 'potty', 'Potty break', ''),
-      QrTrackingService.routineStep(14 * 60 + 30, 30, 'play', 'Playtime & enrichment', 'Toys and socialization'),
-      QrTrackingService.routineStep(15 * 60 + 30, 30, 'potty', 'Suite sanitation', 'UV & ozone sterilization cycle'),
+      QrTrackingService.routineStep(
+        startMinutes,
+        20,
+        'arrival',
+        'Check-in & suite setup',
+        'Scan QR tag, set up bed and bowls',
+      ),
+      QrTrackingService.routineStep(
+        startMinutes + 20,
+        15,
+        'health',
+        'Intake health check',
+        'Check coat, eyes & energy',
+      ),
+      QrTrackingService.routineStep(
+        startMinutes + 35,
+        15,
+        'potty',
+        'Potty break',
+        '',
+      ),
+      QrTrackingService.routineStep(
+        14 * 60 + 30,
+        30,
+        'play',
+        'Playtime & enrichment',
+        'Toys and socialization',
+      ),
+      QrTrackingService.routineStep(
+        15 * 60 + 30,
+        30,
+        'potty',
+        'Suite sanitation',
+        'UV & ozone sterilization cycle',
+      ),
       QrTrackingService.routineStep(16 * 60, 60, 'rest', 'Afternoon rest', ''),
-      QrTrackingService.routineStep(17 * 60, 10, 'update', 'Photo update to owner', ''),
-      QrTrackingService.routineStep(18 * 60, 30, 'feeding', 'Dinner', QrTrackingService.routineFeedingNote(pet, reheat ? 'Reheat refrigerated wet food (add-on)' : 'Owner-provided food')),
+      QrTrackingService.routineStep(
+        17 * 60,
+        10,
+        'update',
+        'Photo update to owner',
+        '',
+      ),
+      QrTrackingService.routineStep(
+        18 * 60,
+        30,
+        'feeding',
+        'Dinner',
+        QrTrackingService.routineFeedingNote(
+          pet,
+          reheat
+            ? 'Reheat refrigerated wet food (add-on)'
+            : 'Owner-provided food',
+        ),
+      ),
       QrTrackingService.routineMedsStep(pet, 18 * 60 + 30),
-      QrTrackingService.routineStep(19 * 60, 30, 'play', 'Evening walk & potty', QrTrackingService.hasRoutineValue(pet?.triggers) ? `Watch out: ${pet.triggers}` : 'Leashed walk'),
-      QrTrackingService.routineStep(20 * 60, 15, 'potty', 'Bedtime potty break', ''),
-      QrTrackingService.routineStep(21 * 60, 600, 'rest', 'Lights out', 'Night-shift attendant on duty'),
+      QrTrackingService.routineStep(
+        19 * 60,
+        30,
+        'play',
+        'Evening walk & potty',
+        QrTrackingService.hasRoutineValue(pet?.triggers)
+          ? `Watch out: ${pet.triggers}`
+          : 'Leashed walk',
+      ),
+      QrTrackingService.routineStep(
+        20 * 60,
+        15,
+        'potty',
+        'Bedtime potty break',
+        '',
+      ),
+      QrTrackingService.routineStep(
+        21 * 60,
+        600,
+        'rest',
+        'Lights out',
+        'Night-shift attendant on duty',
+      ),
     ];
-    return day.filter(Boolean).filter((s: any) => s.start >= startMinutes).sort((a: any, b: any) => a.start - b.start);
+    return day
+      .filter(Boolean)
+      .filter((s: any) => s.start >= startMinutes)
+      .sort((a: any, b: any) => a.start - b.start);
   }
 
   // Same dispatch + stepKey derivation as ScheduleView.jsx's buildRoutine --
   // only 'grooming'/'daycare' get their own builder, everything else
   // (boarding, training, vet_consultations, essentials) falls through to
   // the hotel builder, matching the FE's own fallback exactly.
-  private static buildRoutineSteps(serviceType: string, startMinutes: number, pet: any, typeOption?: string | null, addOnKeys?: string[] | null) {
+  private static buildRoutineSteps(
+    serviceType: string,
+    startMinutes: number,
+    pet: any,
+    typeOption?: string | null,
+    addOnKeys?: string[] | null,
+  ) {
     let raw;
     if (serviceType === 'grooming') {
-      raw = QrTrackingService.buildGroomingRoutine(startMinutes, pet, typeOption, addOnKeys);
+      raw = QrTrackingService.buildGroomingRoutine(
+        startMinutes,
+        pet,
+        typeOption,
+        addOnKeys,
+      );
     } else if (serviceType === 'daycare') {
       raw = QrTrackingService.buildDaycareRoutine(startMinutes, pet, addOnKeys);
     } else {
-      raw = QrTrackingService.buildHotelRoutine(startMinutes, pet, typeOption, addOnKeys);
+      raw = QrTrackingService.buildHotelRoutine(
+        startMinutes,
+        pet,
+        typeOption,
+        addOnKeys,
+      );
     }
     const seen: Record<string, number> = {};
     return raw.map((s: any) => {
@@ -2510,12 +3810,24 @@ export class QrTrackingService {
   // as this did inline.
   private static decryptPetSensitiveFields(pet: any): void {
     if (pet.allergies) pet.allergies = EncryptionUtil.decrypt(pet.allergies);
-    if (pet.medications) pet.medications = EncryptionUtil.decrypt(pet.medications);
-    if (pet.dietary_restrictions) pet.dietary_restrictions = EncryptionUtil.decrypt(pet.dietary_restrictions);
+    if (pet.medications)
+      pet.medications = EncryptionUtil.decrypt(pet.medications);
+    if (pet.dietary_restrictions)
+      pet.dietary_restrictions = EncryptionUtil.decrypt(
+        pet.dietary_restrictions,
+      );
     if (pet.triggers) pet.triggers = EncryptionUtil.decrypt(pet.triggers);
   }
 
-  async getRoutineTaxonomy(payload: { bookingId: string; serviceType: string; appointmentTime: string; petId: string | null; typeOption?: string | null; hourlyDuration?: number | null; addOnKeys?: string[] | null }) {
+  async getRoutineTaxonomy(payload: {
+    bookingId: string;
+    serviceType: string;
+    appointmentTime: string;
+    petId: string | null;
+    typeOption?: string | null;
+    hourlyDuration?: number | null;
+    addOnKeys?: string[] | null;
+  }) {
     let pet: any = null;
     if (payload.petId) {
       const adminClient = SupabaseFactory.createAdminClient();
@@ -2531,10 +3843,18 @@ export class QrTrackingService {
       }
     }
 
-    const match = /^(\d{1,2}):(\d{2})/.exec(String(payload.appointmentTime || ''));
+    const match = /^(\d{1,2}):(\d{2})/.exec(
+      String(payload.appointmentTime || ''),
+    );
     const startMinutes = match ? Number(match[1]) * 60 + Number(match[2]) : 0;
 
-    const steps = QrTrackingService.buildRoutineSteps(payload.serviceType, startMinutes, pet, payload.typeOption, payload.addOnKeys);
+    const steps = QrTrackingService.buildRoutineSteps(
+      payload.serviceType,
+      startMinutes,
+      pet,
+      payload.typeOption,
+      payload.addOnKeys,
+    );
 
     return {
       success: true,
@@ -2578,7 +3898,12 @@ export class QrTrackingService {
     // is a cross-user read, which core.users RLS silently filters to zero
     // rows rather than erroring.
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data: staff, error: staffError } = await adminClient.schema('core').from('users').select('name').eq('user_id', data.recorded_by).maybeSingle();
+    const { data: staff, error: staffError } = await adminClient
+      .schema('core')
+      .from('users')
+      .select('name')
+      .eq('user_id', data.recorded_by)
+      .maybeSingle();
     if (staffError) throw new RpcException(staffError.message);
 
     return {
@@ -2607,10 +3932,17 @@ export class QrTrackingService {
     const client = SupabaseFactory.createUserClient(payload.token);
     const CHUNK_SIZE = 150;
     const chunks: string[][] = [];
-    for (let i = 0; i < payload.bookingIds.length; i += CHUNK_SIZE) chunks.push(payload.bookingIds.slice(i, i + CHUNK_SIZE));
+    for (let i = 0; i < payload.bookingIds.length; i += CHUNK_SIZE)
+      chunks.push(payload.bookingIds.slice(i, i + CHUNK_SIZE));
 
     const results = await Promise.all(
-      chunks.map((chunk) => client.schema('qr_tracking').from('pet_belongings').select('*').in('booking_id', chunk)),
+      chunks.map((chunk) =>
+        client
+          .schema('qr_tracking')
+          .from('pet_belongings')
+          .select('*')
+          .in('booking_id', chunk),
+      ),
     );
     const rows: any[] = [];
     for (const { data, error } of results) {
@@ -2620,10 +3952,16 @@ export class QrTrackingService {
     if (rows.length === 0) return { success: true, data: {} };
 
     const adminClient = SupabaseFactory.createAdminClient();
-    const staffIds = [...new Set(rows.map((r: any) => r.recorded_by).filter(Boolean))];
+    const staffIds = [
+      ...new Set(rows.map((r: any) => r.recorded_by).filter(Boolean)),
+    ];
     let staffMap = new Map<string, string>();
     if (staffIds.length > 0) {
-      const { data: staff, error: staffError } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', staffIds);
+      const { data: staff, error: staffError } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('user_id, name')
+        .in('user_id', staffIds);
       if (staffError) throw new RpcException(staffError.message);
       staffMap = new Map((staff || []).map((s: any) => [s.user_id, s.name]));
     }
@@ -2642,7 +3980,11 @@ export class QrTrackingService {
     return { success: true, data };
   }
 
-  async saveBelongings(payload: { token: string; bookingId: string; belongings: { basket?: string | null; items: string[]; note?: string } }) {
+  async saveBelongings(payload: {
+    token: string;
+    bookingId: string;
+    belongings: { basket?: string | null; items: string[]; note?: string };
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
 
@@ -2658,12 +4000,17 @@ export class QrTrackingService {
           recorded_by: authUser.id,
           recorded_at: new Date().toISOString(),
         },
-        { onConflict: 'booking_id' }
+        { onConflict: 'booking_id' },
       )
       .select()
       .single();
     if (error) throw new RpcException(error.message);
-    const { data: staff } = await client.schema('core').from('users').select('name').eq('user_id', authUser.id).maybeSingle();
+    const { data: staff } = await client
+      .schema('core')
+      .from('users')
+      .select('name')
+      .eq('user_id', authUser.id)
+      .maybeSingle();
 
     return {
       success: true,
@@ -2689,20 +4036,41 @@ export class QrTrackingService {
   // silently return nothing rather than erroring — using admin here
   // avoids that trap for both the pets and the owner-name lookup.
   // =====================================
-  async getAllPets(payload: { token: string; search?: string; page?: string | number; pageSize?: string | number }) {
+  async getAllPets(payload: {
+    token: string;
+    search?: string;
+    page?: string | number;
+    pageSize?: string | number;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+    const { page, pageSize, from, to } = parsePagination(
+      payload.page,
+      payload.pageSize,
+    );
 
     let ownerIdsMatchingSearch: string[] = [];
     if (payload.search) {
-      const { data: matchedOwners } = await adminClient.schema('core').from('users').select('user_id').ilike('name', `%${payload.search}%`);
+      const { data: matchedOwners } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('user_id')
+        .ilike('name', `%${payload.search}%`);
       ownerIdsMatchingSearch = (matchedOwners || []).map((u: any) => u.user_id);
     }
 
-    let query = adminClient.schema('core').from('pets').select('*', { count: 'exact' }).eq('is_active', true);
+    let query = adminClient
+      .schema('core')
+      .from('pets')
+      .select('*', { count: 'exact' })
+      .eq('is_active', true);
     if (payload.search) {
-      const ownerClause = ownerIdsMatchingSearch.length > 0 ? `,owner_id.in.(${ownerIdsMatchingSearch.join(',')})` : '';
-      query = query.or(`name.ilike.%${payload.search}%,species.ilike.%${payload.search}%,breed.ilike.%${payload.search}%${ownerClause}`);
+      const ownerClause =
+        ownerIdsMatchingSearch.length > 0
+          ? `,owner_id.in.(${ownerIdsMatchingSearch.join(',')})`
+          : '';
+      query = query.or(
+        `name.ilike.%${payload.search}%,species.ilike.%${payload.search}%,breed.ilike.%${payload.search}%${ownerClause}`,
+      );
     }
 
     const { data, error, count } = await query
@@ -2712,27 +4080,53 @@ export class QrTrackingService {
     if (error) throw new RpcException(error.message);
 
     const pets = data || [];
-    const ownerIds = [...new Set(pets.map((p: any) => p.owner_id).filter(Boolean))];
-    let ownerMap = new Map<string, { name: string; contact_number: string | null }>();
+    const ownerIds = [
+      ...new Set(pets.map((p: any) => p.owner_id).filter(Boolean)),
+    ];
+    let ownerMap = new Map<
+      string,
+      { name: string; contact_number: string | null }
+    >();
     if (ownerIds.length > 0) {
-      const { data: owners, error: ownersError } = await adminClient.schema('core').from('users').select('user_id, name, contact_number').in('user_id', ownerIds);
+      const { data: owners, error: ownersError } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('user_id, name, contact_number')
+        .in('user_id', ownerIds);
       if (ownersError) throw new RpcException(ownersError.message);
-      ownerMap = new Map((owners || []).map((o: any) => [o.user_id, { name: o.name, contact_number: o.contact_number }]));
+      ownerMap = new Map(
+        (owners || []).map((o: any) => [
+          o.user_id,
+          { name: o.name, contact_number: o.contact_number },
+        ]),
+      );
     }
 
     // Same AES-256 decryption as getMyPets above — these fields are
     // encrypted at rest regardless of who reads them.
     const enriched = pets.map((pet: any) => {
-      if (pet.vaccination_status) pet.vaccination_status = EncryptionUtil.decrypt(pet.vaccination_status);
+      if (pet.vaccination_status)
+        pet.vaccination_status = EncryptionUtil.decrypt(pet.vaccination_status);
       if (pet.allergies) pet.allergies = EncryptionUtil.decrypt(pet.allergies);
-      if (pet.medications) pet.medications = EncryptionUtil.decrypt(pet.medications);
-      if (pet.dietary_restrictions) pet.dietary_restrictions = EncryptionUtil.decrypt(pet.dietary_restrictions);
+      if (pet.medications)
+        pet.medications = EncryptionUtil.decrypt(pet.medications);
+      if (pet.dietary_restrictions)
+        pet.dietary_restrictions = EncryptionUtil.decrypt(
+          pet.dietary_restrictions,
+        );
       if (pet.triggers) pet.triggers = EncryptionUtil.decrypt(pet.triggers);
       const owner = ownerMap.get(pet.owner_id);
-      return { ...pet, owner_name: owner?.name || 'Unknown Owner', owner_contact_number: owner?.contact_number || null };
+      return {
+        ...pet,
+        owner_name: owner?.name || 'Unknown Owner',
+        owner_contact_number: owner?.contact_number || null,
+      };
     });
 
-    return { success: true, ...buildPaginatedResponse(enriched, page, pageSize, count || 0) };
+    return {
+      success: true,
+      ...buildPaginatedResponse(enriched, page, pageSize, count || 0),
+    };
   }
 
   // =====================================
@@ -2787,16 +4181,26 @@ export class QrTrackingService {
       .eq('approval_status', 'approved')
       .order('created_at', { ascending: false });
     if (error) throw new RpcException(error.message);
-    return { success: true, data: (data || []).map((row: any) => this.formatPromotion(row)) };
+    return {
+      success: true,
+      data: (data || []).map((row: any) => this.formatPromotion(row)),
+    };
   }
 
   // Staff-only counterpart (gated in the controller) — includes archived
   // promotions too, so Manager/Business Owner can find one to restore.
   async listAllPromotions() {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data, error } = await adminClient.schema('marketing').from('promotions').select('*').order('created_at', { ascending: false });
+    const { data, error } = await adminClient
+      .schema('marketing')
+      .from('promotions')
+      .select('*')
+      .order('created_at', { ascending: false });
     if (error) throw new RpcException(error.message);
-    return { success: true, data: (data || []).map((row: any) => this.formatPromotion(row)) };
+    return {
+      success: true,
+      data: (data || []).map((row: any) => this.formatPromotion(row)),
+    };
   }
 
   // Manager saves always need Business Owner review before they go live
@@ -2805,7 +4209,11 @@ export class QrTrackingService {
   // approves it" -- shown unconditionally on every save, not opt-in).
   // A Business Owner save has no one else to review it, so it's live
   // immediately -- self-review would just be a pointless extra click.
-  async createPromotion(payload: { token: string; promotion: any; callerRoleId: number }) {
+  async createPromotion(payload: {
+    token: string;
+    promotion: any;
+    callerRoleId: number;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
     const now = new Date().toISOString();
@@ -2834,7 +4242,12 @@ export class QrTrackingService {
     return { success: true, data: this.formatPromotion(data) };
   }
 
-  async updatePromotion(payload: { token: string; promotionId: string; promotion: any; callerRoleId: number }) {
+  async updatePromotion(payload: {
+    token: string;
+    promotionId: string;
+    promotion: any;
+    callerRoleId: number;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
     const now = new Date().toISOString();
@@ -2864,14 +4277,23 @@ export class QrTrackingService {
       .select()
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Promotion not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Promotion not found.',
+      });
     return { success: true, data: this.formatPromotion(data) };
   }
 
   // Business Owner-only (gated in the gateway controller). decision:
   // 'approved' | 'rejected'; reason is stored only when rejecting, same
   // convention as discount review (reviewDiscount).
-  async reviewPromotion(payload: { token: string; promotionId: string; decision: 'approved' | 'rejected'; reason?: string }) {
+  async reviewPromotion(payload: {
+    token: string;
+    promotionId: string;
+    decision: 'approved' | 'rejected';
+    reason?: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
 
@@ -2880,7 +4302,8 @@ export class QrTrackingService {
       .from('promotions')
       .update({
         approval_status: payload.decision,
-        review_reason: payload.decision === 'rejected' ? (payload.reason ?? null) : null,
+        review_reason:
+          payload.decision === 'rejected' ? (payload.reason ?? null) : null,
         decided_by: authUser.id,
         decided_at: new Date().toISOString(),
       })
@@ -2889,23 +4312,40 @@ export class QrTrackingService {
       .select()
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Promotion not found, or not pending review.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Promotion not found, or not pending review.',
+      });
     return { success: true, data: this.formatPromotion(data) };
   }
 
   // GAP FIX: silent-success-on-0-rows (same bug class as deleteCareTask above).
   async deletePromotion(payload: { token: string; promotionId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { data, error } = await client.schema('marketing').from('promotions').delete().eq('promotion_id', payload.promotionId).select().maybeSingle();
+    const { data, error } = await client
+      .schema('marketing')
+      .from('promotions')
+      .delete()
+      .eq('promotion_id', payload.promotionId)
+      .select()
+      .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Promotion not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Promotion not found.',
+      });
     return { success: true };
   }
 
   // Same no-body shape as auth.service.ts's setAccountActive — a promo
   // archive/restore is lower-stakes than inventory's deactivate (no
   // password re-confirm needed here).
-  private async setPromotionActive(payload: { token: string; promotionId: string }, active: boolean) {
+  private async setPromotionActive(
+    payload: { token: string; promotionId: string },
+    active: boolean,
+  ) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const { data, error } = await client
       .schema('marketing')
@@ -2915,8 +4355,16 @@ export class QrTrackingService {
       .select()
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Promotion not found.' });
-    return { success: true, message: active ? 'Promotion restored.' : 'Promotion archived.', data: this.formatPromotion(data) };
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Promotion not found.',
+      });
+    return {
+      success: true,
+      message: active ? 'Promotion restored.' : 'Promotion archived.',
+      data: this.formatPromotion(data),
+    };
   }
 
   archivePromotion(payload: { token: string; promotionId: string }) {
@@ -2939,24 +4387,39 @@ export class QrTrackingService {
   // system.action_log, authorization is enforced entirely by the
   // gateway's @Roles(1, 5) on this route, same as before the move.
   // =====================================
-  async listAuditLog(payload: { page?: string | number; pageSize?: string | number }) {
+  async listAuditLog(payload: {
+    page?: string | number;
+    pageSize?: string | number;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+    const { page, pageSize, from, to } = parsePagination(
+      payload.page,
+      payload.pageSize,
+    );
 
     const { data, error, count } = await adminClient
       .schema('system')
       .from('action_log')
-      .select('log_id, user_id, endpoint, method, status_code, success, source, created_at', { count: 'exact' })
+      .select(
+        'log_id, user_id, endpoint, method, status_code, success, source, created_at',
+        { count: 'exact' },
+      )
       .order('created_at', { ascending: false })
       .order('log_id', { ascending: true }) // unique tiebreaker: same-timestamp entries tie across pages
       .range(from, to);
     if (error) throw new RpcException(error.message);
 
     const rows = data || [];
-    const userIds = [...new Set(rows.map((r: any) => r.user_id).filter(Boolean))];
+    const userIds = [
+      ...new Set(rows.map((r: any) => r.user_id).filter(Boolean)),
+    ];
     let userMap = new Map<string, string>();
     if (userIds.length > 0) {
-      const { data: users, error: usersError } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', userIds);
+      const { data: users, error: usersError } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('user_id, name')
+        .in('user_id', userIds);
       if (usersError) throw new RpcException(usersError.message);
       userMap = new Map((users || []).map((u: any) => [u.user_id, u.name]));
     }
@@ -2972,7 +4435,10 @@ export class QrTrackingService {
       timestamp: r.created_at,
     }));
 
-    return { success: true, ...buildPaginatedResponse(formatted, page, pageSize, count || 0) };
+    return {
+      success: true,
+      ...buildPaginatedResponse(formatted, page, pageSize, count || 0),
+    };
   }
 
   // =====================================
@@ -2985,12 +4451,22 @@ export class QrTrackingService {
   // =====================================
 
   // audience: 'frontdesk' | 'pet_attendant' | 'pet_groomer' | 'owner:<user_id>'
-  async createNotification(payload: { audience: string; title: string; body: string; link?: string | null }) {
+  async createNotification(payload: {
+    audience: string;
+    title: string;
+    body: string;
+    link?: string | null;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
     const { data, error } = await adminClient
       .schema('system')
       .from('notifications')
-      .insert({ audience: payload.audience, title: payload.title, body: payload.body, link: payload.link || null })
+      .insert({
+        audience: payload.audience,
+        title: payload.title,
+        body: payload.body,
+        link: payload.link || null,
+      })
       .select()
       .single();
     if (error) throw new RpcException(error.message);
@@ -3007,12 +4483,23 @@ export class QrTrackingService {
   // access_token} — the gateway never touches the DB directly (same rule
   // Audit Log's move here was for), so specialization is resolved right
   // here, not expected from the caller.
-  private async resolveAudiences(adminClient: any, callerId: string, roleId: number): Promise<string[]> {
+  private async resolveAudiences(
+    adminClient: any,
+    callerId: string,
+    roleId: number,
+  ): Promise<string[]> {
     if (roleId === 4) return [`owner:${callerId}`];
     if (roleId === 2) return ['frontdesk'];
     if (roleId === 3) {
-      const { data: staff } = await adminClient.schema('core').from('users').select('specialization').eq('user_id', callerId).maybeSingle();
-      return [staff?.specialization === 'groomer' ? 'pet_groomer' : 'pet_attendant'];
+      const { data: staff } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('specialization')
+        .eq('user_id', callerId)
+        .maybeSingle();
+      return [
+        staff?.specialization === 'groomer' ? 'pet_groomer' : 'pet_attendant',
+      ];
     }
     // GAP FIX: Manager/Business Owner used to have no personal audience at
     // all (discount-request-created, restock-requested, etc. had nowhere
@@ -3024,14 +4511,28 @@ export class QrTrackingService {
     return [];
   }
 
-  async listNotifications(payload: { callerId: string; roleId: number; unreadOnly?: boolean }) {
+  async listNotifications(payload: {
+    callerId: string;
+    roleId: number;
+    unreadOnly?: boolean;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const audiences = await this.resolveAudiences(adminClient, payload.callerId, payload.roleId);
+    const audiences = await this.resolveAudiences(
+      adminClient,
+      payload.callerId,
+      payload.roleId,
+    );
     if (audiences.length === 0) return { success: true, data: [] };
 
-    let query = adminClient.schema('system').from('notifications').select('*').in('audience', audiences);
+    let query = adminClient
+      .schema('system')
+      .from('notifications')
+      .select('*')
+      .in('audience', audiences);
     if (payload.unreadOnly) query = query.eq('read', false);
-    const { data, error } = await query.order('created_at', { ascending: false }).limit(50);
+    const { data, error } = await query
+      .order('created_at', { ascending: false })
+      .limit(50);
     if (error) throw new RpcException(error.message);
 
     return { success: true, data: data || [] };
@@ -3039,13 +4540,26 @@ export class QrTrackingService {
 
   // Shared per-audience, same as the FE's existing local semantics — one
   // staff member marking it read clears it for the whole role.
-  async markNotificationsRead(payload: { callerId: string; roleId: number; notificationIds?: string[] }) {
+  async markNotificationsRead(payload: {
+    callerId: string;
+    roleId: number;
+    notificationIds?: string[];
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const audiences = await this.resolveAudiences(adminClient, payload.callerId, payload.roleId);
+    const audiences = await this.resolveAudiences(
+      adminClient,
+      payload.callerId,
+      payload.roleId,
+    );
     if (audiences.length === 0) return { success: true };
 
-    let query = adminClient.schema('system').from('notifications').update({ read: true }).in('audience', audiences);
-    if (payload.notificationIds?.length) query = query.in('notification_id', payload.notificationIds);
+    let query = adminClient
+      .schema('system')
+      .from('notifications')
+      .update({ read: true })
+      .in('audience', audiences);
+    if (payload.notificationIds?.length)
+      query = query.in('notification_id', payload.notificationIds);
     const { error } = await query;
     if (error) throw new RpcException(error.message);
 
@@ -3060,9 +4574,14 @@ export class QrTrackingService {
   // (upsert), un-marking just deletes the row.
   // =====================================
 
-  async markSopComplete(payload: { completedBy: string; itemId: string; date?: string }) {
+  async markSopComplete(payload: {
+    completedBy: string;
+    itemId: string;
+    date?: string;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const completionDate = payload.date || new Date().toISOString().slice(0, 10);
+    const completionDate =
+      payload.date || new Date().toISOString().slice(0, 10);
 
     const { data: existing } = await adminClient
       .schema('qr_tracking')
@@ -3076,7 +4595,11 @@ export class QrTrackingService {
     const { data, error } = await adminClient
       .schema('qr_tracking')
       .from('sop_completions')
-      .insert({ item_id: payload.itemId, completion_date: completionDate, completed_by: payload.completedBy })
+      .insert({
+        item_id: payload.itemId,
+        completion_date: completionDate,
+        completed_by: payload.completedBy,
+      })
       .select()
       .single();
     if (error) throw new RpcException(error.message);
@@ -3086,7 +4609,8 @@ export class QrTrackingService {
 
   async unmarkSopComplete(payload: { itemId: string; date?: string }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const completionDate = payload.date || new Date().toISOString().slice(0, 10);
+    const completionDate =
+      payload.date || new Date().toISOString().slice(0, 10);
 
     const { error } = await adminClient
       .schema('qr_tracking')
@@ -3101,7 +4625,8 @@ export class QrTrackingService {
 
   async listSopCompletions(payload: { date?: string }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const completionDate = payload.date || new Date().toISOString().slice(0, 10);
+    const completionDate =
+      payload.date || new Date().toISOString().slice(0, 10);
 
     const { data, error } = await adminClient
       .schema('qr_tracking')
@@ -3132,7 +4657,15 @@ export class QrTrackingService {
     return { success: true, data: data || [] };
   }
 
-  async createMarketingEntry(payload: { createdBy: string; date: string; title: string; platform: string; type: string; status?: string; notes?: string }) {
+  async createMarketingEntry(payload: {
+    createdBy: string;
+    date: string;
+    title: string;
+    platform: string;
+    type: string;
+    status?: string;
+    notes?: string;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
     const { data, error } = await adminClient
       .schema('marketing')
@@ -3152,9 +4685,19 @@ export class QrTrackingService {
     return { success: true, data };
   }
 
-  async updateMarketingEntry(payload: { entryId: string; date?: string; title?: string; platform?: string; type?: string; status?: string; notes?: string }) {
+  async updateMarketingEntry(payload: {
+    entryId: string;
+    date?: string;
+    title?: string;
+    platform?: string;
+    type?: string;
+    status?: string;
+    notes?: string;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const updateData: Record<string, any> = { updated_at: new Date().toISOString() };
+    const updateData: Record<string, any> = {
+      updated_at: new Date().toISOString(),
+    };
     if (payload.date !== undefined) updateData.entry_date = payload.date;
     if (payload.title !== undefined) updateData.title = payload.title;
     if (payload.platform !== undefined) updateData.platform = payload.platform;
@@ -3170,16 +4713,30 @@ export class QrTrackingService {
       .select()
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Calendar entry not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Calendar entry not found.',
+      });
     return { success: true, data };
   }
 
   // GAP FIX: silent-success-on-0-rows (same bug class as deleteCareTask above).
   async deleteMarketingEntry(payload: { entryId: string }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data, error } = await adminClient.schema('marketing').from('content_calendar').delete().eq('entry_id', payload.entryId).select().maybeSingle();
+    const { data, error } = await adminClient
+      .schema('marketing')
+      .from('content_calendar')
+      .delete()
+      .eq('entry_id', payload.entryId)
+      .select()
+      .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Calendar entry not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Calendar entry not found.',
+      });
     return { success: true };
   }
 
@@ -3193,19 +4750,31 @@ export class QrTrackingService {
   // the FE's own comment gives).
   // =====================================
 
-  async recordWeighIn(payload: { recordedBy: string; petId: string; weightKg: number }) {
+  async recordWeighIn(payload: {
+    recordedBy: string;
+    petId: string;
+    weightKg: number;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
     const { data, error } = await adminClient
       .schema('qr_tracking')
       .from('pet_weigh_ins')
-      .insert({ pet_id: payload.petId, weight_kg: payload.weightKg, recorded_by: payload.recordedBy })
+      .insert({
+        pet_id: payload.petId,
+        weight_kg: payload.weightKg,
+        recorded_by: payload.recordedBy,
+      })
       .select()
       .single();
     if (error) throw new RpcException(error.message);
     return { success: true, data };
   }
 
-  async getLatestWeighIn(payload: { petId: string; callerId?: string; roleId?: number }) {
+  async getLatestWeighIn(payload: {
+    petId: string;
+    callerId?: string;
+    roleId?: number;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
     // GAP FIX: this used to 403 for the Pet Owner even on their own pet
     // (role 4 wasn't in the gateway's @Roles at all) — confirmed live by
@@ -3213,9 +4782,17 @@ export class QrTrackingService {
     // ownership check, so any Pet Owner could pass any pet_id and read
     // another owner's pet's data. Same check as setFeedingInstructions.
     if (payload.roleId === 4) {
-      const { data: pet } = await adminClient.schema('core').from('pets').select('owner_id').eq('pet_id', payload.petId).maybeSingle();
+      const { data: pet } = await adminClient
+        .schema('core')
+        .from('pets')
+        .select('owner_id')
+        .eq('pet_id', payload.petId)
+        .maybeSingle();
       if (pet?.owner_id !== payload.callerId) {
-        throw new RpcException({ statusCode: 403, message: 'You can only view your own pet\'s weigh-in.' });
+        throw new RpcException({
+          statusCode: 403,
+          message: "You can only view your own pet's weigh-in.",
+        });
       }
     }
     const { data, error } = await adminClient
@@ -3232,16 +4809,31 @@ export class QrTrackingService {
 
   // Upsert on pet_id — one active set of instructions, replaced on
   // re-entry (same as waivers), not a growing history.
-  async setFeedingInstructions(payload: { recordedBy: string; roleId: number; petId: string; foodName?: string; gramsPerMeal?: number; mealsPerDay?: number }) {
+  async setFeedingInstructions(payload: {
+    recordedBy: string;
+    roleId: number;
+    petId: string;
+    foodName?: string;
+    gramsPerMeal?: number;
+    mealsPerDay?: number;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
 
     // Either staff (Attendant/Groomer) records it, or the Pet Owner sets
     // it themselves for their own pet — verified server-side, same
     // pattern as every other on-behalf-of check this session.
     if (payload.roleId === 4) {
-      const { data: pet } = await adminClient.schema('core').from('pets').select('owner_id').eq('pet_id', payload.petId).maybeSingle();
+      const { data: pet } = await adminClient
+        .schema('core')
+        .from('pets')
+        .select('owner_id')
+        .eq('pet_id', payload.petId)
+        .maybeSingle();
       if (pet?.owner_id !== payload.recordedBy) {
-        throw new RpcException({ statusCode: 403, message: 'You can only set feeding instructions for your own pet.' });
+        throw new RpcException({
+          statusCode: 403,
+          message: 'You can only set feeding instructions for your own pet.',
+        });
       }
     }
 
@@ -3253,27 +4845,60 @@ export class QrTrackingService {
       recorded_at: new Date().toISOString(),
     };
 
-    const { data: existing } = await adminClient.schema('qr_tracking').from('pet_feeding_instructions').select('instruction_id').eq('pet_id', payload.petId).maybeSingle();
+    const { data: existing } = await adminClient
+      .schema('qr_tracking')
+      .from('pet_feeding_instructions')
+      .select('instruction_id')
+      .eq('pet_id', payload.petId)
+      .maybeSingle();
     const { data, error } = existing
-      ? await adminClient.schema('qr_tracking').from('pet_feeding_instructions').update(row).eq('instruction_id', existing.instruction_id).select().single()
-      : await adminClient.schema('qr_tracking').from('pet_feeding_instructions').insert({ ...row, pet_id: payload.petId }).select().single();
+      ? await adminClient
+          .schema('qr_tracking')
+          .from('pet_feeding_instructions')
+          .update(row)
+          .eq('instruction_id', existing.instruction_id)
+          .select()
+          .single()
+      : await adminClient
+          .schema('qr_tracking')
+          .from('pet_feeding_instructions')
+          .insert({ ...row, pet_id: payload.petId })
+          .select()
+          .single();
     if (error) throw new RpcException(error.message);
     return { success: true, data };
   }
 
-  async getFeedingInstructions(payload: { petId: string; callerId?: string; roleId?: number }) {
+  async getFeedingInstructions(payload: {
+    petId: string;
+    callerId?: string;
+    roleId?: number;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
     // GAP FIX: this read had no ownership check at all despite role 4
     // already being allowed at the gateway — any Pet Owner could pass any
     // pet_id and read another owner's pet's feeding instructions. Same
     // check setFeedingInstructions already does on write.
     if (payload.roleId === 4) {
-      const { data: pet } = await adminClient.schema('core').from('pets').select('owner_id').eq('pet_id', payload.petId).maybeSingle();
+      const { data: pet } = await adminClient
+        .schema('core')
+        .from('pets')
+        .select('owner_id')
+        .eq('pet_id', payload.petId)
+        .maybeSingle();
       if (pet?.owner_id !== payload.callerId) {
-        throw new RpcException({ statusCode: 403, message: 'You can only view your own pet\'s feeding instructions.' });
+        throw new RpcException({
+          statusCode: 403,
+          message: "You can only view your own pet's feeding instructions.",
+        });
       }
     }
-    const { data, error } = await adminClient.schema('qr_tracking').from('pet_feeding_instructions').select('*').eq('pet_id', payload.petId).maybeSingle();
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('pet_feeding_instructions')
+      .select('*')
+      .eq('pet_id', payload.petId)
+      .maybeSingle();
     if (error) throw new RpcException(error.message);
     return { success: true, data: data || null };
   }
@@ -3285,7 +4910,15 @@ export class QrTrackingService {
   // — the gateway orchestration pattern is only for cross-service calls;
   // this stays inside qr-tracking since both the supply data and the
   // notification logic live here already.
-  async setFoodSupply(payload: { recordedBy: string; petId: string; petName?: string; ownerName?: string; foodName?: string; foodLeftGrams: number; gramsPerDay?: number }) {
+  async setFoodSupply(payload: {
+    recordedBy: string;
+    petId: string;
+    petName?: string;
+    ownerName?: string;
+    foodName?: string;
+    foodLeftGrams: number;
+    gramsPerDay?: number;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
     const row = {
       food_name: payload.foodName || null,
@@ -3297,19 +4930,42 @@ export class QrTrackingService {
       customer_notified_by: null,
     };
 
-    const { data: existing } = await adminClient.schema('qr_tracking').from('pet_food_supply').select('supply_id').eq('pet_id', payload.petId).maybeSingle();
+    const { data: existing } = await adminClient
+      .schema('qr_tracking')
+      .from('pet_food_supply')
+      .select('supply_id')
+      .eq('pet_id', payload.petId)
+      .maybeSingle();
     const { data, error } = existing
-      ? await adminClient.schema('qr_tracking').from('pet_food_supply').update(row).eq('supply_id', existing.supply_id).select().single()
-      : await adminClient.schema('qr_tracking').from('pet_food_supply').insert({ ...row, pet_id: payload.petId }).select().single();
+      ? await adminClient
+          .schema('qr_tracking')
+          .from('pet_food_supply')
+          .update(row)
+          .eq('supply_id', existing.supply_id)
+          .select()
+          .single()
+      : await adminClient
+          .schema('qr_tracking')
+          .from('pet_food_supply')
+          .insert({ ...row, pet_id: payload.petId })
+          .select()
+          .single();
     if (error) throw new RpcException(error.message);
 
     const FOOD_ALERT_DAYS = 2;
     if (payload.gramsPerDay) {
       const daysLeft = payload.foodLeftGrams / payload.gramsPerDay;
       if (daysLeft <= FOOD_ALERT_DAYS) {
-        const { data: pet } = await adminClient.schema('core').from('pets').select('owner_id, name').eq('pet_id', payload.petId).maybeSingle();
+        const { data: pet } = await adminClient
+          .schema('core')
+          .from('pets')
+          .select('owner_id, name')
+          .eq('pet_id', payload.petId)
+          .maybeSingle();
         const petName = pet?.name || payload.petName || 'This pet';
-        const ownerLabel = payload.ownerName ? ` from ${payload.ownerName}` : '';
+        const ownerLabel = payload.ownerName
+          ? ` from ${payload.ownerName}`
+          : '';
         await this.createNotification({
           audience: 'frontdesk',
           title: 'Pet food running low',
@@ -3329,19 +4985,36 @@ export class QrTrackingService {
     return { success: true, data };
   }
 
-  async getFoodSupply(payload: { petId: string; callerId?: string; roleId?: number }) {
+  async getFoodSupply(payload: {
+    petId: string;
+    callerId?: string;
+    roleId?: number;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
     // GAP FIX: same as getLatestWeighIn/getFeedingInstructions above —
     // role 4 wasn't allowed at the gateway at all (confirmed live 403 for
     // the Pet Owner on their own pet), and even once allowed, this read
     // had no ownership check of its own.
     if (payload.roleId === 4) {
-      const { data: pet } = await adminClient.schema('core').from('pets').select('owner_id').eq('pet_id', payload.petId).maybeSingle();
+      const { data: pet } = await adminClient
+        .schema('core')
+        .from('pets')
+        .select('owner_id')
+        .eq('pet_id', payload.petId)
+        .maybeSingle();
       if (pet?.owner_id !== payload.callerId) {
-        throw new RpcException({ statusCode: 403, message: 'You can only view your own pet\'s food supply.' });
+        throw new RpcException({
+          statusCode: 403,
+          message: "You can only view your own pet's food supply.",
+        });
       }
     }
-    const { data, error } = await adminClient.schema('qr_tracking').from('pet_food_supply').select('*').eq('pet_id', payload.petId).maybeSingle();
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('pet_food_supply')
+      .select('*')
+      .eq('pet_id', payload.petId)
+      .maybeSingle();
     if (error) throw new RpcException(error.message);
     return { success: true, data: data || null };
   }
@@ -3351,12 +5024,19 @@ export class QrTrackingService {
     const { data, error } = await adminClient
       .schema('qr_tracking')
       .from('pet_food_supply')
-      .update({ customer_notified_at: new Date().toISOString(), customer_notified_by: payload.notifiedBy })
+      .update({
+        customer_notified_at: new Date().toISOString(),
+        customer_notified_by: payload.notifiedBy,
+      })
       .eq('pet_id', payload.petId)
       .select()
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'No food supply record for this pet.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'No food supply record for this pet.',
+      });
     return { success: true, data };
   }
 
@@ -3364,12 +5044,19 @@ export class QrTrackingService {
   // under the threshold, same FOOD_ALERT_DAYS as above.
   async getFoodAlerts() {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data, error } = await adminClient.schema('qr_tracking').from('pet_food_supply').select('*').not('grams_per_day', 'is', null);
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('pet_food_supply')
+      .select('*')
+      .not('grams_per_day', 'is', null);
     if (error) throw new RpcException(error.message);
 
     const FOOD_ALERT_DAYS = 2;
     const alerts = (data || [])
-      .map((r: any) => ({ ...r, days_left: r.grams_per_day ? r.food_left_grams / r.grams_per_day : null }))
+      .map((r: any) => ({
+        ...r,
+        days_left: r.grams_per_day ? r.food_left_grams / r.grams_per_day : null,
+      }))
       .filter((r: any) => r.days_left != null && r.days_left <= FOOD_ALERT_DAYS)
       .sort((a: any, b: any) => a.days_left - b.days_left);
 
@@ -3385,14 +5072,15 @@ export class QrTrackingService {
   // convention.
   // =====================================
 
-  private static readonly SERVICE_TYPE_NAMES_FOR_STAFF: Record<number, string> = {
-    1: 'grooming',
-    2: 'boarding',
-    3: 'daycare',
-    4: 'training',
-    5: 'vet_consultations',
-    6: 'essentials',
-  };
+  private static readonly SERVICE_TYPE_NAMES_FOR_STAFF: Record<number, string> =
+    {
+      1: 'grooming',
+      2: 'boarding',
+      3: 'daycare',
+      4: 'training',
+      5: 'vet_consultations',
+      6: 'essentials',
+    };
 
   // Minutes of leeway after the scheduled shift_start before a clock-in
   // counts as 'late' — business decision, confirmed this session.
@@ -3420,11 +5108,17 @@ export class QrTrackingService {
     const client = SupabaseFactory.createUserClient(payload.token);
     const CHUNK_SIZE = 150;
     const chunks: string[][] = [];
-    for (let i = 0; i < payload.staffIds.length; i += CHUNK_SIZE) chunks.push(payload.staffIds.slice(i, i + CHUNK_SIZE));
+    for (let i = 0; i < payload.staffIds.length; i += CHUNK_SIZE)
+      chunks.push(payload.staffIds.slice(i, i + CHUNK_SIZE));
 
     const results = await Promise.all(
       chunks.map((chunk) =>
-        client.schema('staff').from('shift_schedule').select('*').in('staff_id', chunk).order('day_of_week', { ascending: true }),
+        client
+          .schema('staff')
+          .from('shift_schedule')
+          .select('*')
+          .in('staff_id', chunk)
+          .order('day_of_week', { ascending: true }),
       ),
     );
     const rows: any[] = [];
@@ -3442,7 +5136,16 @@ export class QrTrackingService {
     return { success: true, data };
   }
 
-  async setStaffSchedule(payload: { token: string; staffId: string; schedule: { day_of_week: number; shift_start?: string; shift_end?: string; is_day_off?: boolean } }) {
+  async setStaffSchedule(payload: {
+    token: string;
+    staffId: string;
+    schedule: {
+      day_of_week: number;
+      shift_start?: string;
+      shift_end?: string;
+      is_day_off?: boolean;
+    };
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
     const body = payload.schedule;
@@ -3454,8 +5157,8 @@ export class QrTrackingService {
         {
           staff_id: payload.staffId,
           day_of_week: body.day_of_week,
-          shift_start: body.is_day_off ? null : body.shift_start ?? null,
-          shift_end: body.is_day_off ? null : body.shift_end ?? null,
+          shift_start: body.is_day_off ? null : (body.shift_start ?? null),
+          shift_end: body.is_day_off ? null : (body.shift_end ?? null),
           is_day_off: body.is_day_off ?? false,
           updated_by: authUser.id,
           updated_at: new Date().toISOString(),
@@ -3469,7 +5172,9 @@ export class QrTrackingService {
   }
 
   private async resolveMarkedByNames(rows: any[]) {
-    const markerIds = [...new Set(rows.map((r: any) => r.marked_by).filter(Boolean))];
+    const markerIds = [
+      ...new Set(rows.map((r: any) => r.marked_by).filter(Boolean)),
+    ];
     if (markerIds.length === 0) return new Map<string, string>();
     // Admin client: a Front Desk record resolving a Manager's name (or
     // vice versa) is a cross-user read, which core.users RLS silently
@@ -3477,7 +5182,11 @@ export class QrTrackingService {
     // to listCareCompletions/getBelongings/booking.service.ts earlier
     // this session.
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data: markers, error } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', markerIds);
+    const { data: markers, error } = await adminClient
+      .schema('core')
+      .from('users')
+      .select('user_id, name')
+      .in('user_id', markerIds);
     if (error) throw new RpcException(error.message);
     return new Map((markers || []).map((m: any) => [m.user_id, m.name]));
   }
@@ -3496,7 +5205,10 @@ export class QrTrackingService {
     const markerMap = await this.resolveMarkedByNames(rows);
     return {
       success: true,
-      data: rows.map((r: any) => ({ ...r, marked_by: r.marked_by ? markerMap.get(r.marked_by) || 'Unknown' : null })),
+      data: rows.map((r: any) => ({
+        ...r,
+        marked_by: r.marked_by ? markerMap.get(r.marked_by) || 'Unknown' : null,
+      })),
     };
   }
 
@@ -3506,10 +5218,18 @@ export class QrTrackingService {
     const client = SupabaseFactory.createUserClient(payload.token);
     const CHUNK_SIZE = 150;
     const chunks: string[][] = [];
-    for (let i = 0; i < payload.staffIds.length; i += CHUNK_SIZE) chunks.push(payload.staffIds.slice(i, i + CHUNK_SIZE));
+    for (let i = 0; i < payload.staffIds.length; i += CHUNK_SIZE)
+      chunks.push(payload.staffIds.slice(i, i + CHUNK_SIZE));
 
     const results = await Promise.all(
-      chunks.map((chunk) => client.schema('staff').from('attendance').select('*').in('staff_id', chunk).order('date', { ascending: false })),
+      chunks.map((chunk) =>
+        client
+          .schema('staff')
+          .from('attendance')
+          .select('*')
+          .in('staff_id', chunk)
+          .order('date', { ascending: false }),
+      ),
     );
     const rows: any[] = [];
     for (const { data, error } of results) {
@@ -3522,7 +5242,10 @@ export class QrTrackingService {
     for (const staffId of payload.staffIds) data[staffId] = [];
     for (const r of rows) {
       const bucket = data[r.staff_id] ?? (data[r.staff_id] = []);
-      bucket.push({ ...r, marked_by: r.marked_by ? markerMap.get(r.marked_by) || 'Unknown' : null });
+      bucket.push({
+        ...r,
+        marked_by: r.marked_by ? markerMap.get(r.marked_by) || 'Unknown' : null,
+      });
     }
     return { success: true, data };
   }
@@ -3541,7 +5264,11 @@ export class QrTrackingService {
       .eq('date', today)
       .maybeSingle();
     if (existingError) throw new RpcException(existingError.message);
-    if (existing) throw new RpcException({ statusCode: 409, message: 'Already clocked in today.' });
+    if (existing)
+      throw new RpcException({
+        statusCode: 409,
+        message: 'Already clocked in today.',
+      });
 
     const dayOfWeek = now.getDay(); // 0=Sun..6=Sat, same convention as facility.care_tasks.weekdays
     const { data: schedule } = await client
@@ -3557,14 +5284,21 @@ export class QrTrackingService {
       const [h, m] = schedule.shift_start.split(':').map(Number);
       const scheduledStart = new Date(now);
       scheduledStart.setHours(h, m, 0, 0);
-      const graceDeadline = new Date(scheduledStart.getTime() + QrTrackingService.LATE_GRACE_MINUTES * 60000);
+      const graceDeadline = new Date(
+        scheduledStart.getTime() + QrTrackingService.LATE_GRACE_MINUTES * 60000,
+      );
       if (now > graceDeadline) status = 'late';
     }
 
     const { data, error } = await client
       .schema('staff')
       .from('attendance')
-      .insert({ staff_id: authUser.id, date: today, clock_in: now.toISOString(), status })
+      .insert({
+        staff_id: authUser.id,
+        date: today,
+        clock_in: now.toISOString(),
+        status,
+      })
       .select()
       .single();
     if (error) throw new RpcException(error.message);
@@ -3584,13 +5318,24 @@ export class QrTrackingService {
       .eq('date', today)
       .maybeSingle();
     if (fetchError) throw new RpcException(fetchError.message);
-    if (!todayRow) throw new RpcException({ statusCode: 404, message: 'No clock-in record for today.' });
-    if (todayRow.clock_out) throw new RpcException({ statusCode: 409, message: 'Already clocked out today.' });
+    if (!todayRow)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'No clock-in record for today.',
+      });
+    if (todayRow.clock_out)
+      throw new RpcException({
+        statusCode: 409,
+        message: 'Already clocked out today.',
+      });
 
     const { data, error } = await client
       .schema('staff')
       .from('attendance')
-      .update({ clock_out: new Date().toISOString(), updated_at: new Date().toISOString() })
+      .update({
+        clock_out: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
       .eq('attendance_id', todayRow.attendance_id)
       .select()
       .single();
@@ -3598,7 +5343,16 @@ export class QrTrackingService {
     return { success: true, data };
   }
 
-  async markAttendance(payload: { token: string; staffId: string; mark: { date: string; status: string; clock_in?: string; clock_out?: string } }) {
+  async markAttendance(payload: {
+    token: string;
+    staffId: string;
+    mark: {
+      date: string;
+      status: string;
+      clock_in?: string;
+      clock_out?: string;
+    };
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
     const body = payload.mark;
@@ -3644,17 +5398,41 @@ export class QrTrackingService {
 
     const rows = bookings || [];
     const petIds = [...new Set(rows.map((b: any) => b.pet_id).filter(Boolean))];
-    const ownerIds = [...new Set(rows.map((b: any) => b.owner_id).filter(Boolean))];
+    const ownerIds = [
+      ...new Set(rows.map((b: any) => b.owner_id).filter(Boolean)),
+    ];
 
-    const [{ data: pets, error: petsError }, { data: owners, error: ownersError }] = await Promise.all([
-      client.schema('core').from('pets').select('pet_id, name').in('pet_id', petIds.length ? petIds : ['00000000-0000-0000-0000-000000000000']),
-      client.schema('core').from('users').select('user_id, name, contact_number').in('user_id', ownerIds.length ? ownerIds : ['00000000-0000-0000-0000-000000000000']),
+    const [
+      { data: pets, error: petsError },
+      { data: owners, error: ownersError },
+    ] = await Promise.all([
+      client
+        .schema('core')
+        .from('pets')
+        .select('pet_id, name')
+        .in(
+          'pet_id',
+          petIds.length ? petIds : ['00000000-0000-0000-0000-000000000000'],
+        ),
+      client
+        .schema('core')
+        .from('users')
+        .select('user_id, name, contact_number')
+        .in(
+          'user_id',
+          ownerIds.length ? ownerIds : ['00000000-0000-0000-0000-000000000000'],
+        ),
     ]);
     if (petsError) throw new RpcException(petsError.message);
     if (ownersError) throw new RpcException(ownersError.message);
 
     const petMap = new Map((pets || []).map((p: any) => [p.pet_id, p.name]));
-    const ownerMap = new Map((owners || []).map((o: any) => [o.user_id, { name: o.name, contact_number: o.contact_number }]));
+    const ownerMap = new Map(
+      (owners || []).map((o: any) => [
+        o.user_id,
+        { name: o.name, contact_number: o.contact_number },
+      ]),
+    );
 
     return {
       success: true,
@@ -3666,7 +5444,9 @@ export class QrTrackingService {
           pet_name: petMap.get(b.pet_id) || 'Unknown Pet',
           owner_name: owner?.name || 'Unknown Owner',
           owner_contact_number: owner?.contact_number || null,
-          service: QrTrackingService.SERVICE_TYPE_NAMES_FOR_STAFF[b.service_type_id] || String(b.service_type_id),
+          service:
+            QrTrackingService.SERVICE_TYPE_NAMES_FOR_STAFF[b.service_type_id] ||
+            String(b.service_type_id),
         };
       }),
     };
@@ -3703,10 +5483,16 @@ export class QrTrackingService {
       .in('status', ['checked_in', 'under_care']);
 
     // Same average-rating computation as getExecutiveDashboard's avgRating.
-    const { data: allRatings } = await adminClient.schema('qr_tracking').from('feedback').select('rating');
+    const { data: allRatings } = await adminClient
+      .schema('qr_tracking')
+      .from('feedback')
+      .select('rating');
     let averageRating = 0;
     if (allRatings && allRatings.length > 0) {
-      const sum = allRatings.reduce((acc: number, r: any) => acc + (Number(r.rating) || 0), 0);
+      const sum = allRatings.reduce(
+        (acc: number, r: any) => acc + (Number(r.rating) || 0),
+        0,
+      );
       averageRating = sum / allRatings.length;
     }
 
@@ -3725,16 +5511,26 @@ export class QrTrackingService {
       .order('created_at', { ascending: false })
       .limit(30);
 
-    const rows = (feedbackRows || []).filter((f: any) => f.comments && String(f.comments).trim().length > 0).slice(0, 6);
-    const ownerIds = [...new Set(rows.map((f: any) => f.owner_id).filter(Boolean))];
+    const rows = (feedbackRows || [])
+      .filter((f: any) => f.comments && String(f.comments).trim().length > 0)
+      .slice(0, 6);
+    const ownerIds = [
+      ...new Set(rows.map((f: any) => f.owner_id).filter(Boolean)),
+    ];
     let ownerMap = new Map<string, string>();
     if (ownerIds.length > 0) {
-      const { data: owners } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', ownerIds);
+      const { data: owners } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('user_id, name')
+        .in('user_id', ownerIds);
       ownerMap = new Map((owners || []).map((o: any) => [o.user_id, o.name]));
     }
 
     const testimonials = rows.map((f: any) => ({
-      name: this.firstNameLastInitial(ownerMap.get(f.owner_id) || 'Pawsitive Customer'),
+      name: this.firstNameLastInitial(
+        ownerMap.get(f.owner_id) || 'Pawsitive Customer',
+      ),
       stars: f.rating,
       text: f.comments,
     }));
@@ -3757,21 +5553,47 @@ export class QrTrackingService {
 
   async getBusinessSettings() {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data, error } = await adminClient.schema('core').from('business_settings').select('*').limit(1).maybeSingle();
+    const { data, error } = await adminClient
+      .schema('core')
+      .from('business_settings')
+      .select('*')
+      .limit(1)
+      .maybeSingle();
     if (error) throw new RpcException(error.message);
     return { success: true, data: data || null };
   }
 
-  async updateBusinessSettings(payload: { updatedBy: string } & Record<string, any>) {
+  async updateBusinessSettings(
+    payload: { updatedBy: string } & Record<string, any>,
+  ) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data: existing, error: fetchError } = await adminClient.schema('core').from('business_settings').select('business_id').limit(1).maybeSingle();
+    const { data: existing, error: fetchError } = await adminClient
+      .schema('core')
+      .from('business_settings')
+      .select('business_id')
+      .limit(1)
+      .maybeSingle();
     if (fetchError) throw new RpcException(fetchError.message);
-    if (!existing) throw new RpcException({ statusCode: 404, message: 'Business settings row not found.' });
+    if (!existing)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Business settings row not found.',
+      });
 
     const { updatedBy, ...rest } = payload;
-    const updateData: Record<string, any> = { ...rest, updated_by: updatedBy, updated_at: new Date().toISOString() };
+    const updateData: Record<string, any> = {
+      ...rest,
+      updated_by: updatedBy,
+      updated_at: new Date().toISOString(),
+    };
 
-    const { data, error } = await adminClient.schema('core').from('business_settings').update(updateData).eq('business_id', existing.business_id).select().single();
+    const { data, error } = await adminClient
+      .schema('core')
+      .from('business_settings')
+      .update(updateData)
+      .eq('business_id', existing.business_id)
+      .select()
+      .single();
     if (error) throw new RpcException(error.message);
     return { success: true, data };
   }

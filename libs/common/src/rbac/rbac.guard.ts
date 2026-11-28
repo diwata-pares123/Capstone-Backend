@@ -1,5 +1,11 @@
 // apps/api/src/common/guards/rbac/rbac.guard.ts
-import { Injectable, CanActivate, ExecutionContext, UnauthorizedException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  UnauthorizedException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { SupabaseFactory, verifySupabaseUser } from '../supabase.factory';
 import { ROLES_KEY } from '../roles/roles.decorator';
@@ -9,10 +15,10 @@ export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const requiredRoles = this.reflector.getAllAndOverride<number[]>(ROLES_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+    const requiredRoles = this.reflector.getAllAndOverride<number[]>(
+      ROLES_KEY,
+      [context.getHandler(), context.getClass()],
+    );
 
     const request = context.switchToHttp().getRequest();
     const token = request.headers.authorization?.split(' ')[1];
@@ -28,17 +34,19 @@ export class RolesGuard implements CanActivate {
       .eq('user_id', user.id)
       .single();
 
-    if (dbError || !userData) throw new UnauthorizedException('User profile not found');
+    if (dbError || !userData)
+      throw new UnauthorizedException('User profile not found');
     // GAP FIX: deactivating an account (auth.service.ts setAccountActive)
     // did nothing without this — a deactivated user's existing token kept
     // working on every protected route. Zero regression risk: every
     // existing account already has is_active defaulting to true.
-    if (userData.is_active === false) throw new UnauthorizedException('This account has been deactivated.');
+    if (userData.is_active === false)
+      throw new UnauthorizedException('This account has been deactivated.');
 
     request.user = {
-      user_id: user.id, 
+      user_id: user.id,
       role_id: userData.role_id,
-      access_token: token 
+      access_token: token,
     };
 
     if (!requiredRoles) return true;

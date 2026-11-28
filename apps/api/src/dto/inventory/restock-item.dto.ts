@@ -12,7 +12,11 @@ export class RestockItemDto {
   quantity_added!: number;
 
   // GAP FIX: replaces the old frontend-only PIN — see register-product.dto.ts.
-  @ApiProperty({ example: 'MyAccountPassword123!', description: "The caller's own account password, re-verified before this mutation runs." })
+  @ApiProperty({
+    example: 'MyAccountPassword123!',
+    description:
+      "The caller's own account password, re-verified before this mutation runs.",
+  })
   @IsString()
   @IsNotEmpty()
   confirm_password!: string;

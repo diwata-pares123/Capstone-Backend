@@ -1,4 +1,10 @@
-import { api, authHeader, loadSharedAccount, deactivateTestItem, TestAccount } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  loadSharedAccount,
+  deactivateTestItem,
+} from './helpers/test-client';
 
 // Covers the new in-memory, TTL-only caching on GET /shop/products (see
 // apps/api/src/api.module.ts and shop.controller.ts) — the only cached
@@ -22,7 +28,9 @@ describe('Public catalog caching', () => {
 
     // Populates the cache for this exact query string — the item doesn't
     // exist yet, so this is correctly empty.
-    const before = await api.get('/shop/products', { params: { search: searchTerm } });
+    const before = await api.get('/shop/products', {
+      params: { search: searchTerm },
+    });
     expect(before.status).toBe(200);
     expect(before.data.pagination.total).toBe(0);
 
@@ -30,7 +38,14 @@ describe('Public catalog caching', () => {
     const barcode = `cache-test-${Date.now()}`;
     const register = await api.post(
       '/inventory',
-      { barcode, item_name: `${searchTerm} Item`, category: 'consumables', stock_quantity: 5, unit_price: 10, confirm_password: bo.password },
+      {
+        barcode,
+        item_name: `${searchTerm} Item`,
+        category: 'consumables',
+        stock_quantity: 5,
+        unit_price: 10,
+        confirm_password: bo.password,
+      },
       { headers: authHeader(bo.accessToken) },
     );
     expect(register.status).toBe(201);
@@ -38,7 +53,9 @@ describe('Public catalog caching', () => {
     // Same exact query string, queried again immediately — if this were
     // hitting the database fresh, it would now show total: 1. Getting 0
     // back proves the response came from the cache, not a live query.
-    const after = await api.get('/shop/products', { params: { search: searchTerm } });
+    const after = await api.get('/shop/products', {
+      params: { search: searchTerm },
+    });
     expect(after.status).toBe(200);
     expect(after.data.pagination.total).toBe(0);
 
@@ -53,8 +70,12 @@ describe('Public catalog caching', () => {
     // page 2 are genuinely different data. If both query strings shared one
     // cache entry (keyed wrong, e.g. ignoring the query string), page 2
     // would incorrectly come back identical to page 1.
-    const page1 = await api.get('/shop/products', { params: { page: 1, page_size: 5 } });
-    const page2 = await api.get('/shop/products', { params: { page: 2, page_size: 5 } });
+    const page1 = await api.get('/shop/products', {
+      params: { page: 1, page_size: 5 },
+    });
+    const page2 = await api.get('/shop/products', {
+      params: { page: 2, page_size: 5 },
+    });
     expect(page1.status).toBe(200);
     expect(page2.status).toBe(200);
     const page1Ids = page1.data.data.map((i: any) => i.item_id);

@@ -1,10 +1,30 @@
-import { Controller, Post, Patch, Delete, Get, Param, Body, UseGuards, Request, Inject } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Patch,
+  Delete,
+  Get,
+  Param,
+  Body,
+  UseGuards,
+  Request,
+  Inject,
+} from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiResponse,
+  ApiBearerAuth,
+} from '@nestjs/swagger';
 import { RolesGuard, Roles } from '@app/common';
 import { MarketingEntryDto } from './dto/marketing/marketing-entry.dto';
 import { UpdateMarketingEntryDto } from './dto/marketing/update-marketing-entry.dto';
-import { ListMarketingCalendarResponseDto, SaveMarketingEntryResponseDto, DeleteMarketingEntryResponseDto } from './dto/marketing/marketing-responses.dto';
+import {
+  ListMarketingCalendarResponseDto,
+  SaveMarketingEntryResponseDto,
+  DeleteMarketingEntryResponseDto,
+} from './dto/marketing/marketing-responses.dto';
 
 // Thin proxy to the QR Tracking microservice, same "ownerless feature"
 // pattern as Promotions — same marketing schema, this is a content
@@ -30,16 +50,28 @@ export class MarketingGatewayController {
   @Roles(5) // Manager only — Business Owner is read-only
   @ApiOperation({ summary: 'Add a content calendar entry' })
   @ApiResponse({ status: 201, type: SaveMarketingEntryResponseDto })
-  async createMarketingEntry(@Request() req: any, @Body() body: MarketingEntryDto) {
-    return this.qrClient.send({ cmd: 'create_marketing_entry' }, { createdBy: req.user.user_id, ...body });
+  async createMarketingEntry(
+    @Request() req: any,
+    @Body() body: MarketingEntryDto,
+  ) {
+    return this.qrClient.send(
+      { cmd: 'create_marketing_entry' },
+      { createdBy: req.user.user_id, ...body },
+    );
   }
 
   @Patch(':entry_id')
   @Roles(5)
   @ApiOperation({ summary: 'Update a content calendar entry' })
   @ApiResponse({ status: 200, type: SaveMarketingEntryResponseDto })
-  async updateMarketingEntry(@Param('entry_id') entryId: string, @Body() body: UpdateMarketingEntryDto) {
-    return this.qrClient.send({ cmd: 'update_marketing_entry' }, { entryId, ...body });
+  async updateMarketingEntry(
+    @Param('entry_id') entryId: string,
+    @Body() body: UpdateMarketingEntryDto,
+  ) {
+    return this.qrClient.send(
+      { cmd: 'update_marketing_entry' },
+      { entryId, ...body },
+    );
   }
 
   @Delete(':entry_id')

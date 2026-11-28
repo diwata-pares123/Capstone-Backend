@@ -1,4 +1,9 @@
-import { Injectable, CanActivate, ExecutionContext, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  BadRequestException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { REQUIRES_CONFIRMATION_KEY } from './confirmation.decorator';
 
@@ -13,10 +18,10 @@ export class ConfirmationGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
-    const requiresConfirmation = this.reflector.getAllAndOverride<boolean>(REQUIRES_CONFIRMATION_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+    const requiresConfirmation = this.reflector.getAllAndOverride<boolean>(
+      REQUIRES_CONFIRMATION_KEY,
+      [context.getHandler(), context.getClass()],
+    );
 
     if (!requiresConfirmation) return true;
 
@@ -24,7 +29,8 @@ export class ConfirmationGuard implements CanActivate {
     if (request.body?.confirmed !== true) {
       throw new BadRequestException({
         statusCode: 400,
-        message: 'This action requires explicit confirmation. Include "confirmed": true in the request body to proceed.',
+        message:
+          'This action requires explicit confirmation. Include "confirmed": true in the request body to proceed.',
         error_code: 'CONFIRMATION_REQUIRED',
       });
     }

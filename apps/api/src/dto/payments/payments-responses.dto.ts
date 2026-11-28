@@ -37,7 +37,10 @@ export class GetMyPaymentProofsResponseDto {
 export class PaymentProofQueueItemDto extends MyPaymentProofDto {
   @ApiProperty() owner_id!: string;
   @ApiProperty() customer_name!: string;
-  @ApiPropertyOptional({ description: 'Short-lived signed URL (10 min) to view the screenshot.' }) screenshot_url?: string;
+  @ApiPropertyOptional({
+    description: 'Short-lived signed URL (10 min) to view the screenshot.',
+  })
+  screenshot_url?: string;
   @ApiPropertyOptional() reviewed_by?: string;
 }
 
@@ -49,7 +52,8 @@ export class PaginationMetaDto {
 }
 
 export class GetPaymentProofsResponseDto {
-  @ApiProperty({ type: [PaymentProofQueueItemDto] }) data!: PaymentProofQueueItemDto[];
+  @ApiProperty({ type: [PaymentProofQueueItemDto] })
+  data!: PaymentProofQueueItemDto[];
   @ApiProperty({ type: PaginationMetaDto }) pagination!: PaginationMetaDto;
 }
 

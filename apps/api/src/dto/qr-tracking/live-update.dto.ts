@@ -1,7 +1,24 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsNotEmpty, IsOptional, IsString, IsUUID } from 'class-validator';
+import {
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+} from 'class-validator';
 
-const UPDATE_TYPES = ['Arrival', 'Meal Time', 'Playtime', 'Walk', 'Grooming — Before', 'Grooming — After', 'Rest / Nap', 'Health Check', 'Ready for Pick-up', 'Other'];
+const UPDATE_TYPES = [
+  'Arrival',
+  'Meal Time',
+  'Playtime',
+  'Walk',
+  'Grooming — Before',
+  'Grooming — After',
+  'Rest / Nap',
+  'Health Check',
+  'Ready for Pick-up',
+  'Other',
+];
 
 // Matches LiveUpdatesView.jsx's composer exactly. Image-only (confirmed
 // business decision) — media is a data URL ('data:image/jpeg;base64,...'),
@@ -32,7 +49,10 @@ export class CreateLiveUpdateDto {
   @IsNotEmpty()
   media!: string;
 
-  @ApiProperty({ example: 'image/jpeg', enum: ['image/jpeg', 'image/png', 'image/webp'] })
+  @ApiProperty({
+    example: 'image/jpeg',
+    enum: ['image/jpeg', 'image/png', 'image/webp'],
+  })
   @IsIn(['image/jpeg', 'image/png', 'image/webp'])
   mime!: string;
 }

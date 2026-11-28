@@ -1,4 +1,10 @@
-import { api, authHeader, loadSharedAccount, ROLE, TestAccount } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  loadSharedAccount,
+  ROLE,
+} from './helpers/test-client';
 
 // Closes the 4 endpoints that were previously either untested or only
 // exercised indirectly as test fixtures with no dedicated assertions.
@@ -23,7 +29,10 @@ describe('Remaining endpoint coverage', () => {
       const now = new Date();
       const res = await api.post(
         '/inventory/report/usage',
-        { month: String(now.getMonth() + 1).padStart(2, '0'), year: String(now.getFullYear()) },
+        {
+          month: String(now.getMonth() + 1).padStart(2, '0'),
+          year: String(now.getFullYear()),
+        },
         { headers: authHeader(bo.accessToken) },
       );
       expect(res.status).toBe(201);

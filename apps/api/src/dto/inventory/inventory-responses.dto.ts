@@ -32,8 +32,10 @@ export class DeliverySlipRecordDto {
 // the two fields GET /inventory (staff) includes inline that
 // GET /shop/products (public) deliberately never does.
 export class InventoryRecordDto extends ProductRecordDto {
-  @ApiPropertyOptional({ type: PurchaseRequestRecordDto, nullable: true }) purchase_request?: PurchaseRequestRecordDto | null;
-  @ApiPropertyOptional({ type: DeliverySlipRecordDto, nullable: true }) delivery_slip?: DeliverySlipRecordDto | null;
+  @ApiPropertyOptional({ type: PurchaseRequestRecordDto, nullable: true })
+  purchase_request?: PurchaseRequestRecordDto | null;
+  @ApiPropertyOptional({ type: DeliverySlipRecordDto, nullable: true })
+  delivery_slip?: DeliverySlipRecordDto | null;
 }
 
 // Documentation-only response shapes — see qr-tracking-responses.dto.ts for
@@ -51,7 +53,8 @@ export class InventoryPaginationMetaDto {
 export class GetCatalogResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: [InventoryRecordDto] }) data!: InventoryRecordDto[];
-  @ApiProperty({ type: InventoryPaginationMetaDto }) pagination!: InventoryPaginationMetaDto;
+  @ApiProperty({ type: InventoryPaginationMetaDto })
+  pagination!: InventoryPaginationMetaDto;
 }
 
 export class RegisterProductResponseDto {
@@ -105,7 +108,8 @@ export class GetDeductionReportResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ example: '2026-08' }) period!: string;
   @ApiProperty() total_unique_items_used!: number;
-  @ApiProperty({ type: [DeductionReportLineDto] }) data!: DeductionReportLineDto[];
+  @ApiProperty({ type: [DeductionReportLineDto] })
+  data!: DeductionReportLineDto[];
 }
 
 export class ServiceSupplyMappingDto {
@@ -118,7 +122,8 @@ export class ServiceSupplyMappingDto {
 
 export class GetServiceSuppliesResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiProperty({ type: [ServiceSupplyMappingDto] }) data!: ServiceSupplyMappingDto[];
+  @ApiProperty({ type: [ServiceSupplyMappingDto] })
+  data!: ServiceSupplyMappingDto[];
 }
 
 export class CreateServiceSupplyResponseDto {
@@ -147,28 +152,41 @@ export class ProjectedShortageEntryDto {
 export class GetProjectedShortagesResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() lookahead_days!: number;
-  @ApiProperty({ type: [ProjectedShortageEntryDto] }) data!: ProjectedShortageEntryDto[];
+  @ApiProperty({ type: [ProjectedShortageEntryDto] })
+  data!: ProjectedShortageEntryDto[];
 }
 
 export class GetPurchaseRequestResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiPropertyOptional({ type: PurchaseRequestRecordDto, nullable: true }) data?: PurchaseRequestRecordDto | null;
+  @ApiPropertyOptional({ type: PurchaseRequestRecordDto, nullable: true })
+  data?: PurchaseRequestRecordDto | null;
 }
 
 export class SavePurchaseRequestResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiProperty({ type: PurchaseRequestRecordDto }) data!: PurchaseRequestRecordDto;
-  @ApiProperty({ description: 'True if this created a new request rather than revising an existing one — used server-side to decide whether to notify Manager/Business Owner.' }) created!: boolean;
+  @ApiProperty({ type: PurchaseRequestRecordDto })
+  data!: PurchaseRequestRecordDto;
+  @ApiProperty({
+    description:
+      'True if this created a new request rather than revising an existing one — used server-side to decide whether to notify Manager/Business Owner.',
+  })
+  created!: boolean;
 }
 
 export class GetDeliverySlipResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiPropertyOptional({ type: DeliverySlipRecordDto, nullable: true }) data?: DeliverySlipRecordDto | null;
+  @ApiPropertyOptional({ type: DeliverySlipRecordDto, nullable: true })
+  data?: DeliverySlipRecordDto | null;
 }
 
 export class SaveDeliverySlipResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: DeliverySlipRecordDto }) data!: DeliverySlipRecordDto;
-  @ApiPropertyOptional({ type: PurchaseRequestRecordDto, nullable: true, description: "Present only if this save moved status to 'Received' and auto-fulfilled a matching open purchase request on the same item." })
+  @ApiPropertyOptional({
+    type: PurchaseRequestRecordDto,
+    nullable: true,
+    description:
+      "Present only if this save moved status to 'Received' and auto-fulfilled a matching open purchase request on the same item.",
+  })
   fulfilled_request?: PurchaseRequestRecordDto | null;
 }

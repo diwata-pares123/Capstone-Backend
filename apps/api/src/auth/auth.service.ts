@@ -9,13 +9,19 @@ const PASSWORD_RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
 // both (local dev's own .env lists localhost first for CORS purposes) --
 // an emailed reset link always needs the real site, never a dev URL.
 function resolveFrontendBaseUrl(): string {
-  const origins = (process.env.FRONTEND_URL || 'http://localhost:5173').split(',').map((o) => o.trim());
-  return origins.find((o) => o.includes('pawsitivemakaticity.com')) || origins[0] || 'http://localhost:5173';
+  const origins = (process.env.FRONTEND_URL || 'http://localhost:5173')
+    .split(',')
+    .map((o) => o.trim());
+  return (
+    origins.find((o) => o.includes('pawsitivemakaticity.com')) ||
+    origins[0] ||
+    'http://localhost:5173'
+  );
 }
 
 @Injectable()
 export class AuthService {
-private readonly adminClient = SupabaseFactory.createAdminClient();
+  private readonly adminClient = SupabaseFactory.createAdminClient();
 
   // GAP FIX (security): role_id used to come straight from the client
   // with no restriction (@IsInt() only, no @IsIn — anyone unauthenticated
@@ -29,15 +35,27 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
   // Shared by the public Pet Owner signup and the staff-only
   // create-account endpoint — same Supabase Auth + core.users insert
   // either way, only the caller decides role_id now.
-  private async createAccount(body: { email: string; password: string; name: string; role_id: number; contact_number?: string; address?: string; specialization?: string }) {
-    const { data: authData, error: authError } = await this.adminClient.auth.admin.createUser({
-      email: body.email,
-      password: body.password,
-      email_confirm: true,
-    });
+  private async createAccount(body: {
+    email: string;
+    password: string;
+    name: string;
+    role_id: number;
+    contact_number?: string;
+    address?: string;
+    specialization?: string;
+  }) {
+    const { data: authData, error: authError } =
+      await this.adminClient.auth.admin.createUser({
+        email: body.email,
+        password: body.password,
+        email_confirm: true,
+      });
 
     if (authError || !authData.user) {
-      throw new HttpException(authError?.message || 'Registration failed', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        authError?.message || 'Registration failed',
+        HttpStatus.BAD_REQUEST,
+      );
     }
 
     // GAP FIX (write-through): previously returned only {user_id, role_id}
@@ -60,7 +78,11 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       .select('user_id, name, email, role_id, is_active, created_at')
       .single();
 
-    if (dbError) throw new HttpException(dbError.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    if (dbError)
+      throw new HttpException(
+        dbError.message,
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
 
     return {
       success: true,
@@ -72,9 +94,23 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
   // Staff-only — Business Owner and Manager, gated in the controller.
   // Manager additionally cannot create a Business Owner account: enforced
   // here, not just hidden from MANAGEABLE_ROLES in the frontend.
-  async createAccountByStaff(callerRoleId: number, body: { email: string; password: string; name: string; role_id: number; contact_number?: string; address?: string; specialization?: string }) {
+  async createAccountByStaff(
+    callerRoleId: number,
+    body: {
+      email: string;
+      password: string;
+      name: string;
+      role_id: number;
+      contact_number?: string;
+      address?: string;
+      specialization?: string;
+    },
+  ) {
     if (callerRoleId === 5 && body.role_id === 1) {
-      throw new HttpException('Managers cannot create Business Owner accounts.', HttpStatus.FORBIDDEN);
+      throw new HttpException(
+        'Managers cannot create Business Owner accounts.',
+        HttpStatus.FORBIDDEN,
+      );
     }
     return this.createAccount(body);
   }
@@ -86,12 +122,20 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
   // hidden in the frontend — extended to Front Desk since it's a lower
   // privilege level than Manager and shouldn't see more than Manager does.
   async listAccounts(callerRoleId: number, search?: string) {
-    let query = this.adminClient.schema('core').from('users').select('user_id, name, email, role_id, is_active, created_at');
-    if (callerRoleId === 5 || callerRoleId === 2) query = query.neq('role_id', 1);
-    if (search) query = query.or(`name.ilike.%${search}%,email.ilike.%${search}%`);
+    let query = this.adminClient
+      .schema('core')
+      .from('users')
+      .select('user_id, name, email, role_id, is_active, created_at');
+    if (callerRoleId === 5 || callerRoleId === 2)
+      query = query.neq('role_id', 1);
+    if (search)
+      query = query.or(`name.ilike.%${search}%,email.ilike.%${search}%`);
 
-    const { data, error } = await query.order('created_at', { ascending: false });
-    if (error) throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    const { data, error } = await query.order('created_at', {
+      ascending: false,
+    });
+    if (error)
+      throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
     return { success: true, data: data || [] };
   }
 
@@ -102,12 +146,29 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
   // is_active is enforced on login() and on every RolesGuard-protected
   // request (libs/common/src/rbac/rbac.guard.ts) — without that, this
   // flag would do nothing.
-  async setAccountActive(callerRoleId: number, targetUserId: string, active: boolean) {
-    const { data: target, error: fetchError } = await this.adminClient.schema('core').from('users').select('role_id').eq('user_id', targetUserId).maybeSingle();
-    if (fetchError) throw new HttpException(fetchError.message, HttpStatus.INTERNAL_SERVER_ERROR);
-    if (!target) throw new HttpException('Account not found.', HttpStatus.NOT_FOUND);
+  async setAccountActive(
+    callerRoleId: number,
+    targetUserId: string,
+    active: boolean,
+  ) {
+    const { data: target, error: fetchError } = await this.adminClient
+      .schema('core')
+      .from('users')
+      .select('role_id')
+      .eq('user_id', targetUserId)
+      .maybeSingle();
+    if (fetchError)
+      throw new HttpException(
+        fetchError.message,
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    if (!target)
+      throw new HttpException('Account not found.', HttpStatus.NOT_FOUND);
     if (callerRoleId === 5 && target.role_id === 1) {
-      throw new HttpException('Managers cannot deactivate Business Owner accounts.', HttpStatus.FORBIDDEN);
+      throw new HttpException(
+        'Managers cannot deactivate Business Owner accounts.',
+        HttpStatus.FORBIDDEN,
+      );
     }
 
     // GAP FIX (write-through): previously returned no record at all after
@@ -121,8 +182,13 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       .eq('user_id', targetUserId)
       .select('user_id, name, email, role_id, is_active, created_at')
       .single();
-    if (error) throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
-    return { success: true, message: active ? 'Account reactivated.' : 'Account deactivated.', data: updated };
+    if (error)
+      throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    return {
+      success: true,
+      message: active ? 'Account reactivated.' : 'Account deactivated.',
+      data: updated,
+    };
   }
 
   // GAP FIX: signInWithPassword() was previously called on this.adminClient
@@ -138,13 +204,17 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
   // this.adminClient's service-role session untouched.
   async login(body: any) {
     const authClient = SupabaseFactory.createAdminClient();
-    const { data: authData, error: authError } = await authClient.auth.signInWithPassword({
-      email: body.email,
-      password: body.password,
-    });
+    const { data: authData, error: authError } =
+      await authClient.auth.signInWithPassword({
+        email: body.email,
+        password: body.password,
+      });
 
     if (authError || !authData.session) {
-      throw new HttpException(authError?.message || 'Unauthorized', HttpStatus.UNAUTHORIZED);
+      throw new HttpException(
+        authError?.message || 'Unauthorized',
+        HttpStatus.UNAUTHORIZED,
+      );
     }
 
     // GAP FIX: a login immediately following that same account's own signup
@@ -164,14 +234,21 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
     // same 500ms delay between attempts.
     const userData = await this.fetchUserProfileForLogin(authData.user.id);
 
-    if (!userData) throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
+    if (!userData)
+      throw new HttpException(
+        'Could not fetch user profile',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
     // GAP FIX: is_active did nothing before this — accounts.service's
     // "deactivate" only set the column, nothing ever read it. Checked
     // here (zero regression risk: every existing account already has
     // is_active defaulting to true) and in RolesGuard for every
     // subsequent request from an already-issued token.
     if (userData.is_active === false) {
-      throw new HttpException('This account has been deactivated.', HttpStatus.FORBIDDEN);
+      throw new HttpException(
+        'This account has been deactivated.',
+        HttpStatus.FORBIDDEN,
+      );
     }
 
     return {
@@ -190,9 +267,9 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
           name: userData.name,
           email: userData.email,
           role_id: userData.role_id,
-          specialization: userData.specialization
-        }
-      }
+          specialization: userData.specialization,
+        },
+      },
     };
   }
 
@@ -202,9 +279,14 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
   // internal service-role session for every other call on this instance.
   async refresh(body: { refresh_token: string }) {
     const authClient = SupabaseFactory.createAdminClient();
-    const { data, error } = await authClient.auth.refreshSession({ refresh_token: body.refresh_token });
+    const { data, error } = await authClient.auth.refreshSession({
+      refresh_token: body.refresh_token,
+    });
     if (error || !data.session) {
-      throw new HttpException(error?.message || 'Invalid or expired refresh token.', HttpStatus.UNAUTHORIZED);
+      throw new HttpException(
+        error?.message || 'Invalid or expired refresh token.',
+        HttpStatus.UNAUTHORIZED,
+      );
     }
     return {
       success: true,
@@ -226,21 +308,39 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
   // confirmations. Always returns the same generic message whether or not
   // the email matched an account -- never reveals which emails exist.
   async forgotPassword(email: string) {
-    const GENERIC_RESPONSE = { success: true, message: 'If an account exists for this email, a password reset link has been sent.' };
+    const GENERIC_RESPONSE = {
+      success: true,
+      message:
+        'If an account exists for this email, a password reset link has been sent.',
+    };
 
-    const { data: userData } = await this.adminClient.schema('core').from('users').select('user_id, name').eq('email', email).maybeSingle();
+    const { data: userData } = await this.adminClient
+      .schema('core')
+      .from('users')
+      .select('user_id, name')
+      .eq('email', email)
+      .maybeSingle();
     if (!userData) return GENERIC_RESPONSE;
 
     const rawToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-    const expiresAt = new Date(Date.now() + PASSWORD_RESET_TOKEN_TTL_MS).toISOString();
+    const tokenHash = crypto
+      .createHash('sha256')
+      .update(rawToken)
+      .digest('hex');
+    const expiresAt = new Date(
+      Date.now() + PASSWORD_RESET_TOKEN_TTL_MS,
+    ).toISOString();
 
-    const { error } = await this.adminClient.schema('core').from('password_reset_tokens').insert({
-      user_id: userData.user_id,
-      token_hash: tokenHash,
-      expires_at: expiresAt,
-    });
-    if (error) throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    const { error } = await this.adminClient
+      .schema('core')
+      .from('password_reset_tokens')
+      .insert({
+        user_id: userData.user_id,
+        token_hash: tokenHash,
+        expires_at: expiresAt,
+      });
+    if (error)
+      throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
 
     const resetLink = `${resolveFrontendBaseUrl()}/reset-password?token=${rawToken}`;
 
@@ -251,7 +351,9 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       const { Resend } = require('resend');
       const apiKey = process.env.RESEND_API_KEY;
       if (!apiKey || apiKey.startsWith('re_your_actual')) {
-        console.warn('⚠️ Resend API Key is missing or unconfigured — password reset email not sent.');
+        console.warn(
+          '⚠️ Resend API Key is missing or unconfigured — password reset email not sent.',
+        );
       } else {
         const resend = new Resend(apiKey);
         const sendResult = await resend.emails.send({
@@ -281,13 +383,19 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
         // failed send still looked like a success in the logs. Confirmed
         // live this was hiding a real, ongoing delivery failure.
         if (sendResult?.error) {
-          console.error(`⚠️ Password reset email to ${email} was rejected by Resend:`, sendResult.error.message);
+          console.error(
+            `⚠️ Password reset email to ${email} was rejected by Resend:`,
+            sendResult.error.message,
+          );
         } else {
-          console.log(`✅ Password reset email dispatched to ${email} (id: ${sendResult?.data?.id})`);
+          console.log(
+            `✅ Password reset email dispatched to ${email} (id: ${sendResult?.data?.id})`,
+          );
         }
       }
     } catch (emailError) {
-      const errorMessage = emailError instanceof Error ? emailError.message : String(emailError);
+      const errorMessage =
+        emailError instanceof Error ? emailError.message : String(emailError);
       console.error('⚠️ Password reset email dispatch failed:', errorMessage);
     }
 
@@ -306,20 +414,46 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       .select('token_id, user_id, expires_at, used_at')
       .eq('token_hash', tokenHash)
       .maybeSingle();
-    if (fetchError) throw new HttpException(fetchError.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    if (fetchError)
+      throw new HttpException(
+        fetchError.message,
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
 
-    if (!tokenRow || tokenRow.used_at || new Date(tokenRow.expires_at).getTime() < Date.now()) {
-      throw new HttpException('This reset link is invalid or has expired.', HttpStatus.UNAUTHORIZED);
+    if (
+      !tokenRow ||
+      tokenRow.used_at ||
+      new Date(tokenRow.expires_at).getTime() < Date.now()
+    ) {
+      throw new HttpException(
+        'This reset link is invalid or has expired.',
+        HttpStatus.UNAUTHORIZED,
+      );
     }
 
-    const { error: updateError } = await this.adminClient.auth.admin.updateUserById(tokenRow.user_id, { password: newPassword });
-    if (updateError) throw new HttpException(updateError.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    const { error: updateError } =
+      await this.adminClient.auth.admin.updateUserById(tokenRow.user_id, {
+        password: newPassword,
+      });
+    if (updateError)
+      throw new HttpException(
+        updateError.message,
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
 
     // Single-use: marked used only after the password update actually
     // succeeds, so a failed update leaves the token redeemable to retry.
-    await this.adminClient.schema('core').from('password_reset_tokens').update({ used_at: new Date().toISOString() }).eq('token_id', tokenRow.token_id);
+    await this.adminClient
+      .schema('core')
+      .from('password_reset_tokens')
+      .update({ used_at: new Date().toISOString() })
+      .eq('token_id', tokenRow.token_id);
 
-    return { success: true, message: 'Password reset successfully. You can now log in with your new password.' };
+    return {
+      success: true,
+      message:
+        'Password reset successfully. You can now log in with your new password.',
+    };
   }
 
   // Extracted out of login() solely to replace a for-loop containing an
@@ -330,7 +464,14 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
   private async fetchUserProfileForLogin(
     userId: string,
     attempt = 0,
-  ): Promise<{ user_id: string; name: string; email: string; role_id: number; is_active: boolean; specialization: string | null } | null> {
+  ): Promise<{
+    user_id: string;
+    name: string;
+    email: string;
+    role_id: number;
+    is_active: boolean;
+    specialization: string | null;
+  } | null> {
     const { data, error: dbError } = await this.adminClient
       .schema('core')
       .from('users')
@@ -338,7 +479,11 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       .eq('user_id', userId)
       .maybeSingle();
 
-    if (dbError) throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
+    if (dbError)
+      throw new HttpException(
+        'Could not fetch user profile',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
 
     if (data) return data;
 
@@ -353,7 +498,10 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
   async googleSync(body: any) {
     const accessToken = body.access_token;
     if (!accessToken) {
-      throw new HttpException('access_token is required', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        'access_token is required',
+        HttpStatus.BAD_REQUEST,
+      );
     }
 
     const googleUser = await verifySupabaseUser(this.adminClient, accessToken);
@@ -366,13 +514,19 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       .maybeSingle();
 
     if (fetchError) {
-      throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
+      throw new HttpException(
+        'Could not fetch user profile',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
     }
 
     let profile = existingUser;
 
     if (!profile) {
-      const name = googleUser.user_metadata?.full_name || googleUser.user_metadata?.name || googleUser.email;
+      const name =
+        googleUser.user_metadata?.full_name ||
+        googleUser.user_metadata?.name ||
+        googleUser.email;
 
       const { data: insertedUser, error: insertError } = await this.adminClient
         .schema('core')
@@ -387,7 +541,10 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
         .single();
 
       if (insertError) {
-        throw new HttpException(insertError.message, HttpStatus.INTERNAL_SERVER_ERROR);
+        throw new HttpException(
+          insertError.message,
+          HttpStatus.INTERNAL_SERVER_ERROR,
+        );
       }
 
       profile = insertedUser;
@@ -401,9 +558,9 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
           user_id: profile.user_id,
           name: profile.name,
           email: profile.email,
-          role_id: profile.role_id
-        }
-      }
+          role_id: profile.role_id,
+        },
+      },
     };
   }
 
@@ -411,7 +568,10 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
     const { current_password, new_password } = body;
 
     if (!current_password || !new_password) {
-      throw new HttpException('current_password and new_password are required', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        'current_password and new_password are required',
+        HttpStatus.BAD_REQUEST,
+      );
     }
 
     const { data: userData, error: userError } = await this.adminClient
@@ -422,28 +582,39 @@ private readonly adminClient = SupabaseFactory.createAdminClient();
       .single();
 
     if (userError || !userData) {
-      throw new HttpException('Could not fetch user profile', HttpStatus.INTERNAL_SERVER_ERROR);
+      throw new HttpException(
+        'Could not fetch user profile',
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
     }
 
     // GAP FIX: same shared-client session hazard as login() above — use a
     // throwaway client for the credential check so this.adminClient's
     // service-role session is never touched, including for the
     // updateUserById admin call right after this.
-    const { error: verifyError } = await SupabaseFactory.createAdminClient().auth.signInWithPassword({
-      email: userData.email,
-      password: current_password,
-    });
+    const { error: verifyError } =
+      await SupabaseFactory.createAdminClient().auth.signInWithPassword({
+        email: userData.email,
+        password: current_password,
+      });
 
     if (verifyError) {
-      throw new HttpException('Current password is incorrect', HttpStatus.UNAUTHORIZED);
+      throw new HttpException(
+        'Current password is incorrect',
+        HttpStatus.UNAUTHORIZED,
+      );
     }
 
-    const { error: updateError } = await this.adminClient.auth.admin.updateUserById(userId, {
-      password: new_password,
-    });
+    const { error: updateError } =
+      await this.adminClient.auth.admin.updateUserById(userId, {
+        password: new_password,
+      });
 
     if (updateError) {
-      throw new HttpException(updateError.message, HttpStatus.INTERNAL_SERVER_ERROR);
+      throw new HttpException(
+        updateError.message,
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
     }
 
     return {

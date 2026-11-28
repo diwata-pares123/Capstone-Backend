@@ -1,4 +1,9 @@
-import { Injectable, NestInterceptor, ExecutionContext, CallHandler } from '@nestjs/common';
+import {
+  Injectable,
+  NestInterceptor,
+  ExecutionContext,
+  CallHandler,
+} from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { tap, catchError } from 'rxjs/operators';
 import { SupabaseFactory } from '@app/common';
@@ -18,7 +23,9 @@ export class ActionLogInterceptor implements NestInterceptor {
     const request = context.switchToHttp().getRequest();
     const response = context.switchToHttp().getResponse();
 
-    const isMutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method);
+    const isMutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(
+      request.method,
+    );
     if (!isMutating) {
       return next.handle();
     }
@@ -32,8 +39,18 @@ export class ActionLogInterceptor implements NestInterceptor {
       SupabaseFactory.createAdminClient()
         .schema('system')
         .from('action_log')
-        .insert({ user_id: userId, endpoint, method, source, status_code: statusCode, success })
-        .then(() => {}, () => {});
+        .insert({
+          user_id: userId,
+          endpoint,
+          method,
+          source,
+          status_code: statusCode,
+          success,
+        })
+        .then(
+          () => {},
+          () => {},
+        );
     };
 
     return next.handle().pipe(

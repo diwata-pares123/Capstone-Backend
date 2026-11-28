@@ -1,8 +1,30 @@
-import { Controller, Get, Post, Patch, Body, Param, Query, UseGuards, Request, Inject } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Patch,
+  Body,
+  Param,
+  Query,
+  UseGuards,
+  Request,
+  Inject,
+} from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse, ApiQuery } from '@nestjs/swagger';
-import { RolesGuard, Roles, ConfirmationGuard, RequiresConfirmation } from '@app/common';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiBearerAuth,
+  ApiResponse,
+  ApiQuery,
+} from '@nestjs/swagger';
+import {
+  RolesGuard,
+  Roles,
+  ConfirmationGuard,
+  RequiresConfirmation,
+} from '@app/common';
 import { UploadPaymentProofDto } from './dto/payments/upload-payment-proof.dto';
 import { RejectPaymentProofDto } from './dto/payments/reject-payment-proof.dto';
 import { ConfirmActionDto } from './dto/shared/confirm-action.dto';
@@ -35,7 +57,10 @@ export class PaymentsGatewayController {
 
   @Post('proof')
   @Roles(4) // Pet Owner only — their own booking/order, verified server-side.
-  @ApiOperation({ summary: 'Upload (or re-upload) a manual payment proof screenshot for a booking or shop order' })
+  @ApiOperation({
+    summary:
+      'Upload (or re-upload) a manual payment proof screenshot for a booking or shop order',
+  })
   @ApiResponse({ status: 201, type: UploadPaymentProofResponseDto })
   async uploadProof(@Request() req: any, @Body() body: UploadPaymentProofDto) {
     // GAP FIX: the 15-minute payment-proof-upload window means a
@@ -45,7 +70,12 @@ export class PaymentsGatewayController {
     // if someone else already took it (no-op, and never called, for
     // reference_type 'order' or any booking that never expired).
     if (body.reference_type === 'booking') {
-      await firstValueFrom(this.bookingClient.send({ cmd: 'check_booking_for_proof_upload' }, { bookingId: body.reference_id }));
+      await firstValueFrom(
+        this.bookingClient.send(
+          { cmd: 'check_booking_for_proof_upload' },
+          { bookingId: body.reference_id },
+        ),
+      );
     }
     return this.billingClient.send(
       { cmd: 'upload_payment_proof' },
@@ -64,22 +94,40 @@ export class PaymentsGatewayController {
 
   @Get('mine')
   @Roles(4)
-  @ApiOperation({ summary: "Check the status of your own payment proofs (across all your bookings/orders)" })
+  @ApiOperation({
+    summary:
+      'Check the status of your own payment proofs (across all your bookings/orders)',
+  })
   @ApiResponse({ status: 200, type: GetMyPaymentProofsResponseDto })
   getMine(@Request() req: any) {
-    return this.billingClient.send({ cmd: 'get_my_payment_proofs' }, { token: req.user.access_token, callerId: req.user.user_id });
+    return this.billingClient.send(
+      { cmd: 'get_my_payment_proofs' },
+      { token: req.user.access_token, callerId: req.user.user_id },
+    );
   }
 
   @Get('queue')
   @Roles(1, 2, 5) // Business Owner, Front Desk, Manager
-  @ApiOperation({ summary: 'Pending-review queue of payment proofs (defaults to pending_review only)' })
+  @ApiOperation({
+    summary:
+      'Pending-review queue of payment proofs (defaults to pending_review only)',
+  })
   @ApiQuery({ name: 'page', required: false })
   @ApiQuery({ name: 'pageSize', required: false })
   @ApiResponse({ status: 200, type: GetPaymentProofsResponseDto })
-  getQueue(@Request() req: any, @Query('page') page?: string, @Query('pageSize') pageSize?: string) {
+  getQueue(
+    @Request() req: any,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
     return this.billingClient.send(
       { cmd: 'get_payment_proofs' },
-      { token: req.user.access_token, status: 'pending_review', page, pageSize },
+      {
+        token: req.user.access_token,
+        status: 'pending_review',
+        page,
+        pageSize,
+      },
     );
   }
 
@@ -92,29 +140,55 @@ export class PaymentsGatewayController {
   // re-reviewing stays in force), so this doesn't grant any new ability
   // to edit a past decision — Front Desk still can't un-approve/
   // un-reject their own prior review.
-  @ApiOperation({ summary: 'Full paginated payment-proof list across every status, optionally filtered (read-only for Front Desk)' })
-  @ApiQuery({ name: 'status', required: false, description: 'pending_review | approved | rejected' })
+  @ApiOperation({
+    summary:
+      'Full paginated payment-proof list across every status, optionally filtered (read-only for Front Desk)',
+  })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    description: 'pending_review | approved | rejected',
+  })
   @ApiQuery({ name: 'page', required: false })
   @ApiQuery({ name: 'pageSize', required: false })
   @ApiResponse({ status: 200, type: GetPaymentProofsResponseDto })
-  getAll(@Request() req: any, @Query('status') status?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string) {
-    return this.billingClient.send({ cmd: 'get_payment_proofs' }, { token: req.user.access_token, status, page, pageSize });
+  getAll(
+    @Request() req: any,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.billingClient.send(
+      { cmd: 'get_payment_proofs' },
+      { token: req.user.access_token, status, page, pageSize },
+    );
   }
 
   @Patch(':proof_id/approve')
   @Roles(1, 2, 5)
   @UseGuards(ConfirmationGuard)
   @RequiresConfirmation()
-  @ApiOperation({ summary: 'Approve a payment proof — marks the booking/order paid. Requires "confirmed": true in the body.' })
+  @ApiOperation({
+    summary:
+      'Approve a payment proof — marks the booking/order paid. Requires "confirmed": true in the body.',
+  })
   @ApiResponse({ status: 200, type: ReviewPaymentProofResponseDto })
-  async approve(@Request() req: any, @Param('proof_id') proofId: string, @Body() _body: ConfirmActionDto) {
+  async approve(
+    @Request() req: any,
+    @Param('proof_id') proofId: string,
+    @Body() _body: ConfirmActionDto,
+  ) {
     const result: any = await firstValueFrom(
       this.billingClient.send(
         { cmd: 'review_payment_proof' },
         { callerId: req.user.user_id, proofId, decision: 'approved' },
       ),
     );
-    await this.flipReferencePaymentStatus(result.reference_type, result.reference_id, 'paid');
+    await this.flipReferencePaymentStatus(
+      result.reference_type,
+      result.reference_id,
+      'paid',
+    );
     return result;
   }
 
@@ -122,16 +196,32 @@ export class PaymentsGatewayController {
   @Roles(1, 2, 5)
   @UseGuards(ConfirmationGuard)
   @RequiresConfirmation()
-  @ApiOperation({ summary: 'Reject a payment proof — the Pet Owner sees the reason and can re-upload. Requires "confirmed": true in the body.' })
+  @ApiOperation({
+    summary:
+      'Reject a payment proof — the Pet Owner sees the reason and can re-upload. Requires "confirmed": true in the body.',
+  })
   @ApiResponse({ status: 200, type: ReviewPaymentProofResponseDto })
-  async reject(@Request() req: any, @Param('proof_id') proofId: string, @Body() body: RejectPaymentProofDto) {
+  async reject(
+    @Request() req: any,
+    @Param('proof_id') proofId: string,
+    @Body() body: RejectPaymentProofDto,
+  ) {
     const result: any = await firstValueFrom(
       this.billingClient.send(
         { cmd: 'review_payment_proof' },
-        { callerId: req.user.user_id, proofId, decision: 'rejected', reason: body.reason },
+        {
+          callerId: req.user.user_id,
+          proofId,
+          decision: 'rejected',
+          reason: body.reason,
+        },
       ),
     );
-    await this.flipReferencePaymentStatus(result.reference_type, result.reference_id, 'rejected');
+    await this.flipReferencePaymentStatus(
+      result.reference_type,
+      result.reference_id,
+      'rejected',
+    );
     return result;
   }
 
@@ -142,11 +232,25 @@ export class PaymentsGatewayController {
   // so the error surfaces as a real 500 rather than silently leaving
   // the booking/order's payment_status stale — same "don't swallow a
   // partial failure" principle as everywhere else sensitive in this app.
-  private async flipReferencePaymentStatus(referenceType: string, referenceId: string, paymentStatus: string) {
+  private async flipReferencePaymentStatus(
+    referenceType: string,
+    referenceId: string,
+    paymentStatus: string,
+  ) {
     if (referenceType === 'booking') {
-      await firstValueFrom(this.bookingClient.send({ cmd: 'set_booking_payment_status' }, { bookingId: referenceId, paymentStatus }));
+      await firstValueFrom(
+        this.bookingClient.send(
+          { cmd: 'set_booking_payment_status' },
+          { bookingId: referenceId, paymentStatus },
+        ),
+      );
     } else {
-      await firstValueFrom(this.inventoryClient.send({ cmd: 'set_order_payment_status' }, { orderId: referenceId, paymentStatus }));
+      await firstValueFrom(
+        this.inventoryClient.send(
+          { cmd: 'set_order_payment_status' },
+          { orderId: referenceId, paymentStatus },
+        ),
+      );
     }
   }
 }

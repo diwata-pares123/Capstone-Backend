@@ -12,7 +12,11 @@ export class FoodSupplyDto {
   @Min(0)
   food_left_grams!: number;
 
-  @ApiPropertyOptional({ example: 300, description: 'Used to project days remaining and trigger the low-food alert.' })
+  @ApiPropertyOptional({
+    example: 300,
+    description:
+      'Used to project days remaining and trigger the low-food alert.',
+  })
   @IsOptional()
   @IsNumber()
   @Min(0.1)

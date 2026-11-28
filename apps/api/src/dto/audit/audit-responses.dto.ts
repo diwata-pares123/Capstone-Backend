@@ -7,12 +7,20 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 // data, frontend formats for display).
 export class AuditLogRecordDto {
   @ApiProperty() id!: string;
-  @ApiProperty({ description: 'Resolved display name, or "Guest" when the request had no authenticated user (e.g. signup, a failed login).' }) actor!: string;
+  @ApiProperty({
+    description:
+      'Resolved display name, or "Guest" when the request had no authenticated user (e.g. signup, a failed login).',
+  })
+  actor!: string;
   @ApiProperty() endpoint!: string;
   @ApiProperty() method!: string;
   @ApiProperty() status_code!: number;
   @ApiProperty() success!: boolean;
-  @ApiPropertyOptional({ description: "Echoes the interceptor's source field — 'traditional-ui' today, 'ai-agent' once that caller sends the header." }) source?: string;
+  @ApiPropertyOptional({
+    description:
+      "Echoes the interceptor's source field — 'traditional-ui' today, 'ai-agent' once that caller sends the header.",
+  })
+  source?: string;
   @ApiProperty() timestamp!: string;
 }
 

@@ -1,11 +1,20 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, buildPaginatedResponse, parsePagination, verifySupabaseUserRpc, verifyUserPassword } from '@app/common';
+import {
+  SupabaseFactory,
+  buildPaginatedResponse,
+  parsePagination,
+  verifySupabaseUserRpc,
+  verifyUserPassword,
+} from '@app/common';
 
 @Injectable()
 export class InventoryServiceService {
-
-  async getCatalog(token: string, page?: string | number, pageSize?: string | number) {
+  async getCatalog(
+    token: string,
+    page?: string | number,
+    pageSize?: string | number,
+  ) {
     const client = SupabaseFactory.createUserClient(token);
     const { page: p, pageSize: ps, from, to } = parsePagination(page, pageSize);
 
@@ -33,13 +42,20 @@ export class InventoryServiceService {
     const itemIds = items.map((i: any) => i.item_id);
     const CHUNK_SIZE = 150;
     const idChunks: string[][] = [];
-    for (let i = 0; i < itemIds.length; i += CHUNK_SIZE) idChunks.push(itemIds.slice(i, i + CHUNK_SIZE));
+    for (let i = 0; i < itemIds.length; i += CHUNK_SIZE)
+      idChunks.push(itemIds.slice(i, i + CHUNK_SIZE));
 
     let requestMap = new Map<string, any>();
     let deliveryMap = new Map<string, any>();
     if (idChunks.length > 0) {
       const requestResults = await Promise.all(
-        idChunks.map((chunk) => client.schema('inventory').from('purchase_requests').select('*').in('item_id', chunk)),
+        idChunks.map((chunk) =>
+          client
+            .schema('inventory')
+            .from('purchase_requests')
+            .select('*')
+            .in('item_id', chunk),
+        ),
       );
       const requests: any[] = [];
       for (const { data, error } of requestResults) {
@@ -49,7 +65,13 @@ export class InventoryServiceService {
       requestMap = new Map(requests.map((r: any) => [r.item_id, r]));
 
       const deliveryResults = await Promise.all(
-        idChunks.map((chunk) => client.schema('inventory').from('delivery_slips').select('*').in('item_id', chunk)),
+        idChunks.map((chunk) =>
+          client
+            .schema('inventory')
+            .from('delivery_slips')
+            .select('*')
+            .in('item_id', chunk),
+        ),
       );
       const deliveries: any[] = [];
       for (const { data, error } of deliveryResults) {
@@ -65,12 +87,20 @@ export class InventoryServiceService {
       delivery_slip: deliveryMap.get(i.item_id) || null,
     }));
 
-    return { success: true, ...buildPaginatedResponse(enriched, p, ps, count || 0) };
+    return {
+      success: true,
+      ...buildPaginatedResponse(enriched, p, ps, count || 0),
+    };
   }
 
   async getPurchaseRequest(payload: { token: string; itemId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { data, error } = await client.schema('inventory').from('purchase_requests').select('*').eq('item_id', payload.itemId).maybeSingle();
+    const { data, error } = await client
+      .schema('inventory')
+      .from('purchase_requests')
+      .select('*')
+      .eq('item_id', payload.itemId)
+      .maybeSingle();
     if (error) throw new RpcException(error.message);
     return { success: true, data: data || null };
   }
@@ -81,14 +111,26 @@ export class InventoryServiceService {
   // (not a history log). requested_by is plain display-name text, same
   // as the FE form sends — not a user_id, no server-side resolution
   // needed.
-  async savePurchaseRequest(payload: { token: string; itemId: string; quantity_requested: number; requested_by: string; date_requested: string; notes?: string }) {
+  async savePurchaseRequest(payload: {
+    token: string;
+    itemId: string;
+    quantity_requested: number;
+    requested_by: string;
+    date_requested: string;
+    notes?: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     // GAP FIX: the FE only ever notified Manager/Business Owner on a brand
     // new request, not a re-edit of an existing one ("A new request (not
     // an edit) goes to the people who buy") -- this check preserves that
     // distinction now that the notification fires server-side instead.
-    const { data: existing } = await client.schema('inventory').from('purchase_requests').select('request_id').eq('item_id', payload.itemId).maybeSingle();
+    const { data: existing } = await client
+      .schema('inventory')
+      .from('purchase_requests')
+      .select('request_id')
+      .eq('item_id', payload.itemId)
+      .maybeSingle();
 
     const { data, error } = await client
       .schema('inventory')
@@ -116,15 +158,30 @@ export class InventoryServiceService {
   // class as cart CRUD elsewhere in this project.
   async clearPurchaseRequest(payload: { token: string; itemId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { data, error } = await client.schema('inventory').from('purchase_requests').delete().eq('item_id', payload.itemId).select().maybeSingle();
+    const { data, error } = await client
+      .schema('inventory')
+      .from('purchase_requests')
+      .delete()
+      .eq('item_id', payload.itemId)
+      .select()
+      .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Purchase request not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Purchase request not found.',
+      });
     return { success: true };
   }
 
   async getDeliverySlip(payload: { token: string; itemId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { data, error } = await client.schema('inventory').from('delivery_slips').select('*').eq('item_id', payload.itemId).maybeSingle();
+    const { data, error } = await client
+      .schema('inventory')
+      .from('delivery_slips')
+      .select('*')
+      .eq('item_id', payload.itemId)
+      .maybeSingle();
     if (error) throw new RpcException(error.message);
     return { success: true, data: data || null };
   }
@@ -138,7 +195,16 @@ export class InventoryServiceService {
   // higher count), and saving with status 'Received' auto-fulfills a
   // matching open purchase request on the same item. Enforced here too
   // (not just client-side) so it's correct regardless of caller.
-  async saveDeliverySlip(payload: { token: string; itemId: string; quantity_received: number; supplier: string; received_by: string; date_delivered: string; status: string; notes?: string }) {
+  async saveDeliverySlip(payload: {
+    token: string;
+    itemId: string;
+    quantity_received: number;
+    supplier: string;
+    received_by: string;
+    date_delivered: string;
+    status: string;
+    notes?: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const { data: previous, error: prevError } = await client
@@ -148,7 +214,8 @@ export class InventoryServiceService {
       .eq('item_id', payload.itemId)
       .maybeSingle();
     if (prevError) throw new RpcException(prevError.message);
-    const delta = payload.quantity_received - (previous?.quantity_received || 0);
+    const delta =
+      payload.quantity_received - (previous?.quantity_received || 0);
 
     const { data: delivery, error: delError } = await client
       .schema('inventory')
@@ -181,7 +248,12 @@ export class InventoryServiceService {
       // backend-authorized write, plus an explicit row-matched check so
       // any future RLS gap surfaces as a real error, not silent success.
       const adminClient = SupabaseFactory.createAdminClient();
-      const { data: item, error: itemError } = await adminClient.schema('inventory').from('inventory').select('stock_quantity').eq('item_id', payload.itemId).single();
+      const { data: item, error: itemError } = await adminClient
+        .schema('inventory')
+        .from('inventory')
+        .select('stock_quantity')
+        .eq('item_id', payload.itemId)
+        .single();
       if (itemError) throw new RpcException(itemError.message);
       const { data: updatedItem, error: stockError } = await adminClient
         .schema('inventory')
@@ -191,12 +263,22 @@ export class InventoryServiceService {
         .select('item_id')
         .maybeSingle();
       if (stockError) throw new RpcException(stockError.message);
-      if (!updatedItem) throw new RpcException({ statusCode: 404, message: 'Item not found — stock was not updated.' });
+      if (!updatedItem)
+        throw new RpcException({
+          statusCode: 404,
+          message: 'Item not found — stock was not updated.',
+        });
     }
 
     let fulfilledRequest: any = null;
     if (payload.status === 'Received') {
-      const { data: request } = await client.schema('inventory').from('purchase_requests').select('*').eq('item_id', payload.itemId).neq('status', 'Fulfilled').maybeSingle();
+      const { data: request } = await client
+        .schema('inventory')
+        .from('purchase_requests')
+        .select('*')
+        .eq('item_id', payload.itemId)
+        .neq('status', 'Fulfilled')
+        .maybeSingle();
       if (request) {
         const { data: updatedRequest, error: fulfillError } = await client
           .schema('inventory')
@@ -210,15 +292,29 @@ export class InventoryServiceService {
       }
     }
 
-    return { success: true, data: delivery, fulfilled_request: fulfilledRequest };
+    return {
+      success: true,
+      data: delivery,
+      fulfilled_request: fulfilledRequest,
+    };
   }
 
   // GAP FIX: silent-success-on-0-rows (same bug class as clearPurchaseRequest above).
   async clearDeliverySlip(payload: { token: string; itemId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { data, error } = await client.schema('inventory').from('delivery_slips').delete().eq('item_id', payload.itemId).select().maybeSingle();
+    const { data, error } = await client
+      .schema('inventory')
+      .from('delivery_slips')
+      .delete()
+      .eq('item_id', payload.itemId)
+      .select()
+      .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Delivery slip not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Delivery slip not found.',
+      });
     return { success: true };
   }
 
@@ -232,9 +328,23 @@ export class InventoryServiceService {
   async registerProduct(payload: any) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
-    await verifyUserPassword(authUser.email as string, payload.confirm_password);
+    await verifyUserPassword(
+      authUser.email as string,
+      payload.confirm_password,
+    );
 
-    const { barcode, item_name, category, stock_quantity, reorder_level, unit_price, image_urls, is_new, is_sale, sale_price } = payload;
+    const {
+      barcode,
+      item_name,
+      category,
+      stock_quantity,
+      reorder_level,
+      unit_price,
+      image_urls,
+      is_new,
+      is_sale,
+      sale_price,
+    } = payload;
 
     const insertRow: any = {
       barcode_id: barcode,
@@ -245,7 +355,7 @@ export class InventoryServiceService {
       // was documented as optional but had no fallback, crashing every omitted call.
       // 5 matches the value already used on every existing catalog item.
       low_stock_threshold: reorder_level ?? 5,
-      price: unit_price
+      price: unit_price,
     };
     // Shop-facing fields (GAP FIX) — optional, only set if the caller provided them
     if (image_urls !== undefined) insertRow.image_urls = image_urls;
@@ -261,11 +371,11 @@ export class InventoryServiceService {
       .single();
 
     if (error) throw new RpcException(error.message);
-    
-    return { 
-      success: true, 
-      item_id: data.item_id, 
-      message: 'Product registered successfully.' 
+
+    return {
+      success: true,
+      item_id: data.item_id,
+      message: 'Product registered successfully.',
     };
   }
 
@@ -297,7 +407,10 @@ export class InventoryServiceService {
     }
 
     if (Object.keys(updateRow).length === 0) {
-      throw new RpcException({ statusCode: 400, message: 'No fields provided to update.' });
+      throw new RpcException({
+        statusCode: 400,
+        message: 'No fields provided to update.',
+      });
     }
 
     const { data, error } = await client
@@ -312,10 +425,18 @@ export class InventoryServiceService {
     return { success: true, data, message: 'Product updated successfully.' };
   }
 
-  async restockItem(payload: { item_id: string; quantity_added: number; token: string; confirm_password: string }) {
+  async restockItem(payload: {
+    item_id: string;
+    quantity_added: number;
+    token: string;
+    confirm_password: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
-    await verifyUserPassword(authUser.email as string, payload.confirm_password);
+    await verifyUserPassword(
+      authUser.email as string,
+      payload.confirm_password,
+    );
 
     const { item_id, quantity_added } = payload;
 
@@ -326,7 +447,8 @@ export class InventoryServiceService {
       .eq('item_id', item_id)
       .single();
 
-    if (fetchError || !item) throw new RpcException({ statusCode: 404, message: 'Item not found' });
+    if (fetchError || !item)
+      throw new RpcException({ statusCode: 404, message: 'Item not found' });
 
     const newStock = item.stock_quantity + quantity_added;
 
@@ -342,7 +464,7 @@ export class InventoryServiceService {
       success: true,
       transaction_id: `tx-restock-${item_id.substring(0, 8)}`,
       new_stock_quantity: newStock,
-      message: 'Inventory restocked and transaction logged.'
+      message: 'Inventory restocked and transaction logged.',
     };
   }
 
@@ -357,10 +479,17 @@ export class InventoryServiceService {
   // filters is_active=true) while staff's own GET /inventory keeps
   // showing it (deliberately unfiltered, same as staff pet/account
   // lists) so it can be reactivated later.
-  async deactivateItem(payload: { token: string; item_id: string; confirm_password: string }) {
+  async deactivateItem(payload: {
+    token: string;
+    item_id: string;
+    confirm_password: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
-    await verifyUserPassword(authUser.email as string, payload.confirm_password);
+    await verifyUserPassword(
+      authUser.email as string,
+      payload.confirm_password,
+    );
 
     const { data, error } = await client
       .schema('inventory')
@@ -371,15 +500,28 @@ export class InventoryServiceService {
       .maybeSingle();
 
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Item not found.' });
+    if (!data)
+      throw new RpcException({ statusCode: 404, message: 'Item not found.' });
 
-    return { success: true, item_id: data.item_id, is_active: data.is_active, message: 'Product deactivated.' };
+    return {
+      success: true,
+      item_id: data.item_id,
+      is_active: data.is_active,
+      message: 'Product deactivated.',
+    };
   }
 
-  async reactivateItem(payload: { token: string; item_id: string; confirm_password: string }) {
+  async reactivateItem(payload: {
+    token: string;
+    item_id: string;
+    confirm_password: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
-    await verifyUserPassword(authUser.email as string, payload.confirm_password);
+    await verifyUserPassword(
+      authUser.email as string,
+      payload.confirm_password,
+    );
 
     const { data, error } = await client
       .schema('inventory')
@@ -390,9 +532,15 @@ export class InventoryServiceService {
       .maybeSingle();
 
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Item not found.' });
+    if (!data)
+      throw new RpcException({ statusCode: 404, message: 'Item not found.' });
 
-    return { success: true, item_id: data.item_id, is_active: data.is_active, message: 'Product reactivated.' };
+    return {
+      success: true,
+      item_id: data.item_id,
+      is_active: data.is_active,
+      message: 'Product reactivated.',
+    };
   }
 
   // =====================================
@@ -400,7 +548,7 @@ export class InventoryServiceService {
   // =====================================
   async getLowStock(token: string) {
     const client = SupabaseFactory.createUserClient(token);
-    
+
     const { data, error } = await client
       .schema('inventory')
       .from('low_stock_alerts')
@@ -413,7 +561,12 @@ export class InventoryServiceService {
   // =====================================
   // UPDATED: Option 2 Architecture (All-in-one POS flow)
   // =====================================
-  async deductInventory(payload: { barcode: string; quantity_used: number; service_request_id?: string; token: string }) {
+  async deductInventory(payload: {
+    barcode: string;
+    quantity_used: number;
+    service_request_id?: string;
+    token: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const { barcode, quantity_used } = payload;
 
@@ -421,16 +574,22 @@ export class InventoryServiceService {
     const { data: item, error: fetchError } = await client
       .schema('inventory')
       .from('inventory')
-      .select('item_id, name, stock_quantity, low_stock_threshold, price') 
-      .eq('barcode_id', barcode)                    
+      .select('item_id, name, stock_quantity, low_stock_threshold, price')
+      .eq('barcode_id', barcode)
       .single();
 
     if (fetchError || !item) {
-      throw new RpcException({ statusCode: 404, message: 'Barcode not recognized in inventory.' });
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Barcode not recognized in inventory.',
+      });
     }
 
     if (item.stock_quantity < quantity_used) {
-      throw new RpcException({ statusCode: 409, message: `Insufficient stock for ${item.name}. Only ${item.stock_quantity} left.` });
+      throw new RpcException({
+        statusCode: 409,
+        message: `Insufficient stock for ${item.name}. Only ${item.stock_quantity} left.`,
+      });
     }
 
     const newStock = item.stock_quantity - quantity_used;
@@ -457,7 +616,7 @@ export class InventoryServiceService {
       item_id: item.item_id,
       item_name: item.name,
       unit_price: item.price,
-      remaining_stock: newStock
+      remaining_stock: newStock,
     };
   }
 
@@ -469,7 +628,11 @@ export class InventoryServiceService {
   // month/year instead of startDate/endDate to match the view's real grain
   // (same shape as the Executive Dashboard / SLA Compliance endpoints).
   // =====================================
-  async getDeductionReport(payload: { month: string; year: string; token: string }) {
+  async getDeductionReport(payload: {
+    month: string;
+    year: string;
+    token: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const bookingPeriod = `${payload.year}-${String(payload.month).padStart(2, '0')}`;
@@ -477,7 +640,9 @@ export class InventoryServiceService {
     const { data, error } = await client
       .schema('inventory')
       .from('deduction_report')
-      .select('item_name, item_category, total_quantity_consumed, total_revenue_generated')
+      .select(
+        'item_name, item_category, total_quantity_consumed, total_revenue_generated',
+      )
       .eq('booking_period', bookingPeriod)
       .order('total_quantity_consumed', { ascending: false });
 
@@ -487,7 +652,7 @@ export class InventoryServiceService {
       success: true,
       period: bookingPeriod,
       total_unique_items_used: data?.length || 0,
-      data: data || []
+      data: data || [],
     };
   }
 
@@ -497,9 +662,19 @@ export class InventoryServiceService {
 
   // Public storefront browse — no user token exists for guests, so this
   // uses the admin client, scoped strictly to is_active = true rows only.
-  async getShopProducts(filters: { category?: string; search?: string; minPrice?: string; maxPrice?: string; page?: string | number; pageSize?: string | number }) {
+  async getShopProducts(filters: {
+    category?: string;
+    search?: string;
+    minPrice?: string;
+    maxPrice?: string;
+    page?: string | number;
+    pageSize?: string | number;
+  }) {
     const client = SupabaseFactory.createAdminClient();
-    const { page, pageSize, from, to } = parsePagination(filters.page, filters.pageSize);
+    const { page, pageSize, from, to } = parsePagination(
+      filters.page,
+      filters.pageSize,
+    );
 
     let query = client
       .schema('inventory')
@@ -518,7 +693,10 @@ export class InventoryServiceService {
       .range(from, to);
 
     if (error) throw new RpcException(error.message);
-    return { success: true, ...buildPaginatedResponse(data || [], page, pageSize, count || 0) };
+    return {
+      success: true,
+      ...buildPaginatedResponse(data || [], page, pageSize, count || 0),
+    };
   }
 
   async getWishlist(payload: { token: string; ownerId: string }) {
@@ -553,7 +731,11 @@ export class InventoryServiceService {
     return { success: true, data };
   }
 
-  async addToWishlist(payload: { token: string; ownerId: string; itemId: string }) {
+  async addToWishlist(payload: {
+    token: string;
+    ownerId: string;
+    itemId: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const { data, error } = await client
@@ -567,10 +749,18 @@ export class InventoryServiceService {
       .maybeSingle();
 
     if (error) throw new RpcException(error.message);
-    return { success: true, wishlist_id: data?.wishlist_id, message: 'Added to wishlist.' };
+    return {
+      success: true,
+      wishlist_id: data?.wishlist_id,
+      message: 'Added to wishlist.',
+    };
   }
 
-  async removeFromWishlist(payload: { token: string; ownerId: string; itemId: string }) {
+  async removeFromWishlist(payload: {
+    token: string;
+    ownerId: string;
+    itemId: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const { error } = await client
@@ -584,14 +774,19 @@ export class InventoryServiceService {
     return { success: true, message: 'Removed from wishlist.' };
   }
 
-  private async getCartWithProducts(client: ReturnType<typeof SupabaseFactory.createUserClient>, ownerId: string, cartItemIds?: string[]) {
+  private async getCartWithProducts(
+    client: ReturnType<typeof SupabaseFactory.createUserClient>,
+    ownerId: string,
+    cartItemIds?: string[],
+  ) {
     let query = client
       .schema('inventory')
       .from('cart_items')
       .select('cart_item_id, item_id, quantity, created_at')
       .eq('user_id', ownerId)
       .order('created_at', { ascending: true });
-    if (cartItemIds && cartItemIds.length > 0) query = query.in('cart_item_id', cartItemIds);
+    if (cartItemIds && cartItemIds.length > 0)
+      query = query.in('cart_item_id', cartItemIds);
 
     const { data: rows, error } = await query;
 
@@ -604,7 +799,10 @@ export class InventoryServiceService {
       const foundIds = new Set((rows || []).map((r) => r.cart_item_id));
       const missing = cartItemIds.filter((id) => !foundIds.has(id));
       if (missing.length > 0) {
-        throw new RpcException({ statusCode: 400, message: `These cart items were not found in your cart: ${missing.join(', ')}` });
+        throw new RpcException({
+          statusCode: 400,
+          message: `These cart items were not found in your cart: ${missing.join(', ')}`,
+        });
       }
     }
     if (!rows || rows.length === 0) return { items: [], subtotal: 0 };
@@ -625,7 +823,10 @@ export class InventoryServiceService {
       const product = productMap.get(r.item_id);
       let unitPrice = 0;
       if (product) {
-        unitPrice = product.is_sale && product.sale_price ? product.sale_price : product.price;
+        unitPrice =
+          product.is_sale && product.sale_price
+            ? product.sale_price
+            : product.price;
       }
       const lineTotal = unitPrice * r.quantity;
       subtotal += lineTotal;
@@ -644,13 +845,22 @@ export class InventoryServiceService {
 
   async getCart(payload: { token: string; ownerId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { items, subtotal } = await this.getCartWithProducts(client, payload.ownerId);
+    const { items, subtotal } = await this.getCartWithProducts(
+      client,
+      payload.ownerId,
+    );
     return { success: true, data: items, subtotal };
   }
 
-  async addToCart(payload: { token: string; ownerId: string; itemId: string; quantity: number }) {
+  async addToCart(payload: {
+    token: string;
+    ownerId: string;
+    itemId: string;
+    quantity: number;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const quantity = payload.quantity && payload.quantity > 0 ? payload.quantity : 1;
+    const quantity =
+      payload.quantity && payload.quantity > 0 ? payload.quantity : 1;
 
     const { data: existing } = await client
       .schema('inventory')
@@ -664,7 +874,10 @@ export class InventoryServiceService {
       const { error } = await client
         .schema('inventory')
         .from('cart_items')
-        .update({ quantity: existing.quantity + quantity, updated_at: new Date().toISOString() })
+        .update({
+          quantity: existing.quantity + quantity,
+          updated_at: new Date().toISOString(),
+        })
         .eq('cart_item_id', existing.cart_item_id);
 
       if (error) throw new RpcException(error.message);
@@ -672,7 +885,11 @@ export class InventoryServiceService {
       const { error } = await client
         .schema('inventory')
         .from('cart_items')
-        .insert({ user_id: payload.ownerId, item_id: payload.itemId, quantity });
+        .insert({
+          user_id: payload.ownerId,
+          item_id: payload.itemId,
+          quantity,
+        });
 
       if (error) throw new RpcException(error.message);
     }
@@ -687,29 +904,48 @@ export class InventoryServiceService {
   // a 0-row update, so this always reported success while silently
   // changing nothing. Confirmed live: updated a real cart line, got
   // success:true, quantity was unchanged on re-fetch.
-  async updateCartItem(payload: { token: string; ownerId: string; cartItemId: string; quantity: number }) {
+  async updateCartItem(payload: {
+    token: string;
+    ownerId: string;
+    cartItemId: string;
+    quantity: number;
+  }) {
     if (!payload.quantity || payload.quantity <= 0) {
-      throw new RpcException({ statusCode: 400, message: 'quantity must be a positive number.' });
+      throw new RpcException({
+        statusCode: 400,
+        message: 'quantity must be a positive number.',
+      });
     }
 
     const client = SupabaseFactory.createUserClient(payload.token);
     const { data, error } = await client
       .schema('inventory')
       .from('cart_items')
-      .update({ quantity: payload.quantity, updated_at: new Date().toISOString() })
+      .update({
+        quantity: payload.quantity,
+        updated_at: new Date().toISOString(),
+      })
       .eq('user_id', payload.ownerId)
       .eq('cart_item_id', payload.cartItemId)
       .select('cart_item_id')
       .maybeSingle();
 
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Cart item not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Cart item not found.',
+      });
     return { success: true, message: 'Cart item updated.' };
   }
 
   // GAP FIX: same cart_item_id vs item_id column mismatch as updateCartItem
   // above — delete() silently matched 0 rows and still reported success.
-  async removeFromCart(payload: { token: string; ownerId: string; cartItemId: string }) {
+  async removeFromCart(payload: {
+    token: string;
+    ownerId: string;
+    cartItemId: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const { data, error } = await client
       .schema('inventory')
@@ -721,21 +957,39 @@ export class InventoryServiceService {
       .maybeSingle();
 
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Cart item not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Cart item not found.',
+      });
     return { success: true, message: 'Removed from cart.' };
   }
 
-  async checkout(payload: { token: string; ownerId: string; deliveryMethod: string; cartItemIds?: string[] }) {
+  async checkout(payload: {
+    token: string;
+    ownerId: string;
+    deliveryMethod: string;
+    cartItemIds?: string[];
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const deliveryMethod = payload.deliveryMethod === 'delivery' ? 'delivery' : 'pickup';
+    const deliveryMethod =
+      payload.deliveryMethod === 'delivery' ? 'delivery' : 'pickup';
     const deliveryFee = deliveryMethod === 'delivery' ? 50 : 0;
 
-    const { items, subtotal } = await this.getCartWithProducts(client, payload.ownerId, payload.cartItemIds);
-    if (items.length === 0) throw new RpcException({ statusCode: 400, message: 'Cart is empty.' });
+    const { items, subtotal } = await this.getCartWithProducts(
+      client,
+      payload.ownerId,
+      payload.cartItemIds,
+    );
+    if (items.length === 0)
+      throw new RpcException({ statusCode: 400, message: 'Cart is empty.' });
 
     for (const line of items) {
       if (!line.product || line.product.stock_quantity < line.quantity) {
-        throw new RpcException({ statusCode: 409, message: `Insufficient stock for ${line.product?.name || 'an item in your cart'}.` });
+        throw new RpcException({
+          statusCode: 409,
+          message: `Insufficient stock for ${line.product?.name || 'an item in your cart'}.`,
+        });
       }
     }
 
@@ -765,7 +1019,10 @@ export class InventoryServiceService {
       subtotal: line.line_total,
     }));
 
-    const { error: itemsError } = await client.schema('inventory').from('order_items').insert(orderItemsPayload);
+    const { error: itemsError } = await client
+      .schema('inventory')
+      .from('order_items')
+      .insert(orderItemsPayload);
     if (itemsError) throw new RpcException(itemsError.message);
 
     // Stock deduction uses the admin client, not the caller's own token: a
@@ -789,20 +1046,31 @@ export class InventoryServiceService {
         .update({ stock_quantity: newStock })
         .eq('item_id', line.item_id);
 
-      if (stockError) throw new RpcException(`Failed to deduct stock for ${line.product.name}: ${stockError.message}`);
+      if (stockError)
+        throw new RpcException(
+          `Failed to deduct stock for ${line.product.name}: ${stockError.message}`,
+        );
     }, Promise.resolve());
 
     // GAP FIX: previously always cleared the caller's ENTIRE cart — with a
     // partial checkout (cartItemIds provided), only the lines that were
     // actually just ordered may be removed; anything left unselected must
     // stay in the cart for later, not get silently deleted alongside it.
-    let clearQuery = client.schema('inventory').from('cart_items').delete().eq('user_id', payload.ownerId);
+    let clearQuery = client
+      .schema('inventory')
+      .from('cart_items')
+      .delete()
+      .eq('user_id', payload.ownerId);
     if (payload.cartItemIds && payload.cartItemIds.length > 0) {
       clearQuery = clearQuery.in('cart_item_id', payload.cartItemIds);
     }
     const { error: clearCartError } = await clearQuery;
 
-    if (clearCartError) console.warn('Failed to clear cart after checkout:', clearCartError.message);
+    if (clearCartError)
+      console.warn(
+        'Failed to clear cart after checkout:',
+        clearCartError.message,
+      );
 
     return {
       success: true,
@@ -815,11 +1083,23 @@ export class InventoryServiceService {
     };
   }
 
-  async getMyOrders(payload: { token: string; ownerId: string; page?: string | number; pageSize?: string | number }) {
+  async getMyOrders(payload: {
+    token: string;
+    ownerId: string;
+    page?: string | number;
+    pageSize?: string | number;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+    const { page, pageSize, from, to } = parsePagination(
+      payload.page,
+      payload.pageSize,
+    );
 
-    const { data: orders, error, count } = await client
+    const {
+      data: orders,
+      error,
+      count,
+    } = await client
       .schema('inventory')
       .from('orders')
       .select('*', { count: 'exact' })
@@ -829,7 +1109,11 @@ export class InventoryServiceService {
       .range(from, to);
 
     if (error) throw new RpcException(error.message);
-    if (!orders || orders.length === 0) return { success: true, ...buildPaginatedResponse([], page, pageSize, count || 0) };
+    if (!orders || orders.length === 0)
+      return {
+        success: true,
+        ...buildPaginatedResponse([], page, pageSize, count || 0),
+      };
 
     const orderIds = orders.map((o) => o.order_id);
     const { data: orderItems, error: itemsError } = await client
@@ -845,7 +1129,10 @@ export class InventoryServiceService {
       .schema('inventory')
       .from('inventory')
       .select('item_id, name, image_urls')
-      .in('item_id', itemIds.length ? itemIds : ['00000000-0000-0000-0000-000000000000']);
+      .in(
+        'item_id',
+        itemIds.length ? itemIds : ['00000000-0000-0000-0000-000000000000'],
+      );
 
     const productMap = new Map((products || []).map((p) => [p.item_id, p]));
 
@@ -856,7 +1143,10 @@ export class InventoryServiceService {
         .map((i) => ({ ...i, product: productMap.get(i.item_id) || null })),
     }));
 
-    return { success: true, ...buildPaginatedResponse(data, page, pageSize, count || 0) };
+    return {
+      success: true,
+      ...buildPaginatedResponse(data, page, pageSize, count || 0),
+    };
   }
 
   // =====================================
@@ -867,11 +1157,26 @@ export class InventoryServiceService {
   // the staff member's own authenticated session, gated by a real RLS
   // policy, not the admin client.
   // =====================================
-  private static readonly VALID_ORDER_STATUSES = ['pending', 'confirmed', 'ready', 'completed', 'cancelled'];
+  private static readonly VALID_ORDER_STATUSES = [
+    'pending',
+    'confirmed',
+    'ready',
+    'completed',
+    'cancelled',
+  ];
 
-  async updateOrderStatus(payload: { token: string; orderId: string; status: string }) {
-    if (!InventoryServiceService.VALID_ORDER_STATUSES.includes(payload.status)) {
-      throw new RpcException({ statusCode: 400, message: `status must be one of: ${InventoryServiceService.VALID_ORDER_STATUSES.join(', ')}` });
+  async updateOrderStatus(payload: {
+    token: string;
+    orderId: string;
+    status: string;
+  }) {
+    if (
+      !InventoryServiceService.VALID_ORDER_STATUSES.includes(payload.status)
+    ) {
+      throw new RpcException({
+        statusCode: 400,
+        message: `status must be one of: ${InventoryServiceService.VALID_ORDER_STATUSES.join(', ')}`,
+      });
     }
 
     const client = SupabaseFactory.createUserClient(payload.token);
@@ -883,9 +1188,15 @@ export class InventoryServiceService {
       .select()
       .single();
 
-    if (error || !data) throw new RpcException({ statusCode: 404, message: 'Order not found.' });
+    if (error || !data)
+      throw new RpcException({ statusCode: 404, message: 'Order not found.' });
 
-    return { success: true, order_id: data.order_id, status: data.status, message: 'Order status updated.' };
+    return {
+      success: true,
+      order_id: data.order_id,
+      status: data.status,
+      message: 'Order status updated.',
+    };
   }
 
   // GAP FIX: internal-only — reached exclusively via a TCP call from the
@@ -895,19 +1206,30 @@ export class InventoryServiceService {
   // for payment state would collide with VALID_ORDER_STATUSES/
   // CANCELLABLE_ORDER_STATUSES). Admin client: system-internal write
   // triggered by a staff review action, not the Pet Owner's own session.
-  async setOrderPaymentStatus(payload: { orderId: string; paymentStatus: string }) {
+  async setOrderPaymentStatus(payload: {
+    orderId: string;
+    paymentStatus: string;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
     const { data, error } = await adminClient
       .schema('inventory')
       .from('orders')
-      .update({ payment_status: payload.paymentStatus, updated_at: new Date().toISOString() })
+      .update({
+        payment_status: payload.paymentStatus,
+        updated_at: new Date().toISOString(),
+      })
       .eq('order_id', payload.orderId)
       .select('order_id, payment_status')
       .maybeSingle();
 
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Order not found.' });
-    return { success: true, order_id: data.order_id, payment_status: data.payment_status };
+    if (!data)
+      throw new RpcException({ statusCode: 404, message: 'Order not found.' });
+    return {
+      success: true,
+      order_id: data.order_id,
+      payment_status: data.payment_status,
+    };
   }
 
   // GAP FIX: Pet Owner self-cancellation. Blocked once the order is already
@@ -920,7 +1242,11 @@ export class InventoryServiceService {
   // own order is a business-appropriate write, scoped by RLS to their own row).
   private static readonly CANCELLABLE_ORDER_STATUSES = ['pending', 'confirmed'];
 
-  async cancelMyOrder(payload: { token: string; ownerId: string; orderId: string }) {
+  async cancelMyOrder(payload: {
+    token: string;
+    ownerId: string;
+    orderId: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const { data: order, error: orderError } = await client
@@ -931,10 +1257,16 @@ export class InventoryServiceService {
       .eq('user_id', payload.ownerId)
       .single();
 
-    if (orderError || !order) throw new RpcException({ statusCode: 404, message: 'Order not found.' });
+    if (orderError || !order)
+      throw new RpcException({ statusCode: 404, message: 'Order not found.' });
 
-    if (!InventoryServiceService.CANCELLABLE_ORDER_STATUSES.includes(order.status)) {
-      throw new RpcException({ statusCode: 409, message: `Order can no longer be cancelled — it is already "${order.status}".` });
+    if (
+      !InventoryServiceService.CANCELLABLE_ORDER_STATUSES.includes(order.status)
+    ) {
+      throw new RpcException({
+        statusCode: 409,
+        message: `Order can no longer be cancelled — it is already "${order.status}".`,
+      });
     }
 
     const { data: orderItems, error: itemsError } = await client
@@ -966,7 +1298,10 @@ export class InventoryServiceService {
         .from('inventory')
         .update({ stock_quantity: item.stock_quantity + line.quantity })
         .eq('item_id', line.item_id);
-      if (restockError) throw new RpcException(`Failed to restock item during cancellation: ${restockError.message}`);
+      if (restockError)
+        throw new RpcException(
+          `Failed to restock item during cancellation: ${restockError.message}`,
+        );
     }, Promise.resolve());
 
     const { error: updateError } = await client
@@ -976,7 +1311,12 @@ export class InventoryServiceService {
       .eq('order_id', payload.orderId);
     if (updateError) throw new RpcException(updateError.message);
 
-    return { success: true, order_id: payload.orderId, status: 'cancelled', message: 'Order cancelled and stock restored.' };
+    return {
+      success: true,
+      order_id: payload.orderId,
+      status: 'cancelled',
+      message: 'Order cancelled and stock restored.',
+    };
   }
 
   // =====================================
@@ -987,11 +1327,20 @@ export class InventoryServiceService {
   // empty, entirely owner-defined and maintained over time.
   // =====================================
   private static readonly SERVICE_TYPE_MAP: { [key: string]: number } = {
-    grooming: 1, boarding: 2, daycare: 3,
-    training: 4, vet_consultations: 5, essentials: 6,
+    grooming: 1,
+    boarding: 2,
+    daycare: 3,
+    training: 4,
+    vet_consultations: 5,
+    essentials: 6,
   };
   private static readonly SERVICE_TYPE_NAMES: { [id: number]: string } =
-    Object.fromEntries(Object.entries(InventoryServiceService.SERVICE_TYPE_MAP).map(([k, v]) => [v, k]));
+    Object.fromEntries(
+      Object.entries(InventoryServiceService.SERVICE_TYPE_MAP).map(([k, v]) => [
+        v,
+        k,
+      ]),
+    );
 
   async getServiceSupplies(payload: { token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
@@ -1013,12 +1362,16 @@ export class InventoryServiceService {
         .select('item_id, name')
         .in('item_id', itemIds);
       if (itemsError) throw new RpcException(itemsError.message);
-      itemNamesMap = new Map((items || []).map((i: any) => [i.item_id, i.name]));
+      itemNamesMap = new Map(
+        (items || []).map((i: any) => [i.item_id, i.name]),
+      );
     }
 
     const resolved = (mappings || []).map((m: any) => ({
       mapping_id: m.mapping_id,
-      service_type: InventoryServiceService.SERVICE_TYPE_NAMES[m.service_type_id] || String(m.service_type_id),
+      service_type:
+        InventoryServiceService.SERVICE_TYPE_NAMES[m.service_type_id] ||
+        String(m.service_type_id),
       item_id: m.item_id,
       item_name: itemNamesMap.get(m.item_id) || 'Unknown Item',
       uses_per_item: m.uses_per_item,
@@ -1027,38 +1380,66 @@ export class InventoryServiceService {
     return { success: true, data: resolved };
   }
 
-  async createServiceSupply(payload: { token: string; service_type: string; item_id: string; uses_per_item: number }) {
+  async createServiceSupply(payload: {
+    token: string;
+    service_type: string;
+    item_id: string;
+    uses_per_item: number;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const serviceTypeId = InventoryServiceService.SERVICE_TYPE_MAP[payload.service_type];
+    const serviceTypeId =
+      InventoryServiceService.SERVICE_TYPE_MAP[payload.service_type];
     if (!serviceTypeId) {
-      throw new RpcException({ statusCode: 400, message: `service_type must be one of: ${Object.keys(InventoryServiceService.SERVICE_TYPE_MAP).join(', ')}` });
+      throw new RpcException({
+        statusCode: 400,
+        message: `service_type must be one of: ${Object.keys(InventoryServiceService.SERVICE_TYPE_MAP).join(', ')}`,
+      });
     }
 
     const { data, error } = await client
       .schema('inventory')
       .from('service_type_supplies')
-      .insert({ service_type_id: serviceTypeId, item_id: payload.item_id, uses_per_item: payload.uses_per_item })
+      .insert({
+        service_type_id: serviceTypeId,
+        item_id: payload.item_id,
+        uses_per_item: payload.uses_per_item,
+      })
       .select('mapping_id')
       .single();
 
     if (error) throw new RpcException(error.message);
 
-    return { success: true, mapping_id: data.mapping_id, message: 'Mapping created.' };
+    return {
+      success: true,
+      mapping_id: data.mapping_id,
+      message: 'Mapping created.',
+    };
   }
 
-  async updateServiceSupply(payload: { token: string; mapping_id: string; uses_per_item: number }) {
+  async updateServiceSupply(payload: {
+    token: string;
+    mapping_id: string;
+    uses_per_item: number;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const { data, error } = await client
       .schema('inventory')
       .from('service_type_supplies')
-      .update({ uses_per_item: payload.uses_per_item, updated_at: new Date().toISOString() })
+      .update({
+        uses_per_item: payload.uses_per_item,
+        updated_at: new Date().toISOString(),
+      })
       .eq('mapping_id', payload.mapping_id)
       .select()
       .single();
 
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Mapping not found.' });
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Mapping not found.',
+      });
 
     return { success: true, message: 'Mapping updated.' };
   }
@@ -1086,7 +1467,10 @@ export class InventoryServiceService {
   // used elsewhere in this codebase, e.g. booking.service.ts reading
   // qr_tracking) — no FK, resolved entirely in application code.
   // =====================================
-  async getProjectedShortages(payload: { token: string; lookaheadDays?: number }) {
+  async getProjectedShortages(payload: {
+    token: string;
+    lookaheadDays?: number;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const lookaheadDays = payload.lookaheadDays || 7;
 
@@ -1126,20 +1510,28 @@ export class InventoryServiceService {
 
     const bookingCountByServiceType = new Map<number, number>();
     (upcomingBookings || []).forEach((b: any) => {
-      bookingCountByServiceType.set(b.service_type_id, (bookingCountByServiceType.get(b.service_type_id) || 0) + 1);
+      bookingCountByServiceType.set(
+        b.service_type_id,
+        (bookingCountByServiceType.get(b.service_type_id) || 0) + 1,
+      );
     });
 
     const results = mappings.map((m: any) => {
       const item = itemsMap.get(m.item_id);
-      const upcomingCount = bookingCountByServiceType.get(m.service_type_id) || 0;
-      const projectedConsumption = m.uses_per_item > 0 ? upcomingCount / m.uses_per_item : 0;
+      const upcomingCount =
+        bookingCountByServiceType.get(m.service_type_id) || 0;
+      const projectedConsumption =
+        m.uses_per_item > 0 ? upcomingCount / m.uses_per_item : 0;
       const currentStock = item?.stock_quantity ?? 0;
-      const projectedRemainingStock = Math.round((currentStock - projectedConsumption) * 100) / 100;
+      const projectedRemainingStock =
+        Math.round((currentStock - projectedConsumption) * 100) / 100;
 
       return {
         item_id: m.item_id,
         item_name: item?.name || 'Unknown Item',
-        service_type: InventoryServiceService.SERVICE_TYPE_NAMES[m.service_type_id] || String(m.service_type_id),
+        service_type:
+          InventoryServiceService.SERVICE_TYPE_NAMES[m.service_type_id] ||
+          String(m.service_type_id),
         current_stock: currentStock,
         upcoming_bookings: upcomingCount,
         uses_per_item: m.uses_per_item,
@@ -1164,22 +1556,39 @@ export class InventoryServiceService {
   // Paginated in-memory, after aggregation — this list is derived (grouped
   // by user_id across all orders), not a direct table row set, so there's
   // no single query to .range() against.
-  async getCustomerList(payload: { token: string; page?: string | number; pageSize?: string | number }) {
+  async getCustomerList(payload: {
+    token: string;
+    page?: string | number;
+    pageSize?: string | number;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+    const { page, pageSize, from, to } = parsePagination(
+      payload.page,
+      payload.pageSize,
+    );
 
     const orders = await this.fetchAllOrders(client, 'user_id, total');
 
-    const statsByUser = new Map<string, { total_orders: number; total_spent: number }>();
+    const statsByUser = new Map<
+      string,
+      { total_orders: number; total_spent: number }
+    >();
     for (const o of orders || []) {
-      const s = statsByUser.get(o.user_id) || { total_orders: 0, total_spent: 0 };
+      const s = statsByUser.get(o.user_id) || {
+        total_orders: 0,
+        total_spent: 0,
+      };
       s.total_orders += 1;
       s.total_spent += Number(o.total) || 0;
       statsByUser.set(o.user_id, s);
     }
 
     const userIds = [...statsByUser.keys()];
-    if (userIds.length === 0) return { success: true, ...buildPaginatedResponse([], page, pageSize, 0) };
+    if (userIds.length === 0)
+      return {
+        success: true,
+        ...buildPaginatedResponse([], page, pageSize, 0),
+      };
 
     // Chunked: one .in() with every customer ID overflows undici's header limit
     // (same failure as getCustomerPurchasePatterns). Sorted by user_id after
@@ -1187,12 +1596,19 @@ export class InventoryServiceService {
     // slices would otherwise shift between requests.
     const CHUNK_SIZE = 150;
     const userChunks: string[][] = [];
-    for (let i = 0; i < userIds.length; i += CHUNK_SIZE) userChunks.push(userIds.slice(i, i + CHUNK_SIZE));
+    for (let i = 0; i < userIds.length; i += CHUNK_SIZE)
+      userChunks.push(userIds.slice(i, i + CHUNK_SIZE));
     // Safe to run in parallel: each chunk is an independent read, and the
     // comment above already establishes final ordering is re-sorted after
     // collection regardless of chunk arrival order.
     const userChunkResults = await Promise.all(
-      userChunks.map((chunk) => client.schema('core').from('users').select('user_id, name, email').in('user_id', chunk)),
+      userChunks.map((chunk) =>
+        client
+          .schema('core')
+          .from('users')
+          .select('user_id, name, email')
+          .in('user_id', chunk),
+      ),
     );
     const users: any[] = [];
     for (const { data: chunkUsers, error: usersError } of userChunkResults) {
@@ -1206,7 +1622,8 @@ export class InventoryServiceService {
         name: u.name,
         email: u.email,
         total_orders: statsByUser.get(u.user_id)!.total_orders,
-        total_spent: Math.round(statsByUser.get(u.user_id)!.total_spent * 100) / 100,
+        total_spent:
+          Math.round(statsByUser.get(u.user_id)!.total_spent * 100) / 100,
       }))
       .sort((a, b) => {
         if (a.user_id < b.user_id) return -1;
@@ -1214,11 +1631,22 @@ export class InventoryServiceService {
         return 0;
       });
 
-    return { success: true, ...buildPaginatedResponse(fullData.slice(from, to + 1), page, pageSize, fullData.length) };
+    return {
+      success: true,
+      ...buildPaginatedResponse(
+        fullData.slice(from, to + 1),
+        page,
+        pageSize,
+        fullData.length,
+      ),
+    };
   }
 
   // Per-owner drill-down: full buying pattern for one specific customer.
-  async getCustomerPurchaseSummary(payload: { token: string; user_id: string }) {
+  async getCustomerPurchaseSummary(payload: {
+    token: string;
+    user_id: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const { data: owner, error: ownerError } = await client
@@ -1227,7 +1655,11 @@ export class InventoryServiceService {
       .select('user_id, name, email')
       .eq('user_id', payload.user_id)
       .single();
-    if (ownerError || !owner) throw new RpcException({ statusCode: 404, message: 'Customer not found.' });
+    if (ownerError || !owner)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Customer not found.',
+      });
 
     const { data: orders, error } = await client
       .schema('inventory')
@@ -1251,7 +1683,10 @@ export class InventoryServiceService {
     }
 
     const orderIds = orders.map((o: any) => o.order_id);
-    const totalSpent = orders.reduce((sum: number, o: any) => sum + (Number(o.total) || 0), 0);
+    const totalSpent = orders.reduce(
+      (sum: number, o: any) => sum + (Number(o.total) || 0),
+      0,
+    );
 
     const { data: items, error: itemsError } = await client
       .schema('inventory')
@@ -1260,9 +1695,15 @@ export class InventoryServiceService {
       .in('order_id', orderIds);
     if (itemsError) throw new RpcException(itemsError.message);
 
-    const itemStats = new Map<string, { total_quantity: number; orderIdsSeen: Set<string> }>();
+    const itemStats = new Map<
+      string,
+      { total_quantity: number; orderIdsSeen: Set<string> }
+    >();
     for (const row of items || []) {
-      const stat = itemStats.get(row.item_id) || { total_quantity: 0, orderIdsSeen: new Set<string>() };
+      const stat = itemStats.get(row.item_id) || {
+        total_quantity: 0,
+        orderIdsSeen: new Set<string>(),
+      };
       stat.total_quantity += row.quantity;
       stat.orderIdsSeen.add(row.order_id);
       itemStats.set(row.item_id, stat);
@@ -1273,9 +1714,14 @@ export class InventoryServiceService {
       .schema('inventory')
       .from('inventory')
       .select('item_id, name')
-      .in('item_id', itemIds.length ? itemIds : ['00000000-0000-0000-0000-000000000000']);
+      .in(
+        'item_id',
+        itemIds.length ? itemIds : ['00000000-0000-0000-0000-000000000000'],
+      );
     if (productsError) throw new RpcException(productsError.message);
-    const productNameMap = new Map((products || []).map((p: any) => [p.item_id, p.name]));
+    const productNameMap = new Map(
+      (products || []).map((p: any) => [p.item_id, p.name]),
+    );
 
     const mostOrderedItems = itemIds
       .map((id) => ({
@@ -1328,7 +1774,8 @@ export class InventoryServiceService {
   // Complexity under control — same chunking logic as before, unchanged.
   private chunkArray<T>(arr: T[], size: number): T[][] {
     const chunks: T[][] = [];
-    for (let i = 0; i < arr.length; i += size) chunks.push(arr.slice(i, i + size));
+    for (let i = 0; i < arr.length; i += size)
+      chunks.push(arr.slice(i, i + size));
     return chunks;
   }
 
@@ -1345,7 +1792,13 @@ export class InventoryServiceService {
   // the output (caller only ever merges into Maps).
   private async fetchOrderItemsChunked(client: any, orderIds: string[]) {
     const results = await Promise.all(
-      this.chunkArray(orderIds, 150).map((chunk) => client.schema('inventory').from('order_items').select('order_id, item_id, quantity').in('order_id', chunk)),
+      this.chunkArray(orderIds, 150).map((chunk) =>
+        client
+          .schema('inventory')
+          .from('order_items')
+          .select('order_id, item_id, quantity')
+          .in('order_id', chunk),
+      ),
     );
     const items: any[] = [];
     for (const { data, error } of results) {
@@ -1360,7 +1813,13 @@ export class InventoryServiceService {
   // base grew past this one's safe threshold too.
   private async fetchProductNamesChunked(client: any, itemIds: string[]) {
     const results = await Promise.all(
-      this.chunkArray(itemIds, 150).map((chunk) => client.schema('inventory').from('inventory').select('item_id, name').in('item_id', chunk)),
+      this.chunkArray(itemIds, 150).map((chunk) =>
+        client
+          .schema('inventory')
+          .from('inventory')
+          .select('item_id, name')
+          .in('item_id', chunk),
+      ),
     );
     const products: any[] = [];
     for (const { data, error } of results) {
@@ -1372,7 +1831,13 @@ export class InventoryServiceService {
 
   private async fetchUsersChunked(client: any, userIds: string[]) {
     const results = await Promise.all(
-      this.chunkArray(userIds, 150).map((chunk) => client.schema('core').from('users').select('user_id, name, email').in('user_id', chunk)),
+      this.chunkArray(userIds, 150).map((chunk) =>
+        client
+          .schema('core')
+          .from('users')
+          .select('user_id, name, email')
+          .in('user_id', chunk),
+      ),
     );
     const users: any[] = [];
     for (const { data, error } of results) {
@@ -1385,12 +1850,20 @@ export class InventoryServiceService {
   async getCustomerPurchasePatterns(payload: { token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
-    const orders = await this.fetchAllOrders(client, 'order_id, user_id, total');
+    const orders = await this.fetchAllOrders(
+      client,
+      'order_id, user_id, total',
+    );
 
     if (!orders || orders.length === 0) return { success: true, data: [] };
 
-    const orderIdToUser = new Map(orders.map((o: any) => [o.order_id, o.user_id]));
-    const userStats = new Map<string, { total_orders: number; total_spent: number }>();
+    const orderIdToUser = new Map(
+      orders.map((o: any) => [o.order_id, o.user_id]),
+    );
+    const userStats = new Map<
+      string,
+      { total_orders: number; total_spent: number }
+    >();
     for (const o of orders) {
       const s = userStats.get(o.user_id) || { total_orders: 0, total_spent: 0 };
       s.total_orders += 1;
@@ -1401,20 +1874,30 @@ export class InventoryServiceService {
     const orderIds = orders.map((o: any) => o.order_id);
     const items = await this.fetchOrderItemsChunked(client, orderIds);
 
-    const perUserItemStats = new Map<string, Map<string, { total_quantity: number; orderIdsSeen: Set<string> }>>();
+    const perUserItemStats = new Map<
+      string,
+      Map<string, { total_quantity: number; orderIdsSeen: Set<string> }>
+    >();
     for (const row of items || []) {
       const userId = orderIdToUser.get(row.order_id);
       if (!userId) continue;
-      if (!perUserItemStats.has(userId)) perUserItemStats.set(userId, new Map());
+      if (!perUserItemStats.has(userId))
+        perUserItemStats.set(userId, new Map());
       const itemMap = perUserItemStats.get(userId)!;
-      const stat = itemMap.get(row.item_id) || { total_quantity: 0, orderIdsSeen: new Set<string>() };
+      const stat = itemMap.get(row.item_id) || {
+        total_quantity: 0,
+        orderIdsSeen: new Set<string>(),
+      };
       stat.total_quantity += row.quantity;
       stat.orderIdsSeen.add(row.order_id);
       itemMap.set(row.item_id, stat);
     }
 
     const allItemIds = [...new Set((items || []).map((i: any) => i.item_id))];
-    const productNameMap = await this.fetchProductNamesChunked(client, allItemIds);
+    const productNameMap = await this.fetchProductNamesChunked(
+      client,
+      allItemIds,
+    );
 
     const userIds = [...userStats.keys()];
     const userMap = await this.fetchUsersChunked(client, userIds);
@@ -1434,7 +1917,11 @@ export class InventoryServiceService {
 
         const stats = userStats.get(userId)!;
         return {
-          owner: userMap.get(userId) || { user_id: userId, name: 'Unknown', email: 'Unknown' },
+          owner: userMap.get(userId) || {
+            user_id: userId,
+            name: 'Unknown',
+            email: 'Unknown',
+          },
           total_orders: stats.total_orders,
           total_spent: Math.round(stats.total_spent * 100) / 100,
           most_ordered_items: mostOrderedItems,
@@ -1471,7 +1958,9 @@ export class InventoryServiceService {
       .limit(20);
     if (logError) throw new RpcException(logError.message);
 
-    const loggedByIds = [...new Set((log || []).map((l: any) => l.logged_by).filter(Boolean))];
+    const loggedByIds = [
+      ...new Set((log || []).map((l: any) => l.logged_by).filter(Boolean)),
+    ];
     let staffMap = new Map<string, string>();
     if (loggedByIds.length > 0) {
       // Admin client: core.users RLS only lets a caller read their own row,
@@ -1479,7 +1968,11 @@ export class InventoryServiceService {
       // would silently return zero rows (not an error) — same gap already
       // fixed this session in booking.service.ts/qr-tracking.service.ts.
       const adminClient = SupabaseFactory.createAdminClient();
-      const { data: staff } = await adminClient.schema('core').from('users').select('user_id, name').in('user_id', loggedByIds);
+      const { data: staff } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('user_id, name')
+        .in('user_id', loggedByIds);
       staffMap = new Map((staff || []).map((s: any) => [s.user_id, s.name]));
     }
 
@@ -1500,7 +1993,11 @@ export class InventoryServiceService {
     };
   }
 
-  async logWaterChange(payload: { token: string; change: number; note?: string }) {
+  async logWaterChange(payload: {
+    token: string;
+    change: number;
+    note?: string;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
 
@@ -1515,19 +2012,29 @@ export class InventoryServiceService {
     // Clamp to [0, capacity] — a log entry always records the real change
     // requested, but the running level can't go negative or overflow the
     // tank, same as how physical stock can't either.
-    const newLevel = Math.min(Number(current.capacity_gallons), Math.max(0, Number(current.current_gallons) + payload.change));
+    const newLevel = Math.min(
+      Number(current.capacity_gallons),
+      Math.max(0, Number(current.current_gallons) + payload.change),
+    );
 
     const { error: updateError } = await client
       .schema('inventory')
       .from('water_supply')
-      .update({ current_gallons: newLevel, updated_at: new Date().toISOString() })
+      .update({
+        current_gallons: newLevel,
+        updated_at: new Date().toISOString(),
+      })
       .eq('id', 1);
     if (updateError) throw new RpcException(updateError.message);
 
     const { data: logRow, error: logError } = await client
       .schema('inventory')
       .from('water_log')
-      .insert({ change: payload.change, note: payload.note ?? null, logged_by: authUser.id })
+      .insert({
+        change: payload.change,
+        note: payload.note ?? null,
+        logged_by: authUser.id,
+      })
       .select('log_id, change, note, logged_by, logged_at')
       .single();
     if (logError) throw new RpcException(logError.message);
@@ -1536,7 +2043,12 @@ export class InventoryServiceService {
       success: true,
       data: {
         current_gallons: newLevel,
-        log_entry: { log_id: logRow.log_id, change: Number(logRow.change), note: logRow.note, logged_at: logRow.logged_at },
+        log_entry: {
+          log_id: logRow.log_id,
+          change: Number(logRow.change),
+          note: logRow.note,
+          logged_at: logRow.logged_at,
+        },
       },
     };
   }
@@ -1549,37 +2061,73 @@ export class InventoryServiceService {
       .select('*')
       .order('name', { ascending: true });
     if (error) throw new RpcException(error.message);
-    return { success: true, data: (data || []).map((row: any) => this.formatGuestItem(row)) };
+    return {
+      success: true,
+      data: (data || []).map((row: any) => this.formatGuestItem(row)),
+    };
   }
 
-  async createGuestItem(payload: { token: string; name: string; category?: string; available?: number }) {
+  async createGuestItem(payload: {
+    token: string;
+    name: string;
+    category?: string;
+    available?: number;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const authUser = await verifySupabaseUserRpc(client);
 
     const { data, error } = await client
       .schema('inventory')
       .from('guest_items')
-      .insert({ name: payload.name, category: payload.category ?? null, available: payload.available ?? 0, created_by: authUser.id })
+      .insert({
+        name: payload.name,
+        category: payload.category ?? null,
+        available: payload.available ?? 0,
+        created_by: authUser.id,
+      })
       .select()
       .single();
     if (error) throw new RpcException(error.message);
     return { success: true, data: this.formatGuestItem(data) };
   }
 
-  private static readonly GUEST_ITEM_STATES = ['available', 'in_use', 'to_clean', 'damaged'];
+  private static readonly GUEST_ITEM_STATES = [
+    'available',
+    'in_use',
+    'to_clean',
+    'damaged',
+  ];
 
-  async moveGuestItemUnit(payload: { token: string; itemId: string; from: string; to: string; quantity?: number }) {
+  async moveGuestItemUnit(payload: {
+    token: string;
+    itemId: string;
+    from: string;
+    to: string;
+    quantity?: number;
+  }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const quantity = payload.quantity ?? 1;
 
-    if (!InventoryServiceService.GUEST_ITEM_STATES.includes(payload.from) || !InventoryServiceService.GUEST_ITEM_STATES.includes(payload.to)) {
-      throw new RpcException({ statusCode: 400, message: `from/to must be one of: ${InventoryServiceService.GUEST_ITEM_STATES.join(', ')}` });
+    if (
+      !InventoryServiceService.GUEST_ITEM_STATES.includes(payload.from) ||
+      !InventoryServiceService.GUEST_ITEM_STATES.includes(payload.to)
+    ) {
+      throw new RpcException({
+        statusCode: 400,
+        message: `from/to must be one of: ${InventoryServiceService.GUEST_ITEM_STATES.join(', ')}`,
+      });
     }
     if (payload.from === payload.to) {
-      throw new RpcException({ statusCode: 400, message: 'from and to must be different states.' });
+      throw new RpcException({
+        statusCode: 400,
+        message: 'from and to must be different states.',
+      });
     }
     if (quantity < 1) {
-      throw new RpcException({ statusCode: 400, message: 'quantity must be at least 1.' });
+      throw new RpcException({
+        statusCode: 400,
+        message: 'quantity must be at least 1.',
+      });
     }
 
     const { data: item, error: readError } = await client
@@ -1589,10 +2137,17 @@ export class InventoryServiceService {
       .eq('item_id', payload.itemId)
       .maybeSingle();
     if (readError) throw new RpcException(readError.message);
-    if (!item) throw new RpcException({ statusCode: 404, message: 'Guest item not found.' });
+    if (!item)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Guest item not found.',
+      });
 
     if (item[payload.from] < quantity) {
-      throw new RpcException({ statusCode: 400, message: `Only ${item[payload.from]} unit(s) in "${payload.from}", cannot move ${quantity}.` });
+      throw new RpcException({
+        statusCode: 400,
+        message: `Only ${item[payload.from]} unit(s) in "${payload.from}", cannot move ${quantity}.`,
+      });
     }
 
     const update: any = {
@@ -1637,7 +2192,12 @@ export class InventoryServiceService {
 
   async listGroomingSupplies() {
     const client = SupabaseFactory.createAdminClient();
-    const { data, error } = await client.schema('inventory').from('grooming_supplies').select('*').order('kind', { ascending: true }).order('name', { ascending: true });
+    const { data, error } = await client
+      .schema('inventory')
+      .from('grooming_supplies')
+      .select('*')
+      .order('kind', { ascending: true })
+      .order('name', { ascending: true });
     if (error) throw new RpcException(error.message);
     return { success: true, data: data || [] };
   }
@@ -1647,9 +2207,19 @@ export class InventoryServiceService {
   // act on. Manager/BO only (gated in the controller) — Attendant/Groomer
   // use/report on existing supplies, management stocks the catalog, same
   // split as the rest of this feature.
-  async createGroomingSupply(payload: { kind: string; name: string; unit: string; stock: number; lowStockThreshold?: number; condition?: string }) {
+  async createGroomingSupply(payload: {
+    kind: string;
+    name: string;
+    unit: string;
+    stock: number;
+    lowStockThreshold?: number;
+    condition?: string;
+  }) {
     if (payload.kind !== 'consumable' && payload.kind !== 'equipment') {
-      throw new RpcException({ statusCode: 400, message: "kind must be 'consumable' or 'equipment'." });
+      throw new RpcException({
+        statusCode: 400,
+        message: "kind must be 'consumable' or 'equipment'.",
+      });
     }
     const client = SupabaseFactory.createAdminClient();
     const { data, error } = await client
@@ -1660,8 +2230,12 @@ export class InventoryServiceService {
         name: payload.name,
         unit: payload.unit,
         stock: payload.stock,
-        low_stock_threshold: payload.kind === 'consumable' ? (payload.lowStockThreshold ?? null) : null,
-        condition: payload.kind === 'equipment' ? (payload.condition || 'Good') : null,
+        low_stock_threshold:
+          payload.kind === 'consumable'
+            ? (payload.lowStockThreshold ?? null)
+            : null,
+        condition:
+          payload.kind === 'equipment' ? payload.condition || 'Good' : null,
       })
       .select()
       .single();
@@ -1673,41 +2247,93 @@ export class InventoryServiceService {
   // rather than going negative.
   async useGroomingSupply(payload: { supplyId: string }) {
     const client = SupabaseFactory.createAdminClient();
-    const { data: item, error: fetchError } = await client.schema('inventory').from('grooming_supplies').select('supply_id, kind, stock').eq('supply_id', payload.supplyId).maybeSingle();
+    const { data: item, error: fetchError } = await client
+      .schema('inventory')
+      .from('grooming_supplies')
+      .select('supply_id, kind, stock')
+      .eq('supply_id', payload.supplyId)
+      .maybeSingle();
     if (fetchError) throw new RpcException(fetchError.message);
-    if (!item) throw new RpcException({ statusCode: 404, message: 'Supply not found.' });
-    if (item.kind !== 'consumable') throw new RpcException({ statusCode: 400, message: 'Only consumables can be used — equipment tracks condition, not stock usage.' });
-    if (item.stock <= 0) throw new RpcException({ statusCode: 409, message: 'Already out of stock.' });
+    if (!item)
+      throw new RpcException({ statusCode: 404, message: 'Supply not found.' });
+    if (item.kind !== 'consumable')
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'Only consumables can be used — equipment tracks condition, not stock usage.',
+      });
+    if (item.stock <= 0)
+      throw new RpcException({
+        statusCode: 409,
+        message: 'Already out of stock.',
+      });
 
-    const { data, error } = await client.schema('inventory').from('grooming_supplies').update({ stock: item.stock - 1, updated_at: new Date().toISOString() }).eq('supply_id', payload.supplyId).select().single();
+    const { data, error } = await client
+      .schema('inventory')
+      .from('grooming_supplies')
+      .update({ stock: item.stock - 1, updated_at: new Date().toISOString() })
+      .eq('supply_id', payload.supplyId)
+      .select()
+      .single();
     if (error) throw new RpcException(error.message);
     return { success: true, data };
   }
 
-  async requestGroomingRestock(payload: { supplyId: string; requestedBy: string }) {
+  async requestGroomingRestock(payload: {
+    supplyId: string;
+    requestedBy: string;
+  }) {
     const client = SupabaseFactory.createAdminClient();
     const { data, error } = await client
       .schema('inventory')
       .from('grooming_supplies')
-      .update({ restock_requested_at: new Date().toISOString(), restock_requested_by: payload.requestedBy, updated_at: new Date().toISOString() })
+      .update({
+        restock_requested_at: new Date().toISOString(),
+        restock_requested_by: payload.requestedBy,
+        updated_at: new Date().toISOString(),
+      })
       .eq('supply_id', payload.supplyId)
       .select()
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!data) throw new RpcException({ statusCode: 404, message: 'Supply not found.' });
+    if (!data)
+      throw new RpcException({ statusCode: 404, message: 'Supply not found.' });
     return { success: true, data };
   }
 
   // Equipment only — restock fields are cleared since a condition update
   // isn't a restock event.
-  async setGroomingSupplyCondition(payload: { supplyId: string; condition: string }) {
+  async setGroomingSupplyCondition(payload: {
+    supplyId: string;
+    condition: string;
+  }) {
     const client = SupabaseFactory.createAdminClient();
-    const { data: item, error: fetchError } = await client.schema('inventory').from('grooming_supplies').select('supply_id, kind').eq('supply_id', payload.supplyId).maybeSingle();
+    const { data: item, error: fetchError } = await client
+      .schema('inventory')
+      .from('grooming_supplies')
+      .select('supply_id, kind')
+      .eq('supply_id', payload.supplyId)
+      .maybeSingle();
     if (fetchError) throw new RpcException(fetchError.message);
-    if (!item) throw new RpcException({ statusCode: 404, message: 'Supply not found.' });
-    if (item.kind !== 'equipment') throw new RpcException({ statusCode: 400, message: 'Only equipment has a condition — consumables track stock instead.' });
+    if (!item)
+      throw new RpcException({ statusCode: 404, message: 'Supply not found.' });
+    if (item.kind !== 'equipment')
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'Only equipment has a condition — consumables track stock instead.',
+      });
 
-    const { data, error } = await client.schema('inventory').from('grooming_supplies').update({ condition: payload.condition, updated_at: new Date().toISOString() }).eq('supply_id', payload.supplyId).select().single();
+    const { data, error } = await client
+      .schema('inventory')
+      .from('grooming_supplies')
+      .update({
+        condition: payload.condition,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('supply_id', payload.supplyId)
+      .select()
+      .single();
     if (error) throw new RpcException(error.message);
     return { success: true, data };
   }

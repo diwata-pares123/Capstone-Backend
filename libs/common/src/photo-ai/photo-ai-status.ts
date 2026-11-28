@@ -41,6 +41,9 @@ export function mapPhotoAiStatus(input: PhotoAiVerdictInput): PhotoAiStatus {
 // A flagged result only ever notifies when the business has switched the
 // feature fully 'on' -- 'shadow' mode stores the same status but stays
 // silent, per the feature's own "calibrate before it talks" design.
-export function shouldNotifyFlagged(status: PhotoAiStatus, mode: string): boolean {
+export function shouldNotifyFlagged(
+  status: PhotoAiStatus,
+  mode: string,
+): boolean {
   return status === 'flagged' && mode === 'on';
 }

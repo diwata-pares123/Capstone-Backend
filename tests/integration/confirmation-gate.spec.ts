@@ -1,4 +1,14 @@
-import { api, authHeader, clearCart, createTestPet, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount, uniqueBookingSlot } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  clearCart,
+  createTestPet,
+  loadSharedAccount,
+  registerTestItem,
+  deactivateTestItem,
+  uniqueBookingSlot,
+} from './helpers/test-client';
 
 // Covers libs/common/src/confirmation/ (ConfirmationGuard + @RequiresConfirmation)
 // across all three gated endpoints: shop checkout, booking cancel, and
@@ -34,9 +44,17 @@ describe('Confirmation-required gate', () => {
       await clearCart(po.accessToken);
       const itemId = await registerTestItem(bo, 5);
       createdItemIds.push(itemId);
-      await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
+      await api.post(
+        '/shop/cart',
+        { item_id: itemId, quantity: 1 },
+        { headers: authHeader(po.accessToken) },
+      );
 
-      const res = await api.post('/shop/checkout', { delivery_method: 'pickup' }, { headers: authHeader(po.accessToken) });
+      const res = await api.post(
+        '/shop/checkout',
+        { delivery_method: 'pickup' },
+        { headers: authHeader(po.accessToken) },
+      );
       expect(res.status).toBe(400);
       expect(res.data.error_code).toBe('CONFIRMATION_REQUIRED');
     });
@@ -45,7 +63,11 @@ describe('Confirmation-required gate', () => {
       await clearCart(po.accessToken);
       const itemId = await registerTestItem(bo, 5);
       createdItemIds.push(itemId);
-      await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
+      await api.post(
+        '/shop/cart',
+        { item_id: itemId, quantity: 1 },
+        { headers: authHeader(po.accessToken) },
+      );
 
       const res = await api.post(
         '/shop/checkout',
@@ -63,7 +85,13 @@ describe('Confirmation-required gate', () => {
       const slot = uniqueBookingSlot();
       const res = await api.post(
         '/booking/submit',
-        { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
+        {
+          pet_id: petId,
+          service_type: 'daycare',
+          booking_date: slot.date,
+          time_slot: slot.time,
+          total_price: 500,
+        },
         { headers: authHeader(po.accessToken) },
       );
       return res.data.booking_id;
@@ -71,7 +99,11 @@ describe('Confirmation-required gate', () => {
 
     it('is rejected without confirmed: true', async () => {
       const bookingId = await submitTestBooking();
-      const res = await api.patch(`/booking/manage/${bookingId}/cancel`, {}, { headers: authHeader(po.accessToken) });
+      const res = await api.patch(
+        `/booking/manage/${bookingId}/cancel`,
+        {},
+        { headers: authHeader(po.accessToken) },
+      );
       expect(res.status).toBe(400);
       expect(res.data.error_code).toBe('CONFIRMATION_REQUIRED');
     });
@@ -94,10 +126,21 @@ describe('Confirmation-required gate', () => {
       const slot = uniqueBookingSlot();
       const submit = await api.post(
         '/booking/submit',
-        { pet_id: petId, service_type: 'grooming', booking_date: slot.date, time_slot: slot.time, size: 'Dog Small (7kg & Below)', type_option: 'Bath & Blow-Dry / Full Shave Only' },
+        {
+          pet_id: petId,
+          service_type: 'grooming',
+          booking_date: slot.date,
+          time_slot: slot.time,
+          size: 'Dog Small (7kg & Below)',
+          type_option: 'Bath & Blow-Dry / Full Shave Only',
+        },
         { headers: authHeader(po.accessToken) },
       );
-      const confirm = await api.patch(`/booking/manage/${submit.data.booking_id}/confirm`, {}, { headers: authHeader(bo.accessToken) });
+      const confirm = await api.patch(
+        `/booking/manage/${submit.data.booking_id}/confirm`,
+        {},
+        { headers: authHeader(bo.accessToken) },
+      );
       return confirm.data.service_request_id;
     }
 

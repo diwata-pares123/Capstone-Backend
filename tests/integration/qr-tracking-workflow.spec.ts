@@ -1,4 +1,11 @@
-import { api, authHeader, createTestPet, loadSharedAccount, TestAccount, uniqueBookingSlot } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  createTestPet,
+  loadSharedAccount,
+  uniqueBookingSlot,
+} from './helpers/test-client';
 
 // This is a real, chained workflow — each step depends on state the previous
 // step created (exactly how a front desk/attendant would actually use these
@@ -34,16 +41,31 @@ describe('QR Tracking — full check-in and activity workflow', () => {
     const slot = uniqueBookingSlot();
     const submit = await api.post(
       '/booking/submit',
-      { pet_id: petId, service_type: 'grooming', booking_date: slot.date, time_slot: slot.time, size: 'Dog Small (7kg & Below)', type_option: 'Bath & Blow-Dry / Full Shave Only' },
+      {
+        pet_id: petId,
+        service_type: 'grooming',
+        booking_date: slot.date,
+        time_slot: slot.time,
+        size: 'Dog Small (7kg & Below)',
+        type_option: 'Bath & Blow-Dry / Full Shave Only',
+      },
       { headers: authHeader(po.accessToken) },
     );
     expect(submit.status).toBe(201);
 
-    const confirm = await api.patch(`/booking/manage/${submit.data.booking_id}/confirm`, {}, { headers: authHeader(bo.accessToken) });
+    const confirm = await api.patch(
+      `/booking/manage/${submit.data.booking_id}/confirm`,
+      {},
+      { headers: authHeader(bo.accessToken) },
+    );
     expect(confirm.status).toBe(200);
     const serviceRequestId = confirm.data.service_request_id;
 
-    const generateQr = await api.post('/tracking/generate', { pet_id: petId }, { headers: authHeader(bo.accessToken) });
+    const generateQr = await api.post(
+      '/tracking/generate',
+      { pet_id: petId },
+      { headers: authHeader(bo.accessToken) },
+    );
     expect(generateQr.status).toBe(201);
     const qrString = generateQr.data.qr_string;
 
@@ -55,21 +77,37 @@ describe('QR Tracking — full check-in and activity workflow', () => {
     expect(checkIn.status).toBe(201);
     const kennelId = checkIn.data.data.assigned_kennel.kennel_id;
 
-    const scan = await api.post('/tracking/scan-kennel', { kennel_id: kennelId }, { headers: authHeader(bo.accessToken) });
+    const scan = await api.post(
+      '/tracking/scan-kennel',
+      { kennel_id: kennelId },
+      { headers: authHeader(bo.accessToken) },
+    );
     expect(scan.status).toBe(201);
     expect(scan.data.success).toBe(true);
     expect(scan.data.pet.pet_id).toBe(petId);
 
     const logActivity = await api.post(
       '/tracking/activity',
-      { service_request_id: serviceRequestId, pet_id: petId, kennel_id: kennelId, activity_type: 'Fed', notes: 'Integration test activity' },
+      {
+        service_request_id: serviceRequestId,
+        pet_id: petId,
+        kennel_id: kennelId,
+        activity_type: 'Fed',
+        notes: 'Integration test activity',
+      },
       { headers: authHeader(bo.accessToken) },
     );
     expect(logActivity.status).toBe(201);
 
-    const feed = await api.get(`/tracking/feed/${petId}`, { headers: authHeader(po.accessToken) });
+    const feed = await api.get(`/tracking/feed/${petId}`, {
+      headers: authHeader(po.accessToken),
+    });
     expect(feed.status).toBe(200);
-    expect(feed.data.activity_feed.some((a: any) => a.log_id === logActivity.data.log_id)).toBe(true);
+    expect(
+      feed.data.activity_feed.some(
+        (a: any) => a.log_id === logActivity.data.log_id,
+      ),
+    ).toBe(true);
 
     const updateStatus = await api.patch(
       '/tracking/status',
@@ -91,12 +129,20 @@ describe('QR Tracking — full check-in and activity workflow', () => {
     // qr-tracking.service.ts), and submitFeedback requires that status.
     // Calling feedback first always 409'd; this matches the real order a
     // Front Desk/Attendant would use it in.
-    const checkOut = await api.post('/tracking/check-out', { kennel_id: kennelId }, { headers: authHeader(bo.accessToken) });
+    const checkOut = await api.post(
+      '/tracking/check-out',
+      { kennel_id: kennelId },
+      { headers: authHeader(bo.accessToken) },
+    );
     expect(checkOut.status).toBe(201);
 
     const feedback = await api.post(
       '/feedback',
-      { service_request_id: serviceRequestId, rating: 5, comments: 'Integration test feedback' },
+      {
+        service_request_id: serviceRequestId,
+        rating: 5,
+        comments: 'Integration test feedback',
+      },
       { headers: authHeader(po.accessToken) },
     );
     expect(feedback.status).toBe(201);
@@ -107,15 +153,31 @@ describe('QR Tracking — full check-in and activity workflow', () => {
     const slot = uniqueBookingSlot();
     const submit = await api.post(
       '/booking/submit',
-      { pet_id: petId, service_type: 'grooming', booking_date: slot.date, time_slot: slot.time, size: 'Dog Small (7kg & Below)', type_option: 'Bath & Blow-Dry / Full Shave Only' },
+      {
+        pet_id: petId,
+        service_type: 'grooming',
+        booking_date: slot.date,
+        time_slot: slot.time,
+        size: 'Dog Small (7kg & Below)',
+        type_option: 'Bath & Blow-Dry / Full Shave Only',
+      },
       { headers: authHeader(po.accessToken) },
     );
-    const confirm = await api.patch(`/booking/manage/${submit.data.booking_id}/confirm`, {}, { headers: authHeader(bo.accessToken) });
+    const confirm = await api.patch(
+      `/booking/manage/${submit.data.booking_id}/confirm`,
+      {},
+      { headers: authHeader(bo.accessToken) },
+    );
     const serviceRequestId = confirm.data.service_request_id;
 
     const res = await api.post(
       '/tracking/activity',
-      { service_request_id: serviceRequestId, pet_id: petId, kennel_id: '00000000-0000-0000-0000-000000000000', activity_type: 'Fed' },
+      {
+        service_request_id: serviceRequestId,
+        pet_id: petId,
+        kennel_id: '00000000-0000-0000-0000-000000000000',
+        activity_type: 'Fed',
+      },
       { headers: authHeader(bo.accessToken) },
     );
     expect(res.status).toBe(409);

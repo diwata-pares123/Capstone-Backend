@@ -7,8 +7,14 @@ export class InventoryServiceController {
   constructor(private readonly inventoryService: InventoryServiceService) {}
 
   @MessagePattern({ cmd: 'get_catalog' })
-  async getCatalog(@Payload() data: { token: string; page?: string; pageSize?: string }) {
-    return this.inventoryService.getCatalog(data.token, data.page, data.pageSize);
+  async getCatalog(
+    @Payload() data: { token: string; page?: string; pageSize?: string },
+  ) {
+    return this.inventoryService.getCatalog(
+      data.token,
+      data.page,
+      data.pageSize,
+    );
   }
 
   @MessagePattern({ cmd: 'register_product' })
@@ -22,7 +28,14 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'deactivate_item' })
-  async deactivateItem(@Payload() data: { token: string; item_id: string; confirm_password: string }) {
+  async deactivateItem(
+    @Payload()
+    data: {
+      token: string;
+      item_id: string;
+      confirm_password: string;
+    },
+  ) {
     return this.inventoryService.deactivateItem(data);
   }
 
@@ -32,7 +45,17 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'create_grooming_supply' })
-  async createGroomingSupply(@Payload() data: { kind: string; name: string; unit: string; stock: number; lowStockThreshold?: number; condition?: string }) {
+  async createGroomingSupply(
+    @Payload()
+    data: {
+      kind: string;
+      name: string;
+      unit: string;
+      stock: number;
+      lowStockThreshold?: number;
+      condition?: string;
+    },
+  ) {
     return this.inventoryService.createGroomingSupply(data);
   }
 
@@ -42,17 +65,28 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'request_grooming_restock' })
-  async requestGroomingRestock(@Payload() data: { supplyId: string; requestedBy: string }) {
+  async requestGroomingRestock(
+    @Payload() data: { supplyId: string; requestedBy: string },
+  ) {
     return this.inventoryService.requestGroomingRestock(data);
   }
 
   @MessagePattern({ cmd: 'set_grooming_supply_condition' })
-  async setGroomingSupplyCondition(@Payload() data: { supplyId: string; condition: string }) {
+  async setGroomingSupplyCondition(
+    @Payload() data: { supplyId: string; condition: string },
+  ) {
     return this.inventoryService.setGroomingSupplyCondition(data);
   }
 
   @MessagePattern({ cmd: 'reactivate_item' })
-  async reactivateItem(@Payload() data: { token: string; item_id: string; confirm_password: string }) {
+  async reactivateItem(
+    @Payload()
+    data: {
+      token: string;
+      item_id: string;
+      confirm_password: string;
+    },
+  ) {
     return this.inventoryService.reactivateItem(data);
   }
 
@@ -67,7 +101,9 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'clear_purchase_request' })
-  async clearPurchaseRequest(@Payload() data: { token: string; itemId: string }) {
+  async clearPurchaseRequest(
+    @Payload() data: { token: string; itemId: string },
+  ) {
     return this.inventoryService.clearPurchaseRequest(data);
   }
 
@@ -97,12 +133,16 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'deduct_inventory' })
-  async deductInventory(@Payload() data: { barcode: string; quantity_used: number; token: string }) {
+  async deductInventory(
+    @Payload() data: { barcode: string; quantity_used: number; token: string },
+  ) {
     return this.inventoryService.deductInventory(data);
   }
 
   @MessagePattern({ cmd: 'get_deduction_report' })
-  async getDeductionReport(@Payload() data: { month: string; year: string; token: string }) {
+  async getDeductionReport(
+    @Payload() data: { month: string; year: string; token: string },
+  ) {
     return this.inventoryService.getDeductionReport(data);
   }
 
@@ -110,7 +150,17 @@ export class InventoryServiceController {
   // PET SHOP (GAP FIX)
   // =====================================
   @MessagePattern({ cmd: 'get_shop_products' })
-  async getShopProducts(@Payload() data: { category?: string; search?: string; minPrice?: string; maxPrice?: string; page?: string; pageSize?: string }) {
+  async getShopProducts(
+    @Payload()
+    data: {
+      category?: string;
+      search?: string;
+      minPrice?: string;
+      maxPrice?: string;
+      page?: string;
+      pageSize?: string;
+    },
+  ) {
     return this.inventoryService.getShopProducts(data);
   }
 
@@ -120,12 +170,16 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'add_to_wishlist' })
-  async addToWishlist(@Payload() data: { token: string; ownerId: string; itemId: string }) {
+  async addToWishlist(
+    @Payload() data: { token: string; ownerId: string; itemId: string },
+  ) {
     return this.inventoryService.addToWishlist(data);
   }
 
   @MessagePattern({ cmd: 'remove_from_wishlist' })
-  async removeFromWishlist(@Payload() data: { token: string; ownerId: string; itemId: string }) {
+  async removeFromWishlist(
+    @Payload() data: { token: string; ownerId: string; itemId: string },
+  ) {
     return this.inventoryService.removeFromWishlist(data);
   }
 
@@ -135,42 +189,82 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'add_to_cart' })
-  async addToCart(@Payload() data: { token: string; ownerId: string; itemId: string; quantity: number }) {
+  async addToCart(
+    @Payload()
+    data: {
+      token: string;
+      ownerId: string;
+      itemId: string;
+      quantity: number;
+    },
+  ) {
     return this.inventoryService.addToCart(data);
   }
 
   @MessagePattern({ cmd: 'update_cart_item' })
-  async updateCartItem(@Payload() data: { token: string; ownerId: string; cartItemId: string; quantity: number }) {
+  async updateCartItem(
+    @Payload()
+    data: {
+      token: string;
+      ownerId: string;
+      cartItemId: string;
+      quantity: number;
+    },
+  ) {
     return this.inventoryService.updateCartItem(data);
   }
 
   @MessagePattern({ cmd: 'remove_from_cart' })
-  async removeFromCart(@Payload() data: { token: string; ownerId: string; cartItemId: string }) {
+  async removeFromCart(
+    @Payload() data: { token: string; ownerId: string; cartItemId: string },
+  ) {
     return this.inventoryService.removeFromCart(data);
   }
 
   @MessagePattern({ cmd: 'checkout' })
-  async checkout(@Payload() data: { token: string; ownerId: string; deliveryMethod: string; cartItemIds?: string[] }) {
+  async checkout(
+    @Payload()
+    data: {
+      token: string;
+      ownerId: string;
+      deliveryMethod: string;
+      cartItemIds?: string[];
+    },
+  ) {
     return this.inventoryService.checkout(data);
   }
 
   @MessagePattern({ cmd: 'get_my_orders' })
-  async getMyOrders(@Payload() data: { token: string; ownerId: string; page?: string; pageSize?: string }) {
+  async getMyOrders(
+    @Payload()
+    data: {
+      token: string;
+      ownerId: string;
+      page?: string;
+      pageSize?: string;
+    },
+  ) {
     return this.inventoryService.getMyOrders(data);
   }
 
   @MessagePattern({ cmd: 'update_order_status' })
-  async updateOrderStatus(@Payload() data: { token: string; orderId: string; status: string }) {
+  async updateOrderStatus(
+    @Payload() data: { token: string; orderId: string; status: string },
+  ) {
     return this.inventoryService.updateOrderStatus(data);
   }
 
   @MessagePattern({ cmd: 'set_order_payment_status' })
-  async setOrderPaymentStatus(@Payload() data: { orderId: string; paymentStatus: string }) {
+  async setOrderPaymentStatus(
+    @Payload() data: { orderId: string; paymentStatus: string },
+  ) {
     return this.inventoryService.setOrderPaymentStatus(data);
   }
 
   @MessagePattern({ cmd: 'cancel_my_order' })
-  async cancelMyOrder(@Payload() data: { token: string; ownerId: string; orderId: string }) {
+  async cancelMyOrder(
+    @Payload() data: { token: string; ownerId: string; orderId: string },
+  ) {
     return this.inventoryService.cancelMyOrder(data);
   }
 
@@ -183,32 +277,55 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'create_service_supply' })
-  async createServiceSupply(@Payload() data: { token: string; service_type: string; item_id: string; uses_per_item: number }) {
+  async createServiceSupply(
+    @Payload()
+    data: {
+      token: string;
+      service_type: string;
+      item_id: string;
+      uses_per_item: number;
+    },
+  ) {
     return this.inventoryService.createServiceSupply(data);
   }
 
   @MessagePattern({ cmd: 'update_service_supply' })
-  async updateServiceSupply(@Payload() data: { token: string; mapping_id: string; uses_per_item: number }) {
+  async updateServiceSupply(
+    @Payload()
+    data: {
+      token: string;
+      mapping_id: string;
+      uses_per_item: number;
+    },
+  ) {
     return this.inventoryService.updateServiceSupply(data);
   }
 
   @MessagePattern({ cmd: 'delete_service_supply' })
-  async deleteServiceSupply(@Payload() data: { token: string; mapping_id: string }) {
+  async deleteServiceSupply(
+    @Payload() data: { token: string; mapping_id: string },
+  ) {
     return this.inventoryService.deleteServiceSupply(data);
   }
 
   @MessagePattern({ cmd: 'get_projected_shortages' })
-  async getProjectedShortages(@Payload() data: { token: string; lookaheadDays?: number }) {
+  async getProjectedShortages(
+    @Payload() data: { token: string; lookaheadDays?: number },
+  ) {
     return this.inventoryService.getProjectedShortages(data);
   }
 
   @MessagePattern({ cmd: 'get_customer_list' })
-  async getCustomerList(@Payload() data: { token: string; page?: string; pageSize?: string }) {
+  async getCustomerList(
+    @Payload() data: { token: string; page?: string; pageSize?: string },
+  ) {
     return this.inventoryService.getCustomerList(data);
   }
 
   @MessagePattern({ cmd: 'get_customer_purchase_summary' })
-  async getCustomerPurchaseSummary(@Payload() data: { token: string; user_id: string }) {
+  async getCustomerPurchaseSummary(
+    @Payload() data: { token: string; user_id: string },
+  ) {
     return this.inventoryService.getCustomerPurchaseSummary(data);
   }
 
@@ -223,7 +340,9 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'log_water_change' })
-  async logWaterChange(@Payload() data: { token: string; change: number; note?: string }) {
+  async logWaterChange(
+    @Payload() data: { token: string; change: number; note?: string },
+  ) {
     return this.inventoryService.logWaterChange(data);
   }
 
@@ -233,12 +352,29 @@ export class InventoryServiceController {
   }
 
   @MessagePattern({ cmd: 'create_guest_item' })
-  async createGuestItem(@Payload() data: { token: string; name: string; category?: string; available?: number }) {
+  async createGuestItem(
+    @Payload()
+    data: {
+      token: string;
+      name: string;
+      category?: string;
+      available?: number;
+    },
+  ) {
     return this.inventoryService.createGuestItem(data);
   }
 
   @MessagePattern({ cmd: 'move_guest_item_unit' })
-  async moveGuestItemUnit(@Payload() data: { token: string; itemId: string; from: string; to: string; quantity?: number }) {
+  async moveGuestItemUnit(
+    @Payload()
+    data: {
+      token: string;
+      itemId: string;
+      from: string;
+      to: string;
+      quantity?: number;
+    },
+  ) {
     return this.inventoryService.moveGuestItemUnit(data);
   }
 }

@@ -1,5 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import {
+  IsArray,
+  IsBoolean,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 
 export class CheckoutDto {
   @ApiProperty({ example: 'pickup', description: 'pickup | delivery' })
@@ -10,7 +16,11 @@ export class CheckoutDto {
   // Optional here on purpose — see confirm-action.dto.ts for why: the
   // CONFIRMATION_REQUIRED rejection must still come from ConfirmationGuard,
   // not from ValidationPipe rejecting a missing field first.
-  @ApiProperty({ example: true, description: 'Must be explicitly true — this action is rejected otherwise.', required: false })
+  @ApiProperty({
+    example: true,
+    description: 'Must be explicitly true — this action is rejected otherwise.',
+    required: false,
+  })
   @IsOptional()
   @IsBoolean()
   confirmed?: boolean;
@@ -22,7 +32,11 @@ export class CheckoutDto {
   // cart). When present, only these cart lines are included in the order
   // and cleared — verified server-side to actually belong to the caller,
   // not trusted blindly.
-  @ApiPropertyOptional({ type: [String], description: 'Specific cart_item_id values to check out. Omit to check out the entire cart (default, unchanged behavior).' })
+  @ApiPropertyOptional({
+    type: [String],
+    description:
+      'Specific cart_item_id values to check out. Omit to check out the entire cart (default, unchanged behavior).',
+  })
   @IsOptional()
   @IsArray()
   @IsString({ each: true })

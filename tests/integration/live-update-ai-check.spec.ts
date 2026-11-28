@@ -1,3 +1,4 @@
+import type { TestAccount } from './helpers/test-client';
 import {
   api,
   authHeader,
@@ -5,50 +6,89 @@ import {
   createTestPet,
   loadSharedAccount,
   ROLE,
-  TestAccount,
   uniqueBookingSlot,
 } from './helpers/test-client';
 
 // Tiny 1x1 transparent PNG, same fixture payment-proofs.spec.ts uses --
 // content doesn't matter, only that it's a real, valid image/png.
-const TINY_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const TINY_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
-async function submitDaycareBooking(poToken: string): Promise<{ bookingId: string; petId: string }> {
+async function submitDaycareBooking(
+  poToken: string,
+): Promise<{ bookingId: string; petId: string }> {
   const petId = await createTestPet(poToken);
   const slot = uniqueBookingSlot();
   const submit = await api.post(
     '/booking/submit',
-    { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
+    {
+      pet_id: petId,
+      service_type: 'daycare',
+      booking_date: slot.date,
+      time_slot: slot.time,
+      total_price: 500,
+    },
     { headers: authHeader(poToken) },
   );
-  if (!submit.data?.success) throw new Error(`Failed to submit test booking: ${JSON.stringify(submit.data)}`);
+  if (!submit.data?.success)
+    throw new Error(
+      `Failed to submit test booking: ${JSON.stringify(submit.data)}`,
+    );
   return { bookingId: submit.data.booking_id, petId };
 }
 
-async function postLiveUpdate(attendantToken: string, bookingId: string, petId: string, title: string): Promise<string> {
+async function postLiveUpdate(
+  attendantToken: string,
+  bookingId: string,
+  petId: string,
+  title: string,
+): Promise<string> {
   const res = await api.post(
     '/tracking/live-updates',
-    { booking_id: bookingId, pet_id: petId, title, media: `data:image/png;base64,${TINY_PNG_BASE64}`, mime: 'image/png' },
+    {
+      booking_id: bookingId,
+      pet_id: petId,
+      title,
+      media: `data:image/png;base64,${TINY_PNG_BASE64}`,
+      mime: 'image/png',
+    },
     { headers: authHeader(attendantToken) },
   );
-  if (!res.data?.success) throw new Error(`Failed to post test live update: ${JSON.stringify(res.data)}`);
+  if (!res.data?.success)
+    throw new Error(
+      `Failed to post test live update: ${JSON.stringify(res.data)}`,
+    );
   return res.data.data.update_id;
 }
 
 async function setMode(boToken: string, mode: 'off' | 'shadow' | 'on') {
-  const res = await api.post('/tracking/live-updates/ai-check/settings', { mode }, { headers: authHeader(boToken) });
-  if (res.status !== 201) throw new Error(`Failed to set ai-check mode to ${mode}: ${JSON.stringify(res.data)}`);
+  const res = await api.post(
+    '/tracking/live-updates/ai-check/settings',
+    { mode },
+    { headers: authHeader(boToken) },
+  );
+  if (res.status !== 201)
+    throw new Error(
+      `Failed to set ai-check mode to ${mode}: ${JSON.stringify(res.data)}`,
+    );
 }
 
 // Same fire-and-forget reasoning as notifications.spec.ts's own helper --
 // the HTTP response returns before the async write to system.notifications
 // is guaranteed to land.
-async function waitForNotification(token: string, title: string, tries = 10, delayMs = 300): Promise<any> {
+async function waitForNotification(
+  token: string,
+  title: string,
+  tries = 10,
+  delayMs = 300,
+): Promise<any> {
   for (let i = 0; i < tries; i += 1) {
     const res = await api.get('/notifications', { headers: authHeader(token) });
     const match = (res.data?.data || []).find((n: any) => n.title === title);
     if (match) return match;
-    await new Promise((resolve) => { setTimeout(resolve, delayMs); });
+    await new Promise((resolve) => {
+      setTimeout(resolve, delayMs);
+    });
   }
   return null;
 }
@@ -76,27 +116,51 @@ describe('Photo AI Check (Live Update photo verification)', () => {
   });
 
   it('GET settings returns a bare object (no success/data wrapper), not 403 for roles 1/2', async () => {
-    const res = await api.get('/tracking/live-updates/ai-check/settings', { headers: authHeader(bo.accessToken) });
+    const res = await api.get('/tracking/live-updates/ai-check/settings', {
+      headers: authHeader(bo.accessToken),
+    });
     expect(res.status).toBe(200);
     expect(['off', 'shadow', 'on']).toContain(res.data.mode);
     expect(res.data.success).toBeUndefined();
     expect(res.data.data).toBeUndefined();
 
-    const fdRes = await api.get('/tracking/live-updates/ai-check/settings', { headers: authHeader(fd.accessToken) });
+    const fdRes = await api.get('/tracking/live-updates/ai-check/settings', {
+      headers: authHeader(fd.accessToken),
+    });
     expect(fdRes.status).toBe(200);
   });
 
   it('POST settings (mode) is Business-Owner-only -- Front Desk/Attendant/Manager/Pet Owner all get 403', async () => {
-    const asFd = await api.post('/tracking/live-updates/ai-check/settings', { mode: 'shadow' }, { headers: authHeader(fd.accessToken) });
-    const asAttendant = await api.post('/tracking/live-updates/ai-check/settings', { mode: 'shadow' }, { headers: authHeader(attendant.accessToken) });
-    const asMgr = await api.post('/tracking/live-updates/ai-check/settings', { mode: 'shadow' }, { headers: authHeader(mgr.accessToken) });
-    const asPo = await api.post('/tracking/live-updates/ai-check/settings', { mode: 'shadow' }, { headers: authHeader(po.accessToken) });
+    const asFd = await api.post(
+      '/tracking/live-updates/ai-check/settings',
+      { mode: 'shadow' },
+      { headers: authHeader(fd.accessToken) },
+    );
+    const asAttendant = await api.post(
+      '/tracking/live-updates/ai-check/settings',
+      { mode: 'shadow' },
+      { headers: authHeader(attendant.accessToken) },
+    );
+    const asMgr = await api.post(
+      '/tracking/live-updates/ai-check/settings',
+      { mode: 'shadow' },
+      { headers: authHeader(mgr.accessToken) },
+    );
+    const asPo = await api.post(
+      '/tracking/live-updates/ai-check/settings',
+      { mode: 'shadow' },
+      { headers: authHeader(po.accessToken) },
+    );
     expect(asFd.status).toBe(403);
     expect(asAttendant.status).toBe(403);
     expect(asMgr.status).toBe(403);
     expect(asPo.status).toBe(403);
 
-    const asBo = await api.post('/tracking/live-updates/ai-check/settings', { mode: 'shadow' }, { headers: authHeader(bo.accessToken) });
+    const asBo = await api.post(
+      '/tracking/live-updates/ai-check/settings',
+      { mode: 'shadow' },
+      { headers: authHeader(bo.accessToken) },
+    );
     expect(asBo.status).toBe(201);
     expect(asBo.data.success).toBe(true);
     expect(asBo.data.status).toBe('shadow');
@@ -110,14 +174,18 @@ describe('Photo AI Check (Live Update photo verification)', () => {
     ];
     for (const [method, path] of routes) {
       for (const acc of [attendant, po, mgr]) {
-        const res = await (api as any)[method](path, { headers: authHeader(acc.accessToken) });
+        const res = await (api as any)[method](path, {
+          headers: authHeader(acc.accessToken),
+        });
         expect(res.status).toBe(403);
       }
     }
   });
 
   it('ai-check/settings is never swallowed by GET /tracking/live-updates/:pet_id -- returns real settings shape, not a pet lookup', async () => {
-    const res = await api.get('/tracking/live-updates/ai-check/settings', { headers: authHeader(bo.accessToken) });
+    const res = await api.get('/tracking/live-updates/ai-check/settings', {
+      headers: authHeader(bo.accessToken),
+    });
     expect(res.status).toBe(200);
     expect(res.data).toHaveProperty('mode');
     expect(res.data).not.toHaveProperty('pet_id');
@@ -126,29 +194,56 @@ describe('Photo AI Check (Live Update photo verification)', () => {
   it('GET /tracking/live-updates/:pet_id includes ai_check for roles 1/2 only, and omits it entirely for roles 3/4', async () => {
     await setMode(bo.accessToken, 'shadow');
     const { bookingId, petId } = await submitDaycareBooking(po.accessToken);
-    const updateId = await postLiveUpdate(attendant.accessToken, bookingId, petId, 'Arrival');
+    const updateId = await postLiveUpdate(
+      attendant.accessToken,
+      bookingId,
+      petId,
+      'Arrival',
+    );
 
     await api.post(
       '/tracking/live-updates/ai-check/result',
-      { update_id: updateId, match: true, confidence: 0.91, observed: 'a dog arriving at the facility', reason: 'Matches Arrival.', model: 'groq:qwen/qwen3.8-27b' },
-      { headers: { ...authHeader(bo.accessToken), 'Idempotency-Key': `photo-check:${updateId}-shadow` } },
+      {
+        update_id: updateId,
+        match: true,
+        confidence: 0.91,
+        observed: 'a dog arriving at the facility',
+        reason: 'Matches Arrival.',
+        model: 'groq:qwen/qwen3.8-27b',
+      },
+      {
+        headers: {
+          ...authHeader(bo.accessToken),
+          'Idempotency-Key': `photo-check:${updateId}-shadow`,
+        },
+      },
     );
 
-    const asBo = await api.get(`/tracking/live-updates/${petId}`, { headers: authHeader(bo.accessToken) });
+    const asBo = await api.get(`/tracking/live-updates/${petId}`, {
+      headers: authHeader(bo.accessToken),
+    });
     expect(asBo.status).toBe(200);
     const boRow = asBo.data.data.find((r: any) => r.update_id === updateId);
     expect(boRow.ai_check).toBeTruthy();
     expect(boRow.ai_check.status).toBe('passed');
 
-    const asFd = await api.get(`/tracking/live-updates/${petId}`, { headers: authHeader(fd.accessToken) });
+    const asFd = await api.get(`/tracking/live-updates/${petId}`, {
+      headers: authHeader(fd.accessToken),
+    });
     const fdRow = asFd.data.data.find((r: any) => r.update_id === updateId);
     expect(fdRow.ai_check).toBeTruthy();
 
-    const asAttendant = await api.get(`/tracking/live-updates/${petId}`, { headers: authHeader(attendant.accessToken) });
-    const attRow = asAttendant.data.data.find((r: any) => r.update_id === updateId);
+    const asAttendant = await api.get(`/tracking/live-updates/${petId}`, {
+      headers: authHeader(attendant.accessToken),
+    });
+    const attRow = asAttendant.data.data.find(
+      (r: any) => r.update_id === updateId,
+    );
     expect(attRow.ai_check).toBeUndefined();
 
-    const asPo = await api.get(`/tracking/live-updates/${petId}`, { headers: authHeader(po.accessToken) });
+    const asPo = await api.get(`/tracking/live-updates/${petId}`, {
+      headers: authHeader(po.accessToken),
+    });
     const poRow = asPo.data.data.find((r: any) => r.update_id === updateId);
     expect(poRow.ai_check).toBeUndefined();
   });
@@ -161,14 +256,24 @@ describe('Photo AI Check (Live Update photo verification)', () => {
       const { bookingId, petId } = await submitDaycareBooking(po.accessToken);
 
       await setMode(bo.accessToken, 'off');
-      const offRes = await api.get('/tracking/live-updates/ai-check/pending', { headers: authHeader(bo.accessToken) });
+      const offRes = await api.get('/tracking/live-updates/ai-check/pending', {
+        headers: authHeader(bo.accessToken),
+      });
       expect(offRes.status).toBe(200);
       expect(offRes.data).toEqual([]);
 
       await setMode(bo.accessToken, 'on');
-      const updateId = await postLiveUpdate(attendant.accessToken, bookingId, petId, 'Playtime');
+      const updateId = await postLiveUpdate(
+        attendant.accessToken,
+        bookingId,
+        petId,
+        'Playtime',
+      );
 
-      const pendingRes = await api.get('/tracking/live-updates/ai-check/pending?limit=50', { headers: authHeader(bo.accessToken) });
+      const pendingRes = await api.get(
+        '/tracking/live-updates/ai-check/pending?limit=50',
+        { headers: authHeader(bo.accessToken) },
+      );
       expect(pendingRes.status).toBe(200);
       expect(Array.isArray(pendingRes.data)).toBe(true);
       const item = pendingRes.data.find((r: any) => r.update_id === updateId);
@@ -181,21 +286,56 @@ describe('Photo AI Check (Live Update photo verification)', () => {
       expect(typeof item.created_at).toBe('string');
 
       const idemKey = `photo-check:${updateId}`;
-      const body = { update_id: updateId, match: false, confidence: 0.95, observed: 'an empty kennel, no pet visible', reason: 'No animal visible in the frame at all.', model: 'groq:qwen/qwen3.8-27b' };
-      const resultRes = await api.post('/tracking/live-updates/ai-check/result', body, { headers: { ...authHeader(bo.accessToken), 'Idempotency-Key': idemKey } });
+      const body = {
+        update_id: updateId,
+        match: false,
+        confidence: 0.95,
+        observed: 'an empty kennel, no pet visible',
+        reason: 'No animal visible in the frame at all.',
+        model: 'groq:qwen/qwen3.8-27b',
+      };
+      const resultRes = await api.post(
+        '/tracking/live-updates/ai-check/result',
+        body,
+        {
+          headers: {
+            ...authHeader(bo.accessToken),
+            'Idempotency-Key': idemKey,
+          },
+        },
+      );
       expect(resultRes.status).toBe(201);
       expect(resultRes.data.status).toBe('flagged');
 
       // Idempotent replay: same key, must not throw and must not double-notify (checked below).
-      const replayRes = await api.post('/tracking/live-updates/ai-check/result', body, { headers: { ...authHeader(bo.accessToken), 'Idempotency-Key': idemKey } });
+      const replayRes = await api.post(
+        '/tracking/live-updates/ai-check/result',
+        body,
+        {
+          headers: {
+            ...authHeader(bo.accessToken),
+            'Idempotency-Key': idemKey,
+          },
+        },
+      );
       expect(replayRes.status).toBe(201);
 
-      const pendingAfter = await api.get('/tracking/live-updates/ai-check/pending?limit=50', { headers: authHeader(bo.accessToken) });
-      expect(pendingAfter.data.find((r: any) => r.update_id === updateId)).toBeUndefined();
+      const pendingAfter = await api.get(
+        '/tracking/live-updates/ai-check/pending?limit=50',
+        { headers: authHeader(bo.accessToken) },
+      );
+      expect(
+        pendingAfter.data.find((r: any) => r.update_id === updateId),
+      ).toBeUndefined();
 
-      const queueRes = await api.get('/tracking/live-updates/ai-check/queue?status=flagged&page_size=50', { headers: authHeader(bo.accessToken) });
+      const queueRes = await api.get(
+        '/tracking/live-updates/ai-check/queue?status=flagged&page_size=50',
+        { headers: authHeader(bo.accessToken) },
+      );
       expect(queueRes.status).toBe(200);
-      const queued = queueRes.data.data.find((r: any) => r.update_id === updateId);
+      const queued = queueRes.data.data.find(
+        (r: any) => r.update_id === updateId,
+      );
       expect(queued).toBeTruthy();
       expect(queued.status).toBe('flagged');
       expect(queued.booking_id).toBe(bookingId);
@@ -209,16 +349,28 @@ describe('Photo AI Check (Live Update photo verification)', () => {
       expect(boNotif.link).toBe('Photo Checks');
 
       // Review it, then confirm review_outcome/reviewed_by land in the queue.
-      const reviewRes = await api.patch(`/tracking/live-updates/ai-check/${updateId}/review`, { review_outcome: 'false_alarm' }, { headers: authHeader(fd.accessToken) });
+      const reviewRes = await api.patch(
+        `/tracking/live-updates/ai-check/${updateId}/review`,
+        { review_outcome: 'false_alarm' },
+        { headers: authHeader(fd.accessToken) },
+      );
       expect(reviewRes.status).toBe(200);
       expect(reviewRes.data.success).toBe(true);
 
-      const queueAfterReview = await api.get(`/tracking/live-updates/ai-check/queue?status=flagged&page_size=50`, { headers: authHeader(bo.accessToken) });
-      const reviewed = queueAfterReview.data.data.find((r: any) => r.update_id === updateId);
+      const queueAfterReview = await api.get(
+        `/tracking/live-updates/ai-check/queue?status=flagged&page_size=50`,
+        { headers: authHeader(bo.accessToken) },
+      );
+      const reviewed = queueAfterReview.data.data.find(
+        (r: any) => r.update_id === updateId,
+      );
       expect(reviewed.review_outcome).toBe('false_alarm');
       expect(reviewed.reviewed_by).toBe(fd.userId);
 
-      const reportRes = await api.get('/tracking/live-updates/ai-check/report', { headers: authHeader(bo.accessToken) });
+      const reportRes = await api.get(
+        '/tracking/live-updates/ai-check/report',
+        { headers: authHeader(bo.accessToken) },
+      );
       expect(reportRes.status).toBe(200);
       expect(reportRes.data.success).toBe(true);
       expect(reportRes.data.data.total).toBeGreaterThan(0);
@@ -230,10 +382,31 @@ describe('Photo AI Check (Live Update photo verification)', () => {
   it('shadow mode stores a real status but never notifies', async () => {
     await setMode(bo.accessToken, 'shadow');
     const { bookingId, petId } = await submitDaycareBooking(po.accessToken);
-    const updateId = await postLiveUpdate(attendant.accessToken, bookingId, petId, 'Walk');
+    const updateId = await postLiveUpdate(
+      attendant.accessToken,
+      bookingId,
+      petId,
+      'Walk',
+    );
 
-    const body = { update_id: updateId, match: false, confidence: 0.4, observed: 'cannot_determine', reason: 'Image too dark to tell.', model: 'groq:qwen/qwen3.8-27b' };
-    const resultRes = await api.post('/tracking/live-updates/ai-check/result', body, { headers: { ...authHeader(bo.accessToken), 'Idempotency-Key': `photo-check:${updateId}` } });
+    const body = {
+      update_id: updateId,
+      match: false,
+      confidence: 0.4,
+      observed: 'cannot_determine',
+      reason: 'Image too dark to tell.',
+      model: 'groq:qwen/qwen3.8-27b',
+    };
+    const resultRes = await api.post(
+      '/tracking/live-updates/ai-check/result',
+      body,
+      {
+        headers: {
+          ...authHeader(bo.accessToken),
+          'Idempotency-Key': `photo-check:${updateId}`,
+        },
+      },
+    );
     expect(resultRes.status).toBe(201);
     expect(resultRes.data.status).toBe('needs_review');
 
@@ -245,14 +418,28 @@ describe('Photo AI Check (Live Update photo verification)', () => {
   it('rejects an out-of-range confidence and an unknown update_id', async () => {
     const badConfidence = await api.post(
       '/tracking/live-updates/ai-check/result',
-      { update_id: '00000000-0000-0000-0000-000000000000', match: true, confidence: 1.5, observed: 'x', reason: 'y', model: 'groq:qwen/qwen3.8-27b' },
+      {
+        update_id: '00000000-0000-0000-0000-000000000000',
+        match: true,
+        confidence: 1.5,
+        observed: 'x',
+        reason: 'y',
+        model: 'groq:qwen/qwen3.8-27b',
+      },
       { headers: authHeader(bo.accessToken) },
     );
     expect(badConfidence.status).toBe(400);
 
     const unknownUpdate = await api.post(
       '/tracking/live-updates/ai-check/result',
-      { update_id: '00000000-0000-0000-0000-000000000000', match: true, confidence: 0.9, observed: 'x', reason: 'y', model: 'groq:qwen/qwen3.8-27b' },
+      {
+        update_id: '00000000-0000-0000-0000-000000000000',
+        match: true,
+        confidence: 0.9,
+        observed: 'x',
+        reason: 'y',
+        model: 'groq:qwen/qwen3.8-27b',
+      },
       { headers: authHeader(bo.accessToken) },
     );
     expect(unknownUpdate.status).toBe(404);

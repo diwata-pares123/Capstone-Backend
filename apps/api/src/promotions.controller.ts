@@ -1,10 +1,37 @@
-import { Controller, Post, Patch, Delete, Get, Param, Body, UseGuards, Request, Inject } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Patch,
+  Delete,
+  Get,
+  Param,
+  Body,
+  UseGuards,
+  Request,
+  Inject,
+} from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
-import { RolesGuard, Roles, ConfirmationGuard, RequiresConfirmation } from '@app/common';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiResponse,
+  ApiBearerAuth,
+} from '@nestjs/swagger';
+import {
+  RolesGuard,
+  Roles,
+  ConfirmationGuard,
+  RequiresConfirmation,
+} from '@app/common';
 import { PromotionDto } from './dto/promotions/promotion.dto';
 import { ReviewPromotionDto } from './dto/promotions/review-promotion.dto';
-import { ListPromotionsResponseDto, SavePromotionResponseDto, DeletePromotionResponseDto, ArchivePromotionResponseDto, ReviewPromotionResponseDto } from './dto/promotions/promotion-responses.dto';
+import {
+  ListPromotionsResponseDto,
+  SavePromotionResponseDto,
+  DeletePromotionResponseDto,
+  ArchivePromotionResponseDto,
+  ReviewPromotionResponseDto,
+} from './dto/promotions/promotion-responses.dto';
 
 // Replaces Capstone-Frontend's hooks/usePromotions.js (localStorage only).
 // No class-level @UseGuards — same reasoning as shop.controller.ts's
@@ -17,7 +44,9 @@ export class PromotionsGatewayController {
   constructor(@Inject('QR_SERVICE') private readonly qrClient: ClientProxy) {}
 
   @Get()
-  @ApiOperation({ summary: 'List all promotions (no auth required, public storefront route)' })
+  @ApiOperation({
+    summary: 'List all promotions (no auth required, public storefront route)',
+  })
   @ApiResponse({ status: 200, type: ListPromotionsResponseDto })
   async listPromotions() {
     return this.qrClient.send({ cmd: 'list_promotions' }, {});
@@ -30,7 +59,14 @@ export class PromotionsGatewayController {
   @ApiOperation({ summary: 'Create a promotion' })
   @ApiResponse({ status: 201, type: SavePromotionResponseDto })
   async createPromotion(@Request() req: any, @Body() body: PromotionDto) {
-    return this.qrClient.send({ cmd: 'create_promotion' }, { token: req.user.access_token, promotion: body, callerRoleId: req.user.role_id });
+    return this.qrClient.send(
+      { cmd: 'create_promotion' },
+      {
+        token: req.user.access_token,
+        promotion: body,
+        callerRoleId: req.user.role_id,
+      },
+    );
   }
 
   @Patch(':promotion_id')
@@ -39,8 +75,20 @@ export class PromotionsGatewayController {
   @Roles(1, 5) // Business Owner, Manager
   @ApiOperation({ summary: 'Update a promotion' })
   @ApiResponse({ status: 200, type: SavePromotionResponseDto })
-  async updatePromotion(@Request() req: any, @Param('promotion_id') promotionId: string, @Body() body: PromotionDto) {
-    return this.qrClient.send({ cmd: 'update_promotion' }, { token: req.user.access_token, promotionId, promotion: body, callerRoleId: req.user.role_id });
+  async updatePromotion(
+    @Request() req: any,
+    @Param('promotion_id') promotionId: string,
+    @Body() body: PromotionDto,
+  ) {
+    return this.qrClient.send(
+      { cmd: 'update_promotion' },
+      {
+        token: req.user.access_token,
+        promotionId,
+        promotion: body,
+        callerRoleId: req.user.role_id,
+      },
+    );
   }
 
   // Business Owner-only -- same reasoning as booking's discount/review:
@@ -51,12 +99,24 @@ export class PromotionsGatewayController {
   @UseGuards(RolesGuard, ConfirmationGuard)
   @Roles(1) // Business Owner only
   @RequiresConfirmation()
-  @ApiOperation({ summary: 'Business Owner: approve or reject a pending promotion. Requires "confirmed": true in the body.' })
+  @ApiOperation({
+    summary:
+      'Business Owner: approve or reject a pending promotion. Requires "confirmed": true in the body.',
+  })
   @ApiResponse({ status: 200, type: ReviewPromotionResponseDto })
-  async reviewPromotion(@Request() req: any, @Param('promotion_id') promotionId: string, @Body() body: ReviewPromotionDto) {
+  async reviewPromotion(
+    @Request() req: any,
+    @Param('promotion_id') promotionId: string,
+    @Body() body: ReviewPromotionDto,
+  ) {
     return this.qrClient.send(
       { cmd: 'review_promotion' },
-      { token: req.user.access_token, promotionId, decision: body.decision, reason: body.reason }
+      {
+        token: req.user.access_token,
+        promotionId,
+        decision: body.decision,
+        reason: body.reason,
+      },
     );
   }
 
@@ -66,8 +126,14 @@ export class PromotionsGatewayController {
   @Roles(1, 5) // Business Owner, Manager
   @ApiOperation({ summary: 'Delete a promotion' })
   @ApiResponse({ status: 200, type: DeletePromotionResponseDto })
-  async deletePromotion(@Request() req: any, @Param('promotion_id') promotionId: string) {
-    return this.qrClient.send({ cmd: 'delete_promotion' }, { token: req.user.access_token, promotionId });
+  async deletePromotion(
+    @Request() req: any,
+    @Param('promotion_id') promotionId: string,
+  ) {
+    return this.qrClient.send(
+      { cmd: 'delete_promotion' },
+      { token: req.user.access_token, promotionId },
+    );
   }
 
   // GAP FIX: the FE's archive/restore was entirely local (promoArchiveStore)
@@ -79,7 +145,9 @@ export class PromotionsGatewayController {
   @ApiBearerAuth()
   @UseGuards(RolesGuard)
   @Roles(1, 5)
-  @ApiOperation({ summary: 'Staff-only: list every promotion, including archived ones' })
+  @ApiOperation({
+    summary: 'Staff-only: list every promotion, including archived ones',
+  })
   @ApiResponse({ status: 200, type: ListPromotionsResponseDto })
   async listAllPromotions() {
     return this.qrClient.send({ cmd: 'list_all_promotions' }, {});
@@ -89,10 +157,19 @@ export class PromotionsGatewayController {
   @ApiBearerAuth()
   @UseGuards(RolesGuard)
   @Roles(1, 5)
-  @ApiOperation({ summary: 'Archive a promotion — hides it from the public list, does not delete it' })
+  @ApiOperation({
+    summary:
+      'Archive a promotion — hides it from the public list, does not delete it',
+  })
   @ApiResponse({ status: 200, type: ArchivePromotionResponseDto })
-  async archivePromotion(@Request() req: any, @Param('promotion_id') promotionId: string) {
-    return this.qrClient.send({ cmd: 'archive_promotion' }, { token: req.user.access_token, promotionId });
+  async archivePromotion(
+    @Request() req: any,
+    @Param('promotion_id') promotionId: string,
+  ) {
+    return this.qrClient.send(
+      { cmd: 'archive_promotion' },
+      { token: req.user.access_token, promotionId },
+    );
   }
 
   @Patch(':promotion_id/restore')
@@ -101,7 +178,13 @@ export class PromotionsGatewayController {
   @Roles(1, 5)
   @ApiOperation({ summary: 'Restore a previously archived promotion' })
   @ApiResponse({ status: 200, type: ArchivePromotionResponseDto })
-  async restorePromotion(@Request() req: any, @Param('promotion_id') promotionId: string) {
-    return this.qrClient.send({ cmd: 'restore_promotion' }, { token: req.user.access_token, promotionId });
+  async restorePromotion(
+    @Request() req: any,
+    @Param('promotion_id') promotionId: string,
+  ) {
+    return this.qrClient.send(
+      { cmd: 'restore_promotion' },
+      { token: req.user.access_token, promotionId },
+    );
   }
 }

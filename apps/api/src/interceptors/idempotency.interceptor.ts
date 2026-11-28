@@ -1,4 +1,10 @@
-import { Injectable, NestInterceptor, ExecutionContext, CallHandler, ConflictException } from '@nestjs/common';
+import {
+  Injectable,
+  NestInterceptor,
+  ExecutionContext,
+  CallHandler,
+  ConflictException,
+} from '@nestjs/common';
 import { Observable, of, from } from 'rxjs';
 import { mergeMap, map, catchError } from 'rxjs/operators';
 import { SupabaseFactory } from '@app/common';
@@ -14,13 +20,20 @@ import { SupabaseFactory } from '@app/common';
 // this is invisible until a caller deliberately opts in.
 @Injectable()
 export class IdempotencyInterceptor implements NestInterceptor {
-  async intercept(context: ExecutionContext, next: CallHandler): Promise<Observable<any>> {
+  async intercept(
+    context: ExecutionContext,
+    next: CallHandler,
+  ): Promise<Observable<any>> {
     const request = context.switchToHttp().getRequest();
     const response = context.switchToHttp().getResponse();
 
-    const idempotencyKey = request.headers['idempotency-key'] as string | undefined;
+    const idempotencyKey = request.headers['idempotency-key'] as
+      | string
+      | undefined;
     const userId = request.user?.user_id;
-    const isMutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(request.method);
+    const isMutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(
+      request.method,
+    );
 
     if (!idempotencyKey || !userId || !isMutating) {
       return next.handle();
@@ -42,7 +55,9 @@ export class IdempotencyInterceptor implements NestInterceptor {
         response.status(existing.response_status_code || 200);
         return of(existing.response_body);
       }
-      throw new ConflictException('A request with this idempotency key is already being processed.');
+      throw new ConflictException(
+        'A request with this idempotency key is already being processed.',
+      );
     }
 
     await adminClient.schema('system').from('idempotency_keys').insert({
@@ -81,7 +96,10 @@ export class IdempotencyInterceptor implements NestInterceptor {
           .delete()
           .eq('idempotency_key', idempotencyKey)
           .eq('user_id', userId)
-          .then(() => {}, () => {});
+          .then(
+            () => {},
+            () => {},
+          );
         throw err;
       }),
     );

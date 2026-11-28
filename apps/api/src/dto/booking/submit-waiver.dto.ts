@@ -12,7 +12,10 @@ export class SubmitWaiverDto {
   @IsNotEmpty()
   pet_id!: string;
 
-  @ApiProperty({ example: 'I agree to the terms and conditions of the pet care facility safety policies.' })
+  @ApiProperty({
+    example:
+      'I agree to the terms and conditions of the pet care facility safety policies.',
+  })
   @IsString()
   @IsNotEmpty()
   waiver_content!: string;
@@ -27,7 +30,11 @@ export class SubmitWaiverDto {
   @IsString()
   signature_data?: string;
 
-  @ApiProperty({ example: 'data:image/jpeg;base64,/9j/4AAQSkZJRg...', description: 'The scanned/photographed signed waiver — required. Uploaded to a private Storage bucket server-side, same pattern as payment-proof screenshots.' })
+  @ApiProperty({
+    example: 'data:image/jpeg;base64,/9j/4AAQSkZJRg...',
+    description:
+      'The scanned/photographed signed waiver — required. Uploaded to a private Storage bucket server-side, same pattern as payment-proof screenshots.',
+  })
   @IsString()
   @IsNotEmpty()
   scan_base64!: string;

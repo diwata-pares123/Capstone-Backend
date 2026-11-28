@@ -1,4 +1,12 @@
-import { api, authHeader, clearCart, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  clearCart,
+  loadSharedAccount,
+  registerTestItem,
+  deactivateTestItem,
+} from './helpers/test-client';
 
 // Covers apps/api/src/filters/all-exceptions.filter.ts and the throw sites
 // across all 4 microservices converted to the {statusCode, message} form.
@@ -30,7 +38,11 @@ describe('Exception formatting', () => {
 
   it('a deliberate business-rule rejection (empty cart) surfaces its real message with the right status', async () => {
     await clearCart(po.accessToken);
-    const res = await api.post('/shop/checkout', { delivery_method: 'pickup', confirmed: true }, { headers: authHeader(po.accessToken) });
+    const res = await api.post(
+      '/shop/checkout',
+      { delivery_method: 'pickup', confirmed: true },
+      { headers: authHeader(po.accessToken) },
+    );
     expect(res.status).toBe(400);
     expect(res.data.message).toBe('Cart is empty.');
     expect(res.data.error_code).toBe('BAD_REQUEST');
@@ -40,9 +52,17 @@ describe('Exception formatting', () => {
   it('a deliberate conflict rejection (insufficient stock) returns 409 with the real message', async () => {
     const itemId = await registerTestItem(bo, 1);
     createdItemIds.push(itemId);
-    await api.post('/shop/cart', { item_id: itemId, quantity: 999 }, { headers: authHeader(po.accessToken) });
+    await api.post(
+      '/shop/cart',
+      { item_id: itemId, quantity: 999 },
+      { headers: authHeader(po.accessToken) },
+    );
 
-    const res = await api.post('/shop/checkout', { delivery_method: 'pickup', confirmed: true }, { headers: authHeader(po.accessToken) });
+    const res = await api.post(
+      '/shop/checkout',
+      { delivery_method: 'pickup', confirmed: true },
+      { headers: authHeader(po.accessToken) },
+    );
     expect(res.status).toBe(409);
     expect(res.data.error_code).toBe('CONFLICT');
     expect(res.data.message).toContain('Insufficient stock');
@@ -52,14 +72,28 @@ describe('Exception formatting', () => {
     const barcode = `it-dup-${Date.now()}`;
     const first = await api.post(
       '/inventory',
-      { barcode, item_name: 'Dup Test A', category: 'consumables', stock_quantity: 1, unit_price: 10, confirm_password: bo.password },
+      {
+        barcode,
+        item_name: 'Dup Test A',
+        category: 'consumables',
+        stock_quantity: 1,
+        unit_price: 10,
+        confirm_password: bo.password,
+      },
       { headers: authHeader(bo.accessToken) },
     );
     expect(first.status).toBe(201);
 
     const second = await api.post(
       '/inventory',
-      { barcode, item_name: 'Dup Test B', category: 'consumables', stock_quantity: 1, unit_price: 10, confirm_password: bo.password },
+      {
+        barcode,
+        item_name: 'Dup Test B',
+        category: 'consumables',
+        stock_quantity: 1,
+        unit_price: 10,
+        confirm_password: bo.password,
+      },
       { headers: authHeader(bo.accessToken) },
     );
     expect(second.status).toBe(500);

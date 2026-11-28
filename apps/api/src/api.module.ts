@@ -8,7 +8,10 @@ import { APP_GUARD } from '@nestjs/core';
 import { CustomThrottlerGuard } from './guards/custom-throttler.guard';
 import { ApiController } from './api.controller';
 import { QrGatewayController } from './qr-tracking.controller';
-import { BookingGatewayController, BookingPublicGatewayController } from './booking.controller';
+import {
+  BookingGatewayController,
+  BookingPublicGatewayController,
+} from './booking.controller';
 import { FacilityGatewayController } from './facility.controller';
 import { PromotionsGatewayController } from './promotions.controller';
 import { AuditLogController } from './audit-log.controller';
@@ -57,11 +60,39 @@ import { SettingsGatewayController } from './settings.controller';
     CacheModule.register({ ttl: 60000 }),
     AuthModule,
     ClientsModule.register([
-      { name: 'QR_SERVICE', transport: Transport.TCP, options: { host: process.env.QR_SERVICE_HOST || '127.0.0.1', port: 3002 } },
-      { name: 'BOOKING_SERVICE', transport: Transport.TCP, options: { host: process.env.BOOKING_SERVICE_HOST || '127.0.0.1', port: 3001 } },
+      {
+        name: 'QR_SERVICE',
+        transport: Transport.TCP,
+        options: {
+          host: process.env.QR_SERVICE_HOST || '127.0.0.1',
+          port: 3002,
+        },
+      },
+      {
+        name: 'BOOKING_SERVICE',
+        transport: Transport.TCP,
+        options: {
+          host: process.env.BOOKING_SERVICE_HOST || '127.0.0.1',
+          port: 3001,
+        },
+      },
       // FIX: Now uses environment variables so Docker can route the traffic correctly!
-      { name: 'INVENTORY_SERVICE', transport: Transport.TCP, options: { host: process.env.INVENTORY_SERVICE_HOST || '127.0.0.1', port: 3003 } },
-      { name: 'BILLING_SERVICE', transport: Transport.TCP, options: { host: process.env.BILLING_SERVICE_HOST || '127.0.0.1', port: 3004 } },
+      {
+        name: 'INVENTORY_SERVICE',
+        transport: Transport.TCP,
+        options: {
+          host: process.env.INVENTORY_SERVICE_HOST || '127.0.0.1',
+          port: 3003,
+        },
+      },
+      {
+        name: 'BILLING_SERVICE',
+        transport: Transport.TCP,
+        options: {
+          host: process.env.BILLING_SERVICE_HOST || '127.0.0.1',
+          port: 3004,
+        },
+      },
     ]),
   ],
   controllers: [
@@ -76,8 +107,8 @@ import { SettingsGatewayController } from './settings.controller';
     PublicGatewayController,
     SuppliesGatewayController,
     InventoryGatewayController, // FIX: Updated class name
-    BillingGatewayController,   // FIX: Updated class name
-    PosGatewayController,       // FIX: Updated class name
+    BillingGatewayController, // FIX: Updated class name
+    PosGatewayController, // FIX: Updated class name
     ShopGatewayController,
     PaymentsGatewayController,
     NotificationsGatewayController,

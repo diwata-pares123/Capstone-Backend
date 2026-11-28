@@ -2,7 +2,11 @@ import { ApiProperty } from '@nestjs/swagger';
 import { IsNotEmpty, IsNumber, IsString } from 'class-validator';
 
 export class CreateServiceSupplyDto {
-  @ApiProperty({ example: 'grooming', description: 'grooming | boarding | daycare | training | vet_consultations | essentials' })
+  @ApiProperty({
+    example: 'grooming',
+    description:
+      'grooming | boarding | daycare | training | vet_consultations | essentials',
+  })
   @IsString()
   @IsNotEmpty()
   service_type!: string;
@@ -12,7 +16,11 @@ export class CreateServiceSupplyDto {
   @IsNotEmpty()
   item_id!: string;
 
-  @ApiProperty({ example: 20, description: 'How many bookings of this service type one unit of this item lasts.' })
+  @ApiProperty({
+    example: 20,
+    description:
+      'How many bookings of this service type one unit of this item lasts.',
+  })
   @IsNumber()
   uses_per_item!: number;
 }

@@ -7,7 +7,11 @@ export class SavePurchaseRequestDto {
   @Min(1)
   quantity_requested!: number;
 
-  @ApiProperty({ example: 'Carlos Mendoza', description: "Display name — plain text, same as the requesting staff member's name shown in the FE form." })
+  @ApiProperty({
+    example: 'Carlos Mendoza',
+    description:
+      "Display name — plain text, same as the requesting staff member's name shown in the FE form.",
+  })
   @IsString()
   @IsNotEmpty()
   requested_by!: string;

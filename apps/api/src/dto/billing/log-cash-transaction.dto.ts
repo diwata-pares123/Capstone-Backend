@@ -1,5 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsISO8601, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import {
+  IsIn,
+  IsISO8601,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+} from 'class-validator';
 
 export class LogCashTransactionDto {
   @ApiProperty({ example: '2026-10-24' })
@@ -7,7 +15,10 @@ export class LogCashTransactionDto {
   @IsNotEmpty()
   date!: string;
 
-  @ApiProperty({ example: 'Booking balance', enum: ['Booking balance', 'Shop sale', 'Walk-in service', 'Other'] })
+  @ApiProperty({
+    example: 'Booking balance',
+    enum: ['Booking balance', 'Shop sale', 'Walk-in service', 'Other'],
+  })
   @IsIn(['Booking balance', 'Shop sale', 'Walk-in service', 'Other'])
   type!: string;
 

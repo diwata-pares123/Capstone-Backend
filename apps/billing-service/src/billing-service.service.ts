@@ -1,18 +1,24 @@
 import { Injectable } from '@nestjs/common';
 import { RpcException } from '@nestjs/microservices';
-import { SupabaseFactory, verifySupabaseUserRpc, parsePagination, buildPaginatedResponse, createSignedUrlMap } from '@app/common';
+import {
+  SupabaseFactory,
+  verifySupabaseUserRpc,
+  parsePagination,
+  buildPaginatedResponse,
+  createSignedUrlMap,
+} from '@app/common';
 
 @Injectable()
 export class BillingServiceService {
   private static readonly PAYMENT_PROOFS_BUCKET = 'payment-proofs';
 
-  async appendToBill(payload: { 
-    token: string; 
-    service_request_id: string; 
-    item_id: string; 
-    quantity: number; 
-    unit_price: number; 
-    scanned_by: string; 
+  async appendToBill(payload: {
+    token: string;
+    service_request_id: string;
+    item_id: string;
+    quantity: number;
+    unit_price: number;
+    scanned_by: string;
   }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const subtotal = payload.quantity * payload.unit_price;
@@ -20,14 +26,16 @@ export class BillingServiceService {
     const { data, error } = await client
       .schema('billing')
       .from('billing_items')
-      .insert([{
-        service_request_id: payload.service_request_id,
-        item_id: payload.item_id,
-        quantity: payload.quantity,
-        unit_price: payload.unit_price,
-        subtotal: subtotal,
-        scanned_by: payload.scanned_by
-      }])
+      .insert([
+        {
+          service_request_id: payload.service_request_id,
+          item_id: payload.item_id,
+          quantity: payload.quantity,
+          unit_price: payload.unit_price,
+          subtotal: subtotal,
+          scanned_by: payload.scanned_by,
+        },
+      ])
       .select('billing_item_id, subtotal')
       .single();
 
@@ -35,7 +43,7 @@ export class BillingServiceService {
     return data;
   }
 
- async compileBill(payload: { service_request_id: string; token: string }) {
+  async compileBill(payload: { service_request_id: string; token: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
     const { data: requestData, error: reqError } = await client
@@ -46,14 +54,22 @@ export class BillingServiceService {
       .single();
 
     if (reqError) {
-      throw new RpcException(`Supabase Fetch Error: ${reqError.message} | Details: ${reqError.details || 'None'}`);
-    }
-    
-    if (!requestData) {
-      throw new RpcException({ statusCode: 404, message: 'Service Request UUID is correct, but no matching row was found in the database.' });
+      throw new RpcException(
+        `Supabase Fetch Error: ${reqError.message} | Details: ${reqError.details || 'None'}`,
+      );
     }
 
-    const petName = requestData.pet_id ? `Pet (ID: ${requestData.pet_id})` : 'Unknown Pet';
+    if (!requestData) {
+      throw new RpcException({
+        statusCode: 404,
+        message:
+          'Service Request UUID is correct, but no matching row was found in the database.',
+      });
+    }
+
+    const petName = requestData.pet_id
+      ? `Pet (ID: ${requestData.pet_id})`
+      : 'Unknown Pet';
 
     // FIX: Microservices Approach - No cross-schema database JOINs!
     // We only select columns that exist inside 'billing.billing_items'
@@ -70,7 +86,7 @@ export class BillingServiceService {
     // FIX: Map the data in Node.js instead of relying on the database
     const line_items = items.map((item: any) => ({
       description: `Item ID: ${item.item_id} (${item.quantity}x)`, // Use ID as placeholder
-      amount: item.subtotal
+      amount: item.subtotal,
     }));
 
     const total_amount = line_items.reduce((sum, item) => sum + item.amount, 0);
@@ -92,13 +108,13 @@ export class BillingServiceService {
       pet_name: petName,
       line_items: line_items,
       total_amount: total_amount,
-      status: requestData.status || "pending"
+      status: requestData.status || 'pending',
     };
   }
-  async payBill(payload: { 
-    service_request_id: string; 
-    payment_method: string; 
-    amount_tendered: number; 
+  async payBill(payload: {
+    service_request_id: string;
+    payment_method: string;
+    amount_tendered: number;
     token: string;
   }) {
     const client = SupabaseFactory.createUserClient(payload.token);
@@ -106,32 +122,39 @@ export class BillingServiceService {
     const { data: invoiceData, error: invoiceError } = await client
       .schema('billing')
       .from('invoices')
-      .insert([{
-        service_request_id: payload.service_request_id,
-        total_amount: payload.amount_tendered,
-        payment_status: 'Paid',
-        payment_method: payload.payment_method
-      }])
+      .insert([
+        {
+          service_request_id: payload.service_request_id,
+          total_amount: payload.amount_tendered,
+          payment_status: 'Paid',
+          payment_method: payload.payment_method,
+        },
+      ])
       .select('invoice_id')
       .single();
 
-    if (invoiceError) throw new RpcException(`Invoice Generation Failed: ${invoiceError.message}`);
+    if (invoiceError)
+      throw new RpcException(
+        `Invoice Generation Failed: ${invoiceError.message}`,
+      );
 
     // FIX 2: Updated the schema from 'booking' to 'qr_tracking' so payBill doesn't crash
     const { error: itilError } = await client
       .schema('qr_tracking')
       .from('service_requests')
-      .update({ status: 'Closed' }) 
+      .update({ status: 'Closed' })
       .eq('request_id', payload.service_request_id);
 
-    if (itilError) throw new RpcException(`ITIL Status Update Failed: ${itilError.message}`);
+    if (itilError)
+      throw new RpcException(`ITIL Status Update Failed: ${itilError.message}`);
 
     return {
       success: true,
       invoice_id: invoiceData.invoice_id,
-      payment_status: "Paid",
-      itil_status: "Closed",
-      message: "Payment successful. ITIL Service Request closed. Ready for feedback loop."
+      payment_status: 'Paid',
+      itil_status: 'Closed',
+      message:
+        'Payment successful. ITIL Service Request closed. Ready for feedback loop.',
     };
   }
 
@@ -149,7 +172,15 @@ export class BillingServiceService {
   // booking.service.ts) — the proof amount is resolved from that
   // instead of a free-text self-report, closing the exact gap that was
   // flagged when this method was first written.
-  private async resolveProofAmount(client: any, payload: { referenceType: string; referenceId: string; callerId: string; amount?: number }): Promise<number> {
+  private async resolveProofAmount(
+    client: any,
+    payload: {
+      referenceType: string;
+      referenceId: string;
+      callerId: string;
+      amount?: number;
+    },
+  ): Promise<number> {
     if (payload.referenceType === 'order') {
       const { data: order, error } = await client
         .schema('inventory')
@@ -159,7 +190,11 @@ export class BillingServiceService {
         .eq('user_id', payload.callerId)
         .maybeSingle();
       if (error) throw new RpcException(error.message);
-      if (!order) throw new RpcException({ statusCode: 404, message: 'Order not found.' });
+      if (!order)
+        throw new RpcException({
+          statusCode: 404,
+          message: 'Order not found.',
+        });
       // GAP FIX (confirmed live): several real catalog items are priced
       // at 0, so a real order can genuinely total 0. Without this check
       // that flows straight into the amount > 0 CHECK constraint on
@@ -168,7 +203,11 @@ export class BillingServiceService {
       // with nothing due.
       const orderTotal = Number(order.total);
       if (orderTotal <= 0) {
-        throw new RpcException({ statusCode: 400, message: 'This order has no amount due — there is nothing to submit payment proof for.' });
+        throw new RpcException({
+          statusCode: 400,
+          message:
+            'This order has no amount due — there is nothing to submit payment proof for.',
+        });
       }
       return orderTotal;
     }
@@ -181,13 +220,22 @@ export class BillingServiceService {
       .eq('owner_id', payload.callerId)
       .maybeSingle();
     if (error) throw new RpcException(error.message);
-    if (!booking) throw new RpcException({ statusCode: 404, message: 'Booking not found.' });
-    const amountDueNow = booking.amount_due_now === null ? null : Number(booking.amount_due_now);
+    if (!booking)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Booking not found.',
+      });
+    const amountDueNow =
+      booking.amount_due_now === null ? null : Number(booking.amount_due_now);
     if (!amountDueNow || amountDueNow <= 0) {
       // Historical booking from before total_price/amount_due_now existed
       // — no real amount to validate against. Not expected for any new
       // booking going forward.
-      throw new RpcException({ statusCode: 400, message: 'This booking has no reservation fee on record — contact support.' });
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'This booking has no reservation fee on record — contact support.',
+      });
     }
     return amountDueNow;
   }
@@ -205,19 +253,34 @@ export class BillingServiceService {
     const client = SupabaseFactory.createUserClient(payload.token);
     await verifySupabaseUserRpc(client, payload.token);
 
-    if (payload.referenceType !== 'booking' && payload.referenceType !== 'order') {
-      throw new RpcException({ statusCode: 400, message: 'reference_type must be "booking" or "order".' });
+    if (
+      payload.referenceType !== 'booking' &&
+      payload.referenceType !== 'order'
+    ) {
+      throw new RpcException({
+        statusCode: 400,
+        message: 'reference_type must be "booking" or "order".',
+      });
     }
     if (!payload.imageBase64) {
-      throw new RpcException({ statusCode: 400, message: 'A screenshot is required.' });
+      throw new RpcException({
+        statusCode: 400,
+        message: 'A screenshot is required.',
+      });
     }
     if (!payload.referenceNumber?.trim()) {
-      throw new RpcException({ statusCode: 400, message: 'reference_number is required.' });
+      throw new RpcException({
+        statusCode: 400,
+        message: 'reference_number is required.',
+      });
     }
 
     const resolvedAmount = await this.resolveProofAmount(client, payload);
 
-    const buffer = Buffer.from(payload.imageBase64.replace(/^data:.*;base64,/, ''), 'base64');
+    const buffer = Buffer.from(
+      payload.imageBase64.replace(/^data:.*;base64,/, ''),
+      'base64',
+    );
     const contentType = payload.mimeType || 'image/jpeg';
     const ext = contentType.split('/')[1] || 'jpg';
     const path = `${payload.referenceType}/${payload.referenceId}.${ext}`;
@@ -229,7 +292,10 @@ export class BillingServiceService {
     const { error: uploadError } = await adminClient.storage
       .from(BillingServiceService.PAYMENT_PROOFS_BUCKET)
       .upload(path, buffer, { contentType, upsert: true });
-    if (uploadError) throw new RpcException(`Screenshot upload failed: ${uploadError.message}`);
+    if (uploadError)
+      throw new RpcException(
+        `Screenshot upload failed: ${uploadError.message}`,
+      );
 
     // Admin client for the row write itself (same reasoning as every
     // other write-after-ownership-check this project has landed on:
@@ -256,11 +322,17 @@ export class BillingServiceService {
         },
         { onConflict: 'reference_type,reference_id' },
       )
-      .select('proof_id, reference_type, reference_id, amount, reference_number, status, created_at')
+      .select(
+        'proof_id, reference_type, reference_id, amount, reference_number, status, created_at',
+      )
       .single();
     if (upsertError) throw new RpcException(upsertError.message);
 
-    return { success: true, ...proof, message: 'Payment proof submitted for review.' };
+    return {
+      success: true,
+      ...proof,
+      message: 'Payment proof submitted for review.',
+    };
   }
 
   async getMyPaymentProofs(payload: { token: string; callerId: string }) {
@@ -270,7 +342,9 @@ export class BillingServiceService {
     const { data, error } = await client
       .schema('billing')
       .from('payment_proofs')
-      .select('proof_id, reference_type, reference_id, amount, reference_number, status, reject_reason, created_at, updated_at')
+      .select(
+        'proof_id, reference_type, reference_id, amount, reference_number, status, reject_reason, created_at, updated_at',
+      )
       .eq('owner_id', payload.callerId)
       .order('updated_at', { ascending: false });
     if (error) throw new RpcException(error.message);
@@ -278,9 +352,17 @@ export class BillingServiceService {
     return { success: true, data: data || [] };
   }
 
-  async getPaymentProofs(payload: { token: string; status?: string; page?: string | number; pageSize?: string | number }) {
+  async getPaymentProofs(payload: {
+    token: string;
+    status?: string;
+    page?: string | number;
+    pageSize?: string | number;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { page, pageSize, from, to } = parsePagination(payload.page, payload.pageSize);
+    const { page, pageSize, from, to } = parsePagination(
+      payload.page,
+      payload.pageSize,
+    );
 
     let query = adminClient
       .schema('billing')
@@ -295,11 +377,22 @@ export class BillingServiceService {
     const proofs = data || [];
     const ownerIds = [...new Set(proofs.map((p: any) => p.owner_id))];
     const { data: owners } = ownerIds.length
-      ? await adminClient.schema('core').from('users').select('user_id, name').in('user_id', ownerIds)
+      ? await adminClient
+          .schema('core')
+          .from('users')
+          .select('user_id, name')
+          .in('user_id', ownerIds)
       : { data: [] as any[] };
-    const ownerNameById = new Map((owners || []).map((o: any) => [o.user_id, o.name]));
+    const ownerNameById = new Map(
+      (owners || []).map((o: any) => [o.user_id, o.name]),
+    );
 
-    const signedUrlByPath = await createSignedUrlMap(adminClient.storage, BillingServiceService.PAYMENT_PROOFS_BUCKET, proofs.map((p: any) => p.screenshot_path), 600);
+    const signedUrlByPath = await createSignedUrlMap(
+      adminClient.storage,
+      BillingServiceService.PAYMENT_PROOFS_BUCKET,
+      proofs.map((p: any) => p.screenshot_path),
+      600,
+    );
     const enriched = proofs.map((p: any) => ({
       ...p,
       customer_name: ownerNameById.get(p.owner_id) || 'Unknown',
@@ -313,7 +406,12 @@ export class BillingServiceService {
   // is responsible for then telling booking-service/inventory-service
   // to flip that record's own payment_status — this method never
   // writes outside its own schema.
-  async reviewPaymentProof(payload: { callerId: string; proofId: string; decision: 'approved' | 'rejected'; reason?: string }) {
+  async reviewPaymentProof(payload: {
+    callerId: string;
+    proofId: string;
+    decision: 'approved' | 'rejected';
+    reason?: string;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
 
     const { data: proof, error: fetchError } = await adminClient
@@ -323,9 +421,16 @@ export class BillingServiceService {
       .eq('proof_id', payload.proofId)
       .maybeSingle();
     if (fetchError) throw new RpcException(fetchError.message);
-    if (!proof) throw new RpcException({ statusCode: 404, message: 'Payment proof not found.' });
+    if (!proof)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Payment proof not found.',
+      });
     if (proof.status !== 'pending_review') {
-      throw new RpcException({ statusCode: 409, message: `This proof was already "${proof.status}" — it can't be reviewed again.` });
+      throw new RpcException({
+        statusCode: 409,
+        message: `This proof was already "${proof.status}" — it can't be reviewed again.`,
+      });
     }
 
     const { data: updated, error: updateError } = await adminClient
@@ -334,15 +439,22 @@ export class BillingServiceService {
       .update({
         status: payload.decision,
         reviewed_by: payload.callerId,
-        reject_reason: payload.decision === 'rejected' ? (payload.reason || null) : null,
+        reject_reason:
+          payload.decision === 'rejected' ? payload.reason || null : null,
         updated_at: new Date().toISOString(),
       })
       .eq('proof_id', payload.proofId)
-      .select('proof_id, reference_type, reference_id, amount, reference_number, status, reject_reason')
+      .select(
+        'proof_id, reference_type, reference_id, amount, reference_number, status, reject_reason',
+      )
       .single();
     if (updateError) throw new RpcException(updateError.message);
 
-    return { success: true, ...updated, message: `Payment proof ${payload.decision}.` };
+    return {
+      success: true,
+      ...updated,
+      message: `Payment proof ${payload.decision}.`,
+    };
   }
 
   // =====================================
@@ -354,7 +466,14 @@ export class BillingServiceService {
   // transactions, matching the FE's own exact formula.
   // =====================================
 
-  async logCashTransaction(payload: { recordedBy: string; date: string; type: string; reference?: string; customer?: string; amount: number }) {
+  async logCashTransaction(payload: {
+    recordedBy: string;
+    date: string;
+    type: string;
+    reference?: string;
+    customer?: string;
+    amount: number;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
     const { data, error } = await adminClient
       .schema('billing')
@@ -385,22 +504,52 @@ export class BillingServiceService {
     return { success: true, data: data || [] };
   }
 
-  private async computeExpectedCash(adminClient: any, date: string, openingFloat: number): Promise<number> {
-    const { data: txRows } = await adminClient.schema('billing').from('cash_transactions').select('amount').eq('transaction_date', date);
-    const dayCashIn = (txRows || []).reduce((sum: number, t: any) => sum + Number(t.amount), 0);
+  private async computeExpectedCash(
+    adminClient: any,
+    date: string,
+    openingFloat: number,
+  ): Promise<number> {
+    const { data: txRows } = await adminClient
+      .schema('billing')
+      .from('cash_transactions')
+      .select('amount')
+      .eq('transaction_date', date);
+    const dayCashIn = (txRows || []).reduce(
+      (sum: number, t: any) => sum + Number(t.amount),
+      0,
+    );
     return Math.round((openingFloat + dayCashIn) * 100) / 100;
   }
 
   // One tally per date — upsert on re-submission (Front Desk recounting
   // before Manager reviews), matching the FE's "Update Count" vs
   // "Submit Count" button that already implies this.
-  async submitCashTally(payload: { countedBy: string; date: string; openingFloat: number; countedCash: number; notes?: string }) {
+  async submitCashTally(payload: {
+    countedBy: string;
+    date: string;
+    openingFloat: number;
+    countedCash: number;
+    notes?: string;
+  }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const expectedCash = await this.computeExpectedCash(adminClient, payload.date, payload.openingFloat);
+    const expectedCash = await this.computeExpectedCash(
+      adminClient,
+      payload.date,
+      payload.openingFloat,
+    );
 
-    const { data: existing } = await adminClient.schema('billing').from('cash_tallies').select('tally_id, reviewed').eq('tally_date', payload.date).maybeSingle();
+    const { data: existing } = await adminClient
+      .schema('billing')
+      .from('cash_tallies')
+      .select('tally_id, reviewed')
+      .eq('tally_date', payload.date)
+      .maybeSingle();
     if (existing?.reviewed) {
-      throw new RpcException({ statusCode: 409, message: 'This date\'s tally has already been reviewed — it can\'t be resubmitted.' });
+      throw new RpcException({
+        statusCode: 409,
+        message:
+          "This date's tally has already been reviewed — it can't be resubmitted.",
+      });
     }
 
     const row = {
@@ -413,24 +562,56 @@ export class BillingServiceService {
     };
 
     const { data, error } = existing
-      ? await adminClient.schema('billing').from('cash_tallies').update(row).eq('tally_id', existing.tally_id).select().single()
-      : await adminClient.schema('billing').from('cash_tallies').insert(row).select().single();
+      ? await adminClient
+          .schema('billing')
+          .from('cash_tallies')
+          .update(row)
+          .eq('tally_id', existing.tally_id)
+          .select()
+          .single()
+      : await adminClient
+          .schema('billing')
+          .from('cash_tallies')
+          .insert(row)
+          .select()
+          .single();
     if (error) throw new RpcException(error.message);
 
-    return { success: true, data: { ...data, expected_cash: expectedCash, variance: Math.round((payload.countedCash - expectedCash) * 100) / 100 } };
+    return {
+      success: true,
+      data: {
+        ...data,
+        expected_cash: expectedCash,
+        variance: Math.round((payload.countedCash - expectedCash) * 100) / 100,
+      },
+    };
   }
 
   async reviewCashTally(payload: { tallyId: string; reviewedBy: string }) {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data: tally, error: fetchError } = await adminClient.schema('billing').from('cash_tallies').select('tally_id, reviewed').eq('tally_id', payload.tallyId).maybeSingle();
+    const { data: tally, error: fetchError } = await adminClient
+      .schema('billing')
+      .from('cash_tallies')
+      .select('tally_id, reviewed')
+      .eq('tally_id', payload.tallyId)
+      .maybeSingle();
     if (fetchError) throw new RpcException(fetchError.message);
-    if (!tally) throw new RpcException({ statusCode: 404, message: 'Tally not found.' });
-    if (tally.reviewed) throw new RpcException({ statusCode: 409, message: 'This tally was already reviewed.' });
+    if (!tally)
+      throw new RpcException({ statusCode: 404, message: 'Tally not found.' });
+    if (tally.reviewed)
+      throw new RpcException({
+        statusCode: 409,
+        message: 'This tally was already reviewed.',
+      });
 
     const { data, error } = await adminClient
       .schema('billing')
       .from('cash_tallies')
-      .update({ reviewed: true, reviewed_by: payload.reviewedBy, reviewed_at: new Date().toISOString() })
+      .update({
+        reviewed: true,
+        reviewed_by: payload.reviewedBy,
+        reviewed_at: new Date().toISOString(),
+      })
       .eq('tally_id', payload.tallyId)
       .select()
       .single();
@@ -440,13 +621,28 @@ export class BillingServiceService {
 
   async listCashTallies() {
     const adminClient = SupabaseFactory.createAdminClient();
-    const { data, error } = await adminClient.schema('billing').from('cash_tallies').select('*').order('tally_date', { ascending: false });
+    const { data, error } = await adminClient
+      .schema('billing')
+      .from('cash_tallies')
+      .select('*')
+      .order('tally_date', { ascending: false });
     if (error) throw new RpcException(error.message);
 
-    const withExpected = await Promise.all((data || []).map(async (t: any) => {
-      const expectedCash = await this.computeExpectedCash(adminClient, t.tally_date, Number(t.opening_float));
-      return { ...t, expected_cash: expectedCash, variance: Math.round((Number(t.counted_cash) - expectedCash) * 100) / 100 };
-    }));
+    const withExpected = await Promise.all(
+      (data || []).map(async (t: any) => {
+        const expectedCash = await this.computeExpectedCash(
+          adminClient,
+          t.tally_date,
+          Number(t.opening_float),
+        );
+        return {
+          ...t,
+          expected_cash: expectedCash,
+          variance:
+            Math.round((Number(t.counted_cash) - expectedCash) * 100) / 100,
+        };
+      }),
+    );
 
     return { success: true, data: withExpected };
   }

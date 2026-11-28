@@ -1,4 +1,12 @@
-import { api, authHeader, clearCart, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  clearCart,
+  loadSharedAccount,
+  registerTestItem,
+  deactivateTestItem,
+} from './helpers/test-client';
 
 // Covers the new global ValidationPipe (apps/api/src/main.ts) — previously
 // zero framework-level input validation existed anywhere in this API.
@@ -42,7 +50,10 @@ describe('Global input validation (ValidationPipe)', () => {
   });
 
   it('rejects an invalid email format', async () => {
-    const res = await api.post('/auth/login', { email: 'not-an-email', password: 'whatever' });
+    const res = await api.post('/auth/login', {
+      email: 'not-an-email',
+      password: 'whatever',
+    });
     expect(res.status).toBe(400);
     expect(res.data.message).toEqual(
       expect.arrayContaining([expect.stringMatching(/email/i)]),
@@ -92,8 +103,16 @@ describe('Global input validation (ValidationPipe)', () => {
     // ValidationPipe first with a generic message.
     const itemId = await registerTestItem(bo, 5);
     createdItemIds.push(itemId);
-    await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
-    const res = await api.post('/shop/checkout', { delivery_method: 'pickup' }, { headers: authHeader(po.accessToken) });
+    await api.post(
+      '/shop/cart',
+      { item_id: itemId, quantity: 1 },
+      { headers: authHeader(po.accessToken) },
+    );
+    const res = await api.post(
+      '/shop/checkout',
+      { delivery_method: 'pickup' },
+      { headers: authHeader(po.accessToken) },
+    );
     expect(res.status).toBe(400);
     expect(res.data.error_code).toBe('CONFIRMATION_REQUIRED');
   });

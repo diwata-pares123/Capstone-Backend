@@ -1,6 +1,12 @@
 import { Controller, Get, UseGuards, Query, Inject } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiResponse,
+  ApiBearerAuth,
+  ApiQuery,
+} from '@nestjs/swagger';
 import { RolesGuard, Roles } from '@app/common';
 import { ListAuditLogResponseDto } from './dto/audit/audit-responses.dto';
 
@@ -16,11 +22,17 @@ export class AuditLogController {
 
   @Get()
   @Roles(1, 5) // Business Owner, Manager
-  @ApiOperation({ summary: 'List the audit trail (every mutating request), paginated, newest first' })
+  @ApiOperation({
+    summary:
+      'List the audit trail (every mutating request), paginated, newest first',
+  })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })
   @ApiResponse({ status: 200, type: ListAuditLogResponseDto })
-  async listAuditLog(@Query('page') page?: string, @Query('page_size') pageSize?: string) {
+  async listAuditLog(
+    @Query('page') page?: string,
+    @Query('page_size') pageSize?: string,
+  ) {
     return this.qrClient.send({ cmd: 'list_audit_log' }, { page, pageSize });
   }
 }

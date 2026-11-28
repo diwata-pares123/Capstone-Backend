@@ -14,7 +14,9 @@ export class BillingServiceController {
 
   // Fulfills GET /api/billing/:service_request_id (Compile Final Bill)
   @MessagePattern({ cmd: 'compile_bill' })
-  async compileBill(@Payload() data: { service_request_id: string; token: string }) {
+  async compileBill(
+    @Payload() data: { service_request_id: string; token: string },
+  ) {
     return this.billingService.compileBill(data);
   }
 
@@ -30,22 +32,50 @@ export class BillingServiceController {
   }
 
   @MessagePattern({ cmd: 'get_my_payment_proofs' })
-  async getMyPaymentProofs(@Payload() data: { token: string; callerId: string }) {
+  async getMyPaymentProofs(
+    @Payload() data: { token: string; callerId: string },
+  ) {
     return this.billingService.getMyPaymentProofs(data);
   }
 
   @MessagePattern({ cmd: 'get_payment_proofs' })
-  async getPaymentProofs(@Payload() data: { token: string; status?: string; page?: string; pageSize?: string }) {
+  async getPaymentProofs(
+    @Payload()
+    data: {
+      token: string;
+      status?: string;
+      page?: string;
+      pageSize?: string;
+    },
+  ) {
     return this.billingService.getPaymentProofs(data);
   }
 
   @MessagePattern({ cmd: 'review_payment_proof' })
-  async reviewPaymentProof(@Payload() data: { callerId: string; proofId: string; decision: 'approved' | 'rejected'; reason?: string }) {
+  async reviewPaymentProof(
+    @Payload()
+    data: {
+      callerId: string;
+      proofId: string;
+      decision: 'approved' | 'rejected';
+      reason?: string;
+    },
+  ) {
     return this.billingService.reviewPaymentProof(data);
   }
 
   @MessagePattern({ cmd: 'log_cash_transaction' })
-  async logCashTransaction(@Payload() data: { recordedBy: string; date: string; type: string; reference?: string; customer?: string; amount: number }) {
+  async logCashTransaction(
+    @Payload()
+    data: {
+      recordedBy: string;
+      date: string;
+      type: string;
+      reference?: string;
+      customer?: string;
+      amount: number;
+    },
+  ) {
     return this.billingService.logCashTransaction(data);
   }
 
@@ -55,12 +85,23 @@ export class BillingServiceController {
   }
 
   @MessagePattern({ cmd: 'submit_cash_tally' })
-  async submitCashTally(@Payload() data: { countedBy: string; date: string; openingFloat: number; countedCash: number; notes?: string }) {
+  async submitCashTally(
+    @Payload()
+    data: {
+      countedBy: string;
+      date: string;
+      openingFloat: number;
+      countedCash: number;
+      notes?: string;
+    },
+  ) {
     return this.billingService.submitCashTally(data);
   }
 
   @MessagePattern({ cmd: 'review_cash_tally' })
-  async reviewCashTally(@Payload() data: { tallyId: string; reviewedBy: string }) {
+  async reviewCashTally(
+    @Payload() data: { tallyId: string; reviewedBy: string },
+  ) {
     return this.billingService.reviewCashTally(data);
   }
 

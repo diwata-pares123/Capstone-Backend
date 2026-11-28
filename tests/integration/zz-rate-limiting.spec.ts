@@ -5,10 +5,15 @@ import { api } from './helpers/test-client';
 // Unauthenticated requests are bucketed by IP, and every request in this test
 // comes from the same test-runner IP, so they share one bucket.
 describe('Rate limiting', () => {
-  it('blocks with 429 after exceeding the login endpoint\'s request limit', async () => {
+  it("blocks with 429 after exceeding the login endpoint's request limit", async () => {
     const responses = [];
     for (let i = 0; i < 13; i++) {
-      responses.push(await api.post('/auth/login', { email: 'rate-limit-probe@mailinator.com', password: 'wrong-password' }));
+      responses.push(
+        await api.post('/auth/login', {
+          email: 'rate-limit-probe@mailinator.com',
+          password: 'wrong-password',
+        }),
+      );
     }
 
     const statuses = responses.map((r) => r.status);

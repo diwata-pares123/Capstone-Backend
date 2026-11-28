@@ -1,4 +1,12 @@
-import { api, authHeader, clearCart, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  clearCart,
+  loadSharedAccount,
+  registerTestItem,
+  deactivateTestItem,
+} from './helpers/test-client';
 
 // Covers apps/api/src/interceptors/idempotency.interceptor.ts — replaying the
 // same Idempotency-Key on a mutating request must return the original cached
@@ -25,7 +33,11 @@ describe('Idempotency keys', () => {
 
   it('replaying the same Idempotency-Key on checkout returns the original order, not a re-run', async () => {
     await clearCart(po.accessToken);
-    await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
+    await api.post(
+      '/shop/cart',
+      { item_id: itemId, quantity: 1 },
+      { headers: authHeader(po.accessToken) },
+    );
 
     const key = `it-idem-${Date.now()}`;
     const first = await api.post(
@@ -50,13 +62,19 @@ describe('Idempotency keys', () => {
 
   it('a different Idempotency-Key is treated as a genuinely new request', async () => {
     await clearCart(po.accessToken);
-    await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
+    await api.post(
+      '/shop/cart',
+      { item_id: itemId, quantity: 1 },
+      { headers: authHeader(po.accessToken) },
+    );
 
     const firstKey = `it-idem-${Date.now()}-a`;
     const first = await api.post(
       '/shop/checkout',
       { delivery_method: 'pickup', confirmed: true },
-      { headers: { ...authHeader(po.accessToken), 'Idempotency-Key': firstKey } },
+      {
+        headers: { ...authHeader(po.accessToken), 'Idempotency-Key': firstKey },
+      },
     );
     expect(first.status).toBe(201);
 
@@ -66,7 +84,12 @@ describe('Idempotency keys', () => {
     const second = await api.post(
       '/shop/checkout',
       { delivery_method: 'pickup', confirmed: true },
-      { headers: { ...authHeader(po.accessToken), 'Idempotency-Key': secondKey } },
+      {
+        headers: {
+          ...authHeader(po.accessToken),
+          'Idempotency-Key': secondKey,
+        },
+      },
     );
     expect(second.status).toBe(400);
     expect(second.data.message).toBe('Cart is empty.');

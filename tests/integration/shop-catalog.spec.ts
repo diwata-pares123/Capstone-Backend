@@ -1,4 +1,12 @@
-import { api, authHeader, clearCart, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  clearCart,
+  loadSharedAccount,
+  registerTestItem,
+  deactivateTestItem,
+} from './helpers/test-client';
 
 describe('Shop — public catalog, wishlist, cart, my orders', () => {
   let bo: TestAccount;
@@ -32,7 +40,9 @@ describe('Shop — public catalog, wishlist, cart, my orders', () => {
   });
 
   it('GET /shop/products supports category/search/price filters without erroring', async () => {
-    const res = await api.get('/shop/products', { params: { category: 'consumables', min_price: '0', max_price: '99999' } });
+    const res = await api.get('/shop/products', {
+      params: { category: 'consumables', min_price: '0', max_price: '99999' },
+    });
     expect(res.status).toBe(200);
   });
 
@@ -41,21 +51,37 @@ describe('Shop — public catalog, wishlist, cart, my orders', () => {
       const itemId = await registerTestItem(bo, 5);
       createdItemIds.push(itemId);
 
-      const add = await api.post('/shop/wishlist', { item_id: itemId }, { headers: authHeader(po.accessToken) });
+      const add = await api.post(
+        '/shop/wishlist',
+        { item_id: itemId },
+        { headers: authHeader(po.accessToken) },
+      );
       expect(add.status).toBe(201);
 
-      const list = await api.get('/shop/wishlist', { headers: authHeader(po.accessToken) });
-      expect(list.data.data.some((w: any) => w.product?.item_id === itemId)).toBe(true);
+      const list = await api.get('/shop/wishlist', {
+        headers: authHeader(po.accessToken),
+      });
+      expect(
+        list.data.data.some((w: any) => w.product?.item_id === itemId),
+      ).toBe(true);
 
-      const remove = await api.delete(`/shop/wishlist/${itemId}`, { headers: authHeader(po.accessToken) });
+      const remove = await api.delete(`/shop/wishlist/${itemId}`, {
+        headers: authHeader(po.accessToken),
+      });
       expect(remove.status).toBe(200);
 
-      const listAfter = await api.get('/shop/wishlist', { headers: authHeader(po.accessToken) });
-      expect(listAfter.data.data.some((w: any) => w.product?.item_id === itemId)).toBe(false);
+      const listAfter = await api.get('/shop/wishlist', {
+        headers: authHeader(po.accessToken),
+      });
+      expect(
+        listAfter.data.data.some((w: any) => w.product?.item_id === itemId),
+      ).toBe(false);
     });
 
     it('rejects non-Pet-Owner roles from the wishlist', async () => {
-      const res = await api.get('/shop/wishlist', { headers: authHeader(bo.accessToken) });
+      const res = await api.get('/shop/wishlist', {
+        headers: authHeader(bo.accessToken),
+      });
       expect(res.status).toBe(403);
     });
   });
@@ -65,10 +91,16 @@ describe('Shop — public catalog, wishlist, cart, my orders', () => {
       const itemId = await registerTestItem(bo, 10);
       createdItemIds.push(itemId);
 
-      const add = await api.post('/shop/cart', { item_id: itemId, quantity: 1 }, { headers: authHeader(po.accessToken) });
+      const add = await api.post(
+        '/shop/cart',
+        { item_id: itemId, quantity: 1 },
+        { headers: authHeader(po.accessToken) },
+      );
       expect(add.status).toBe(201);
 
-      const list = await api.get('/shop/cart', { headers: authHeader(po.accessToken) });
+      const list = await api.get('/shop/cart', {
+        headers: authHeader(po.accessToken),
+      });
       const cartLine = list.data.data.find((c: any) => c.item_id === itemId);
       expect(cartLine).toBeDefined();
 
@@ -77,23 +109,39 @@ describe('Shop — public catalog, wishlist, cart, my orders', () => {
       // (confirmed in inventory-service.service.ts's updateCartItem/
       // removeFromCart) — not the product's own item_id, despite the
       // route's param name. Using itemId here always 404'd silently.
-      const update = await api.patch(`/shop/cart/${cartLine.cart_item_id}`, { quantity: 3 }, { headers: authHeader(po.accessToken) });
+      const update = await api.patch(
+        `/shop/cart/${cartLine.cart_item_id}`,
+        { quantity: 3 },
+        { headers: authHeader(po.accessToken) },
+      );
       expect(update.status).toBe(200);
 
-      const listAfterUpdate = await api.get('/shop/cart', { headers: authHeader(po.accessToken) });
-      const line = listAfterUpdate.data.data.find((c: any) => c.item_id === itemId);
+      const listAfterUpdate = await api.get('/shop/cart', {
+        headers: authHeader(po.accessToken),
+      });
+      const line = listAfterUpdate.data.data.find(
+        (c: any) => c.item_id === itemId,
+      );
       expect(line.quantity).toBe(3);
 
-      const remove = await api.delete(`/shop/cart/${cartLine.cart_item_id}`, { headers: authHeader(po.accessToken) });
+      const remove = await api.delete(`/shop/cart/${cartLine.cart_item_id}`, {
+        headers: authHeader(po.accessToken),
+      });
       expect(remove.status).toBe(200);
 
-      const listAfterRemove = await api.get('/shop/cart', { headers: authHeader(po.accessToken) });
-      expect(listAfterRemove.data.data.some((c: any) => c.item_id === itemId)).toBe(false);
+      const listAfterRemove = await api.get('/shop/cart', {
+        headers: authHeader(po.accessToken),
+      });
+      expect(
+        listAfterRemove.data.data.some((c: any) => c.item_id === itemId),
+      ).toBe(false);
     });
   });
 
-  it('GET /shop/orders returns the Pet Owner\'s own order history', async () => {
-    const res = await api.get('/shop/orders', { headers: authHeader(po.accessToken) });
+  it("GET /shop/orders returns the Pet Owner's own order history", async () => {
+    const res = await api.get('/shop/orders', {
+      headers: authHeader(po.accessToken),
+    });
     expect(res.status).toBe(200);
     expect(Array.isArray(res.data.data)).toBe(true);
   });

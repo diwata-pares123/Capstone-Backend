@@ -1,4 +1,5 @@
-import { Test, TestingModule } from '@nestjs/testing';
+import type { TestingModule } from '@nestjs/testing';
+import { Test } from '@nestjs/testing';
 import { HealthController } from './health.controller';
 import { HealthService } from './health.service';
 
@@ -11,7 +12,9 @@ describe('HealthController', () => {
     // defined" smoke test, which never calls through to the service.
     const module: TestingModule = await Test.createTestingModule({
       controllers: [HealthController],
-      providers: [{ provide: HealthService, useValue: { getStatus: jest.fn() } }],
+      providers: [
+        { provide: HealthService, useValue: { getStatus: jest.fn() } },
+      ],
     }).compile();
 
     controller = module.get<HealthController>(HealthController);

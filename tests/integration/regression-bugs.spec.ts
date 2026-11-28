@@ -1,4 +1,12 @@
-import { api, authHeader, createTestPet, loadSharedAccount, deactivateTestItem, TestAccount, uniqueBookingSlot } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  createTestPet,
+  loadSharedAccount,
+  deactivateTestItem,
+  uniqueBookingSlot,
+} from './helpers/test-client';
 
 // Regression coverage for the 7 pre-existing bugs found and fixed before this
 // test suite existed (git commit 66de3ac + two RLS-only fixes applied directly
@@ -36,7 +44,13 @@ describe('Regression: 7 pre-existing bugs', () => {
     const slot = uniqueBookingSlot();
     const submit = await api.post(
       '/booking/submit',
-      { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
+      {
+        pet_id: petId,
+        service_type: 'daycare',
+        booking_date: slot.date,
+        time_slot: slot.time,
+        total_price: 500,
+      },
       { headers: authHeader(po.accessToken) },
     );
     const bookingId = submit.data.booking_id;
@@ -50,7 +64,8 @@ describe('Regression: 7 pre-existing bugs', () => {
         booking_id: bookingId,
         pet_id: petId,
         waiver_content: 'I agree to the terms and conditions.',
-        scan_base64: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        scan_base64:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
         mime_type: 'image/png',
       },
       { headers: authHeader(po.accessToken) },
@@ -67,7 +82,13 @@ describe('Regression: 7 pre-existing bugs', () => {
     const slot = uniqueBookingSlot();
     const submit = await api.post(
       '/booking/submit',
-      { pet_id: petId, service_type: 'daycare', booking_date: slot.date, time_slot: slot.time, total_price: 500 },
+      {
+        pet_id: petId,
+        service_type: 'daycare',
+        booking_date: slot.date,
+        time_slot: slot.time,
+        total_price: 500,
+      },
       { headers: authHeader(po.accessToken) },
     );
     const bookingId = submit.data.booking_id;
@@ -86,7 +107,9 @@ describe('Regression: 7 pre-existing bugs', () => {
   // at all — every call failed with "There is no matching message handler
   // defined in the remote service."
   it('Bug 4 — GET /booking/kennels/availability returns real counts, not a missing-handler error', async () => {
-    const res = await api.get('/booking/kennels/availability', { headers: authHeader(bo.accessToken) });
+    const res = await api.get('/booking/kennels/availability', {
+      headers: authHeader(bo.accessToken),
+    });
     expect(res.status).toBe(200);
     expect(res.data.message || '').not.toMatch(/matching message handler/i);
     expect(typeof res.data.total_kennels).toBe('number');
@@ -103,10 +126,21 @@ describe('Regression: 7 pre-existing bugs', () => {
     const slot = uniqueBookingSlot();
     const submit = await api.post(
       '/booking/submit',
-      { pet_id: petId, service_type: 'grooming', booking_date: slot.date, time_slot: slot.time, size: 'Dog Small (7kg & Below)', type_option: 'Bath & Blow-Dry / Full Shave Only' },
+      {
+        pet_id: petId,
+        service_type: 'grooming',
+        booking_date: slot.date,
+        time_slot: slot.time,
+        size: 'Dog Small (7kg & Below)',
+        type_option: 'Bath & Blow-Dry / Full Shave Only',
+      },
       { headers: authHeader(po.accessToken) },
     );
-    const res = await api.patch(`/booking/manage/${submit.data.booking_id}/confirm`, {}, { headers: authHeader(bo.accessToken) });
+    const res = await api.patch(
+      `/booking/manage/${submit.data.booking_id}/confirm`,
+      {},
+      { headers: authHeader(bo.accessToken) },
+    );
     expect(res.status).toBe(200);
     expect(res.data.message || '').not.toMatch(/duplicate key/i);
     expect(res.data.service_request_id).toBeDefined();
@@ -118,7 +152,14 @@ describe('Regression: 7 pre-existing bugs', () => {
   it('Bug 6 — registering a product without reorder_level succeeds (defaults threshold to 5)', async () => {
     const res = await api.post(
       '/inventory',
-      { barcode: `it-bug6-${Date.now()}`, item_name: 'Bug 6 Regression Item', category: 'consumables', stock_quantity: 5, unit_price: 10, confirm_password: bo.password },
+      {
+        barcode: `it-bug6-${Date.now()}`,
+        item_name: 'Bug 6 Regression Item',
+        category: 'consumables',
+        stock_quantity: 5,
+        unit_price: 10,
+        confirm_password: bo.password,
+      },
       { headers: authHeader(bo.accessToken) },
     );
     expect(res.status).toBe(201);

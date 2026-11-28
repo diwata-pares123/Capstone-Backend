@@ -1,4 +1,11 @@
-import { ExceptionFilter, Catch, ArgumentsHost, HttpException, HttpStatus, Logger } from '@nestjs/common';
+import {
+  ExceptionFilter,
+  Catch,
+  ArgumentsHost,
+  HttpException,
+  HttpStatus,
+  Logger,
+} from '@nestjs/common';
 import { Request, Response } from 'express';
 
 // GAP FIX: no global exception filter existed before this. Every error handled
@@ -54,9 +61,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
       // guard throwing a specific, deliberate reason) — fall back to the
       // generic status-based mapping for everything that doesn't.
       const ownErrorCode = (baseBody as any)?.error_code;
-      const errorCode = ownErrorCode || AllExceptionsFilter.ERROR_CODE_BY_STATUS[status] || 'HTTP_ERROR';
+      const errorCode =
+        ownErrorCode ||
+        AllExceptionsFilter.ERROR_CODE_BY_STATUS[status] ||
+        'HTTP_ERROR';
 
-      this.logger.warn(`[${request.method} ${request.url}] ${status} ${errorCode}`);
+      this.logger.warn(
+        `[${request.method} ${request.url}] ${status} ${errorCode}`,
+      );
 
       response.status(status).json({
         ...baseBody,
@@ -81,13 +93,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
       (exception as any)?.error?.message;
 
     if (typeof explicitStatus === 'number' && explicitMessage) {
-      this.logger.warn(`[${request.method} ${request.url}] ${explicitStatus} (explicit)`);
+      this.logger.warn(
+        `[${request.method} ${request.url}] ${explicitStatus} (explicit)`,
+      );
 
       response.status(explicitStatus).json({
         statusCode: explicitStatus,
         message: explicitMessage,
         success: false,
-        error_code: AllExceptionsFilter.ERROR_CODE_BY_STATUS[explicitStatus] || 'REQUEST_ERROR',
+        error_code:
+          AllExceptionsFilter.ERROR_CODE_BY_STATUS[explicitStatus] ||
+          'REQUEST_ERROR',
         retryable: false,
       });
       return;
@@ -98,11 +114,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
     // (generic 500), just now with real structure. Full detail is logged
     // server-side only.
     const rawMessage = (exception as any)?.message ?? String(exception);
-    this.logger.error(`[${request.method} ${request.url}] Unhandled exception: ${rawMessage}`, (exception as any)?.stack);
+    this.logger.error(
+      `[${request.method} ${request.url}] Unhandled exception: ${rawMessage}`,
+      (exception as any)?.stack,
+    );
 
     response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
-      message: 'Something went wrong processing your request. Please try again.',
+      message:
+        'Something went wrong processing your request. Please try again.',
       success: false,
       error_code: 'SERVICE_ERROR',
       retryable: true,

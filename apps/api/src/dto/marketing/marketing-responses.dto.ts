@@ -15,12 +15,14 @@ export class MarketingEntryRecordDto {
 
 export class ListMarketingCalendarResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiProperty({ type: [MarketingEntryRecordDto] }) data!: MarketingEntryRecordDto[];
+  @ApiProperty({ type: [MarketingEntryRecordDto] })
+  data!: MarketingEntryRecordDto[];
 }
 
 export class SaveMarketingEntryResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiProperty({ type: MarketingEntryRecordDto }) data!: MarketingEntryRecordDto;
+  @ApiProperty({ type: MarketingEntryRecordDto })
+  data!: MarketingEntryRecordDto;
 }
 
 export class DeleteMarketingEntryResponseDto {

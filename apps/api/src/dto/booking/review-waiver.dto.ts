@@ -7,7 +7,10 @@ export class ReviewWaiverDto extends ConfirmActionDto {
   @IsIn(['verified', 'rejected'])
   decision!: 'verified' | 'rejected';
 
-  @ApiPropertyOptional({ example: 'Signature illegible — please re-upload.', description: 'Required when decision is "rejected".' })
+  @ApiPropertyOptional({
+    example: 'Signature illegible — please re-upload.',
+    description: 'Required when decision is "rejected".',
+  })
   @IsOptional()
   @IsString()
   reject_reason?: string;

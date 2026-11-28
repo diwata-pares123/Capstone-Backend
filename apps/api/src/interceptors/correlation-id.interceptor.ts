@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import { randomUUID } from 'node:crypto';
 
 // GAP FIX: no way to trace one request through the Gateway's own logs
@@ -28,8 +28,13 @@ import { randomUUID } from 'node:crypto';
 // was rejected by a guard, or threw — so nothing goes untraced.
 const logger = new Logger('Correlation');
 
-export function correlationIdMiddleware(req: Request, res: Response, next: NextFunction) {
-  const correlationId = (req.headers['x-correlation-id'] as string) || randomUUID();
+export function correlationIdMiddleware(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  const correlationId =
+    (req.headers['x-correlation-id'] as string) || randomUUID();
   (req as any).correlationId = correlationId;
   res.setHeader('X-Correlation-Id', correlationId);
 

@@ -1,5 +1,11 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsNumber, IsOptional, IsString } from 'class-validator';
+import {
+  IsArray,
+  IsBoolean,
+  IsNumber,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 
 export class UpdateProductDto {
   @ApiProperty({ example: 'Premium Dog Shampoo 500ml', required: false })
@@ -27,7 +33,11 @@ export class UpdateProductDto {
   @IsNumber()
   reorder_level?: number;
 
-  @ApiProperty({ example: ['https://.../shampoo1.png'], required: false, type: [String] })
+  @ApiProperty({
+    example: ['https://.../shampoo1.png'],
+    required: false,
+    type: [String],
+  })
   @IsOptional()
   @IsArray()
   @IsString({ each: true })

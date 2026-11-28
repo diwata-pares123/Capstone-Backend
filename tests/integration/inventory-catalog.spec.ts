@@ -1,4 +1,13 @@
-import { api, authHeader, loadSharedAccount, registerTestItem, deactivateTestItem, createTestAccount, ROLE, TestAccount } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  loadSharedAccount,
+  registerTestItem,
+  deactivateTestItem,
+  createTestAccount,
+  ROLE,
+} from './helpers/test-client';
 
 describe('Inventory — catalog, update, restock, low-stock alerts', () => {
   let bo: TestAccount;
@@ -27,7 +36,10 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
     // real items — a fresh item sorted by name could fall on any page.
     const itemId = await registerTestItem(bo, 5);
     createdItemIds.push(itemId);
-    const res = await api.get('/inventory', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
+    const res = await api.get('/inventory', {
+      params: { page_size: 10000 },
+      headers: authHeader(bo.accessToken),
+    });
     expect(res.status).toBe(200);
     expect(res.data.data.some((i: any) => i.item_id === itemId)).toBe(true);
   });
@@ -35,10 +47,17 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
   it('PATCH /inventory/:item_id updates a product (partial update)', async () => {
     const itemId = await registerTestItem(bo, 5);
     createdItemIds.push(itemId);
-    const res = await api.patch(`/inventory/${itemId}`, { is_sale: true, sale_price: 5 }, { headers: authHeader(bo.accessToken) });
+    const res = await api.patch(
+      `/inventory/${itemId}`,
+      { is_sale: true, sale_price: 5 },
+      { headers: authHeader(bo.accessToken) },
+    );
     expect(res.status).toBe(200);
 
-    const catalog = await api.get('/inventory', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
+    const catalog = await api.get('/inventory', {
+      params: { page_size: 10000 },
+      headers: authHeader(bo.accessToken),
+    });
     const item = catalog.data.data.find((i: any) => i.item_id === itemId);
     expect(item.is_sale).toBe(true);
     expect(item.sale_price).toBe(5);
@@ -61,7 +80,9 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
     // item with 0 stock is guaranteed to be at/under its own threshold.
     const itemId = await registerTestItem(bo, 0);
     createdItemIds.push(itemId);
-    const res = await api.get('/inventory/low-stock', { headers: authHeader(bo.accessToken) });
+    const res = await api.get('/inventory/low-stock', {
+      headers: authHeader(bo.accessToken),
+    });
     expect(res.status).toBe(200);
     expect(res.data.data.some((i: any) => i.item_id === itemId)).toBe(true);
   });
@@ -70,7 +91,14 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
     const po = loadSharedAccount('po');
     const res = await api.post(
       '/inventory',
-      { barcode: `it-forbidden-${Date.now()}`, item_name: 'Forbidden Item', category: 'consumables', stock_quantity: 1, unit_price: 10, confirm_password: po.password },
+      {
+        barcode: `it-forbidden-${Date.now()}`,
+        item_name: 'Forbidden Item',
+        category: 'consumables',
+        stock_quantity: 1,
+        unit_price: 10,
+        confirm_password: po.password,
+      },
       { headers: authHeader(po.accessToken) },
     );
     expect(res.status).toBe(403);
@@ -82,14 +110,26 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
     const itemId = await registerTestItem(bo, 5);
     createdItemIds.push(itemId);
 
-    const wrongPassword = await api.patch(`/inventory/${itemId}/deactivate`, { confirm_password: 'definitely-wrong' }, { headers: authHeader(bo.accessToken) });
+    const wrongPassword = await api.patch(
+      `/inventory/${itemId}/deactivate`,
+      { confirm_password: 'definitely-wrong' },
+      { headers: authHeader(bo.accessToken) },
+    );
     expect(wrongPassword.status).toBe(401);
 
-    const deactivateRes = await api.patch(`/inventory/${itemId}/deactivate`, { confirm_password: bo.password }, { headers: authHeader(bo.accessToken) });
+    const deactivateRes = await api.patch(
+      `/inventory/${itemId}/deactivate`,
+      { confirm_password: bo.password },
+      { headers: authHeader(bo.accessToken) },
+    );
     expect(deactivateRes.status).toBe(200);
     expect(deactivateRes.data.is_active).toBe(false);
 
-    const reactivateRes = await api.patch(`/inventory/${itemId}/reactivate`, { confirm_password: bo.password }, { headers: authHeader(bo.accessToken) });
+    const reactivateRes = await api.patch(
+      `/inventory/${itemId}/reactivate`,
+      { confirm_password: bo.password },
+      { headers: authHeader(bo.accessToken) },
+    );
     expect(reactivateRes.status).toBe(200);
     expect(reactivateRes.data.is_active).toBe(true);
   });
@@ -99,7 +139,11 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
     createdItemIds.push(itemId);
 
     const fd = await createTestAccount('fd-deactivate', ROLE.FRONT_DESK);
-    const res = await api.patch(`/inventory/${itemId}/deactivate`, { confirm_password: fd.password }, { headers: authHeader(fd.accessToken) });
+    const res = await api.patch(
+      `/inventory/${itemId}/deactivate`,
+      { confirm_password: fd.password },
+      { headers: authHeader(fd.accessToken) },
+    );
     expect(res.status).toBe(403);
   });
 });

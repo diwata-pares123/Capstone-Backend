@@ -10,11 +10,13 @@ export class SopCompletionRecordDto {
 
 export class MarkSopCompleteResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiPropertyOptional({ type: SopCompletionRecordDto }) data?: SopCompletionRecordDto;
+  @ApiPropertyOptional({ type: SopCompletionRecordDto })
+  data?: SopCompletionRecordDto;
   @ApiProperty() message!: string;
 }
 
 export class ListSopCompletionsResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiProperty({ type: [SopCompletionRecordDto] }) data!: SopCompletionRecordDto[];
+  @ApiProperty({ type: [SopCompletionRecordDto] })
+  data!: SopCompletionRecordDto[];
 }

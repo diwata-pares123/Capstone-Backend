@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
-import { Transport, MicroserviceOptions } from '@nestjs/microservices';
+import type { MicroserviceOptions } from '@nestjs/microservices';
+import { Transport } from '@nestjs/microservices';
 import { BillingServiceModule } from './billing-service.module'; // <-- Corrected import
 
 async function bootstrap() {
@@ -9,7 +10,7 @@ async function bootstrap() {
       transport: Transport.TCP,
       options: {
         host: '0.0.0.0',
-        port: 3004, 
+        port: 3004,
       },
     },
   );

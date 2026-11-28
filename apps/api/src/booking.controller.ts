@@ -1,8 +1,31 @@
-import { Controller, Post, Get, Patch, Delete, Body, Param, Query, UseGuards, Request, Inject } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Get,
+  Patch,
+  Delete,
+  Body,
+  Param,
+  Query,
+  UseGuards,
+  Request,
+  Inject,
+} from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import { firstValueFrom } from 'rxjs';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
-import { RolesGuard, Roles, ConfirmationGuard, RequiresConfirmation } from '@app/common';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiResponse,
+  ApiBearerAuth,
+  ApiQuery,
+} from '@nestjs/swagger';
+import {
+  RolesGuard,
+  Roles,
+  ConfirmationGuard,
+  RequiresConfirmation,
+} from '@app/common';
 import { SubmitWaiverDto } from './dto/booking/submit-waiver.dto';
 import { SubmitBookingDto } from './dto/booking/submit-booking.dto';
 import { RescheduleBookingDto } from './dto/booking/reschedule-booking.dto';
@@ -47,7 +70,9 @@ export class BookingGatewayController {
   // controller.ts's cross-service calls — the gateway, not a
   // microservice, makes this second TCP call.
   private notify(audience: string, title: string, body: string, link?: string) {
-    this.qrClient.send({ cmd: 'create_notification' }, { audience, title, body, link }).subscribe({ error: () => {} });
+    this.qrClient
+      .send({ cmd: 'create_notification' }, { audience, title, body, link })
+      .subscribe({ error: () => {} });
   }
 
   // =====================================
@@ -57,14 +82,27 @@ export class BookingGatewayController {
   @Roles(1, 2, 4)
   @ApiOperation({ summary: 'File a digital waiver for a booking' })
   @ApiResponse({ status: 201, type: SubmitWaiverResponseDto })
-  submitWaiver(
-    @Request() req: any,
-    @Body() body: SubmitWaiverDto,
-  ) {
-    const { booking_id: bookingId, pet_id: petId, waiver_content: waiverContent, signature_data: signatureData, scan_base64: scanBase64, mime_type: mimeType } = body;
+  submitWaiver(@Request() req: any, @Body() body: SubmitWaiverDto) {
+    const {
+      booking_id: bookingId,
+      pet_id: petId,
+      waiver_content: waiverContent,
+      signature_data: signatureData,
+      scan_base64: scanBase64,
+      mime_type: mimeType,
+    } = body;
     return this.bookingClient.send(
       { cmd: 'submit_waiver' },
-      { token: req.user.access_token, ownerId: req.user.user_id, bookingId, petId, waiverContent, signatureData, scanBase64, mimeType },
+      {
+        token: req.user.access_token,
+        ownerId: req.user.user_id,
+        bookingId,
+        petId,
+        waiverContent,
+        signatureData,
+        scanBase64,
+        mimeType,
+      },
     );
   }
 
@@ -73,44 +111,85 @@ export class BookingGatewayController {
   // same as payments' queue endpoint.
   @Get('waivers')
   @Roles(1, 2, 5)
-  @ApiOperation({ summary: 'List waivers for review, filterable by status (defaults to all if omitted)' })
-  @ApiQuery({ name: 'status', required: false, description: 'pending_review | verified | rejected' })
+  @ApiOperation({
+    summary:
+      'List waivers for review, filterable by status (defaults to all if omitted)',
+  })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    description: 'pending_review | verified | rejected',
+  })
   @ApiQuery({ name: 'page', required: false })
   @ApiQuery({ name: 'pageSize', required: false })
   @ApiResponse({ status: 200, type: ListWaiversResponseDto })
-  listWaivers(@Query('status') status?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string) {
-    return this.bookingClient.send({ cmd: 'list_waivers' }, { status, page, pageSize });
+  listWaivers(
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.bookingClient.send(
+      { cmd: 'list_waivers' },
+      { status, page, pageSize },
+    );
   }
 
   @Patch('waiver/:waiver_id/review')
   @Roles(1, 2, 5)
   @UseGuards(ConfirmationGuard)
   @RequiresConfirmation()
-  @ApiOperation({ summary: 'Verify or reject a pending waiver. Requires "confirmed": true in the body; reject_reason required when rejecting.' })
+  @ApiOperation({
+    summary:
+      'Verify or reject a pending waiver. Requires "confirmed": true in the body; reject_reason required when rejecting.',
+  })
   @ApiResponse({ status: 200, type: ReviewWaiverResponseDto })
-  async reviewWaiver(@Request() req: any, @Param('waiver_id') waiverId: string, @Body() body: ReviewWaiverDto) {
+  async reviewWaiver(
+    @Request() req: any,
+    @Param('waiver_id') waiverId: string,
+    @Body() body: ReviewWaiverDto,
+  ) {
     const result: any = await firstValueFrom(
       this.bookingClient.send(
         { cmd: 'review_waiver' },
-        { waiverId, reviewedBy: req.user.user_id, decision: body.decision, rejectReason: body.reject_reason },
+        {
+          waiverId,
+          reviewedBy: req.user.user_id,
+          decision: body.decision,
+          rejectReason: body.reject_reason,
+        },
       ),
     );
     if (result?.data?.owner_id) {
-      const rejectReasonNote = body.reject_reason ? ` (${body.reject_reason})` : '';
-      const body2 = body.decision === 'verified'
-        ? 'Your waiver has been verified.'
-        : `Your waiver was not accepted${rejectReasonNote} — no action needed, you'll sign it in person at check-in instead.`;
-      this.notify(`owner:${result.data.owner_id}`, body.decision === 'verified' ? 'Waiver verified' : 'Waiver — manual signing at check-in', body2, 'bookings');
+      const rejectReasonNote = body.reject_reason
+        ? ` (${body.reject_reason})`
+        : '';
+      const body2 =
+        body.decision === 'verified'
+          ? 'Your waiver has been verified.'
+          : `Your waiver was not accepted${rejectReasonNote} — no action needed, you'll sign it in person at check-in instead.`;
+      this.notify(
+        `owner:${result.data.owner_id}`,
+        body.decision === 'verified'
+          ? 'Waiver verified'
+          : 'Waiver — manual signing at check-in',
+        body2,
+        'bookings',
+      );
     }
     return result;
   }
 
   @Get('kennels/availability')
   @Roles(1, 2)
-  @ApiOperation({ summary: 'Check current kennel occupancy/availability counts' })
+  @ApiOperation({
+    summary: 'Check current kennel occupancy/availability counts',
+  })
   @ApiResponse({ status: 200, type: CheckKennelAvailabilityResponseDto })
   checkAvailability(@Request() req: any) {
-    return this.bookingClient.send({ cmd: 'check_kennel_availability' }, { token: req.user.access_token });
+    return this.bookingClient.send(
+      { cmd: 'check_kennel_availability' },
+      { token: req.user.access_token },
+    );
   }
 
   // =====================================
@@ -118,12 +197,21 @@ export class BookingGatewayController {
   // =====================================
   @Get('availability')
   @Roles(1, 2, 4)
-  @ApiOperation({ summary: 'Check available time slots for a given date and service type' })
+  @ApiOperation({
+    summary: 'Check available time slots for a given date and service type',
+  })
   @ApiQuery({ name: 'date', example: '2026-06-20' })
   @ApiQuery({ name: 'service_type', example: 'grooming' })
   @ApiResponse({ status: 200, type: CheckSlotAvailabilityResponseDto })
-  checkSlotAvailability(@Request() req: any, @Query('date') date: string, @Query('service_type') serviceType: string) {
-    return this.bookingClient.send({ cmd: 'check_slot_availability' }, { token: req.user.access_token, date, serviceType });
+  checkSlotAvailability(
+    @Request() req: any,
+    @Query('date') date: string,
+    @Query('service_type') serviceType: string,
+  ) {
+    return this.bookingClient.send(
+      { cmd: 'check_slot_availability' },
+      { token: req.user.access_token, date, serviceType },
+    );
   }
 
   // GAP FIX: blocking lived entirely in the FE's local-only
@@ -132,18 +220,32 @@ export class BookingGatewayController {
   // BookingAvailabilityPage.jsx's own stated audience exactly.
   @Post('availability/block')
   @Roles(2, 5)
-  @ApiOperation({ summary: 'Close a whole day (optionally for one service), or block one specific time slot. Never touches a booking already confirmed in it.' })
+  @ApiOperation({
+    summary:
+      'Close a whole day (optionally for one service), or block one specific time slot. Never touches a booking already confirmed in it.',
+  })
   @ApiResponse({ status: 201, type: CreateAvailabilityBlockResponseDto })
-  createAvailabilityBlock(@Request() req: any, @Body() body: CreateAvailabilityBlockDto) {
+  createAvailabilityBlock(
+    @Request() req: any,
+    @Body() body: CreateAvailabilityBlockDto,
+  ) {
     return this.bookingClient.send(
       { cmd: 'create_availability_block' },
-      { createdBy: req.user.user_id, date: body.date, service: body.service, time: body.time, reason: body.reason },
+      {
+        createdBy: req.user.user_id,
+        date: body.date,
+        service: body.service,
+        time: body.time,
+        reason: body.reason,
+      },
     );
   }
 
   @Get('availability/blocks')
   @Roles(2, 5)
-  @ApiOperation({ summary: 'Staff-only: list every current/future availability block' })
+  @ApiOperation({
+    summary: 'Staff-only: list every current/future availability block',
+  })
   @ApiResponse({ status: 200, type: ListAvailabilityBlocksResponseDto })
   listAvailabilityBlocks() {
     return this.bookingClient.send({ cmd: 'list_availability_blocks' }, {});
@@ -154,63 +256,107 @@ export class BookingGatewayController {
   @ApiOperation({ summary: 'Reopen a day or time slot by removing its block' })
   @ApiResponse({ status: 200, type: RemoveAvailabilityBlockResponseDto })
   removeAvailabilityBlock(@Param('block_id') blockId: string) {
-    return this.bookingClient.send({ cmd: 'remove_availability_block' }, { blockId });
+    return this.bookingClient.send(
+      { cmd: 'remove_availability_block' },
+      { blockId },
+    );
   }
-
 
   @Post('submit')
   @Roles(1, 2, 4)
-  @ApiOperation({ summary: 'Submit a new booking request. total_price is computed server-side from size/type_option/hourly_duration/training_type/add_on_keys — see GET /booking/pricing-catalog for valid values.' })
+  @ApiOperation({
+    summary:
+      'Submit a new booking request. total_price is computed server-side from size/type_option/hourly_duration/training_type/add_on_keys — see GET /booking/pricing-catalog for valid values.',
+  })
   @ApiResponse({ status: 201, type: SubmitBookingResponseDto })
   async submitBooking(@Request() req: any, @Body() body: SubmitBookingDto) {
     const result: any = await firstValueFrom(
       this.bookingClient.send(
         { cmd: 'submit_booking' },
-        { token: req.user.access_token, ownerId: req.user.user_id, ...body }
+        { token: req.user.access_token, ownerId: req.user.user_id, ...body },
       ),
     );
-    this.notify('frontdesk', 'New booking request', `A new booking request (${result.booking_id}) is waiting for confirmation.`, 'Client Bookings');
+    this.notify(
+      'frontdesk',
+      'New booking request',
+      `A new booking request (${result.booking_id}) is waiting for confirmation.`,
+      'Client Bookings',
+    );
     return result;
   }
 
   @Get('manage/list')
   @Roles(1, 2, 3, 5) // Business Owner, Front Desk, Manager see everything; Attendant/Groomer (3) sees only bookings assigned to them — enforced by RLS (db/09_attendant_own_bookings_read.sql), not filtered here, same pattern as Manager's own scoped policy (db/07_manager_booking_read.sql)
-  @ApiOperation({ summary: 'Fetch the front-desk calendar/list of bookings (staff only, paginated, page 1/20 by default). Business Owner/Front Desk/Manager see all bookings; Attendant/Groomer see only bookings assigned to them.' })
+  @ApiOperation({
+    summary:
+      'Fetch the front-desk calendar/list of bookings (staff only, paginated, page 1/20 by default). Business Owner/Front Desk/Manager see all bookings; Attendant/Groomer see only bookings assigned to them.',
+  })
   @ApiQuery({ name: 'date', required: false, example: '2026-06-20' })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })
   @ApiResponse({ status: 200, type: GetBookingListResponseDto })
-  getBookingList(@Request() req: any, @Query('date') date?: string, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
-    return this.bookingClient.send({ cmd: 'get_booking_list' }, { token: req.user.access_token, date, page, pageSize });
+  getBookingList(
+    @Request() req: any,
+    @Query('date') date?: string,
+    @Query('page') page?: string,
+    @Query('page_size') pageSize?: string,
+  ) {
+    return this.bookingClient.send(
+      { cmd: 'get_booking_list' },
+      { token: req.user.access_token, date, page, pageSize },
+    );
   }
 
   // GAP FIX: Pet Owner's own bookings (manage/list above is staff-only)
   @Get('my-bookings')
   @Roles(1, 2, 4)
-  @ApiOperation({ summary: "Fetch the logged-in Pet Owner's own bookings (paginated, page 1/20 by default)" })
+  @ApiOperation({
+    summary:
+      "Fetch the logged-in Pet Owner's own bookings (paginated, page 1/20 by default)",
+  })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })
   @ApiResponse({ status: 200, type: GetMyBookingsResponseDto })
-  getMyBookings(@Request() req: any, @Query('page') page?: string, @Query('page_size') pageSize?: string) {
+  getMyBookings(
+    @Request() req: any,
+    @Query('page') page?: string,
+    @Query('page_size') pageSize?: string,
+  ) {
     return this.bookingClient.send(
       { cmd: 'get_my_bookings' },
-      { token: req.user.access_token, ownerId: req.user.user_id, page, pageSize }
+      {
+        token: req.user.access_token,
+        ownerId: req.user.user_id,
+        page,
+        pageSize,
+      },
     );
   }
 
   @Patch('manage/:booking_id/confirm')
   @Roles(1, 2)
-  @ApiOperation({ summary: 'Confirm a pending booking (generates ITIL service request + email)' })
+  @ApiOperation({
+    summary:
+      'Confirm a pending booking (generates ITIL service request + email)',
+  })
   @ApiResponse({ status: 200, type: ConfirmBookingResponseDto })
-  async confirmBooking(@Request() req: any, @Param('booking_id') bookingId: string) {
+  async confirmBooking(
+    @Request() req: any,
+    @Param('booking_id') bookingId: string,
+  ) {
     const result: any = await firstValueFrom(
       this.bookingClient.send(
         { cmd: 'confirm_booking' },
-        { token: req.user.access_token, bookingId }
+        { token: req.user.access_token, bookingId },
       ),
     );
     if (result?.owner_id) {
-      this.notify(`owner:${result.owner_id}`, 'Booking confirmed', `Your booking ${result.booking_id} is confirmed. See you soon!`, 'bookings');
+      this.notify(
+        `owner:${result.owner_id}`,
+        'Booking confirmed',
+        `Your booking ${result.booking_id} is confirmed. See you soon!`,
+        'bookings',
+      );
     }
     return result;
   }
@@ -227,15 +373,32 @@ export class BookingGatewayController {
   // design -- Business Owner (role 1) stays excluded, unchanged.
   @Patch('manage/:booking_id/assign-staff')
   @Roles(2, 5)
-  @ApiOperation({ summary: 'Manually assign/reassign/unassign the Attendant or Groomer handling this booking, overriding the auto-balanced pick. Locked once the booking is completed.' })
+  @ApiOperation({
+    summary:
+      'Manually assign/reassign/unassign the Attendant or Groomer handling this booking, overriding the auto-balanced pick. Locked once the booking is completed.',
+  })
   @ApiResponse({ status: 200, type: ReassignStaffResponseDto })
-  async reassignStaff(@Param('booking_id') bookingId: string, @Body() body: ReassignStaffDto) {
+  async reassignStaff(
+    @Param('booking_id') bookingId: string,
+    @Body() body: ReassignStaffDto,
+  ) {
     const result: any = await firstValueFrom(
-      this.bookingClient.send({ cmd: 'reassign_staff' }, { bookingId, staffId: body.staff_id }),
+      this.bookingClient.send(
+        { cmd: 'reassign_staff' },
+        { bookingId, staffId: body.staff_id },
+      ),
     );
     if (body.staff_id) {
-      const audience = result?.assigned_specialization === 'groomer' ? 'pet_groomer' : 'pet_attendant';
-      this.notify(audience, 'New assignment', `You were assigned to booking ${bookingId}.`, 'Schedule');
+      const audience =
+        result?.assigned_specialization === 'groomer'
+          ? 'pet_groomer'
+          : 'pet_attendant';
+      this.notify(
+        audience,
+        'New assignment',
+        `You were assigned to booking ${bookingId}.`,
+        'Schedule',
+      );
     }
     return result;
   }
@@ -244,12 +407,18 @@ export class BookingGatewayController {
   @Roles(1, 2, 4)
   @UseGuards(ConfirmationGuard)
   @RequiresConfirmation()
-  @ApiOperation({ summary: 'Cancel a booking. Requires "confirmed": true in the body.' })
+  @ApiOperation({
+    summary: 'Cancel a booking. Requires "confirmed": true in the body.',
+  })
   @ApiResponse({ status: 200, type: CancelBookingResponseDto })
-  cancelBooking(@Request() req: any, @Param('booking_id') bookingId: string, @Body() _body: ConfirmActionDto) {
+  cancelBooking(
+    @Request() req: any,
+    @Param('booking_id') bookingId: string,
+    @Body() _body: ConfirmActionDto,
+  ) {
     return this.bookingClient.send(
       { cmd: 'cancel_booking' },
-      { token: req.user.access_token, bookingId }
+      { token: req.user.access_token, bookingId },
     );
   }
 
@@ -257,10 +426,14 @@ export class BookingGatewayController {
   @Roles(1, 2, 4)
   @ApiOperation({ summary: 'Reschedule a booking to a new date/time' })
   @ApiResponse({ status: 200, type: RescheduleBookingResponseDto })
-  rescheduleBooking(@Request() req: any, @Param('booking_id') bookingId: string, @Body() body: RescheduleBookingDto) {
+  rescheduleBooking(
+    @Request() req: any,
+    @Param('booking_id') bookingId: string,
+    @Body() body: RescheduleBookingDto,
+  ) {
     return this.bookingClient.send(
       { cmd: 'reschedule_booking' },
-      { token: req.user.access_token, bookingId, ...body }
+      { token: req.user.access_token, bookingId, ...body },
     );
   }
 
@@ -272,16 +445,33 @@ export class BookingGatewayController {
   // is never trusted (same pattern as payment-proof amounts earlier).
   @Patch('manage/:booking_id/discount/request')
   @Roles(2)
-  @ApiOperation({ summary: 'Front Desk: request a discretionary discount on a pending/confirmed booking, for Business Owner approval' })
+  @ApiOperation({
+    summary:
+      'Front Desk: request a discretionary discount on a pending/confirmed booking, for Business Owner approval',
+  })
   @ApiResponse({ status: 200, type: RequestDiscountResponseDto })
-  async requestDiscount(@Request() req: any, @Param('booking_id') bookingId: string, @Body() body: RequestDiscountDto) {
+  async requestDiscount(
+    @Request() req: any,
+    @Param('booking_id') bookingId: string,
+    @Body() body: RequestDiscountDto,
+  ) {
     const result: any = await firstValueFrom(
       this.bookingClient.send(
         { cmd: 'request_discount' },
-        { token: req.user.access_token, bookingId, requestedBy: req.user.user_id, ...body }
+        {
+          token: req.user.access_token,
+          bookingId,
+          requestedBy: req.user.user_id,
+          ...body,
+        },
       ),
     );
-    this.notify('bussowner', 'Discount requested', `Booking ${bookingId}'s discount request (${body.percent}%) needs your review.`, 'Approvals');
+    this.notify(
+      'bussowner',
+      'Discount requested',
+      `Booking ${bookingId}'s discount request (${body.percent}%) needs your review.`,
+      'Approvals',
+    );
     return result;
   }
 
@@ -292,16 +482,34 @@ export class BookingGatewayController {
   @Roles(1)
   @UseGuards(ConfirmationGuard)
   @RequiresConfirmation()
-  @ApiOperation({ summary: 'Business Owner: approve or reject a pending discount request. Requires "confirmed": true in the body.' })
+  @ApiOperation({
+    summary:
+      'Business Owner: approve or reject a pending discount request. Requires "confirmed": true in the body.',
+  })
   @ApiResponse({ status: 200, type: ReviewDiscountResponseDto })
-  async reviewDiscount(@Request() req: any, @Param('booking_id') bookingId: string, @Body() body: ReviewDiscountDto) {
+  async reviewDiscount(
+    @Request() req: any,
+    @Param('booking_id') bookingId: string,
+    @Body() body: ReviewDiscountDto,
+  ) {
     const result: any = await firstValueFrom(
       this.bookingClient.send(
         { cmd: 'review_discount' },
-        { token: req.user.access_token, bookingId, reviewedBy: req.user.user_id, decision: body.decision, note: body.note }
+        {
+          token: req.user.access_token,
+          bookingId,
+          reviewedBy: req.user.user_id,
+          decision: body.decision,
+          note: body.note,
+        },
       ),
     );
-    this.notify('frontdesk', body.decision === 'approved' ? 'Discount approved' : 'Discount rejected', `Booking ${bookingId}'s discount request was ${body.decision}.`, 'Client Bookings');
+    this.notify(
+      'frontdesk',
+      body.decision === 'approved' ? 'Discount approved' : 'Discount rejected',
+      `Booking ${bookingId}'s discount request was ${body.decision}.`,
+      'Client Bookings',
+    );
     return result;
   }
 }
@@ -320,10 +528,15 @@ export class BookingGatewayController {
 @ApiTags('Booking')
 @Controller('booking')
 export class BookingPublicGatewayController {
-  constructor(@Inject('BOOKING_SERVICE') private readonly bookingClient: ClientProxy) {}
+  constructor(
+    @Inject('BOOKING_SERVICE') private readonly bookingClient: ClientProxy,
+  ) {}
 
   @Get('pricing-catalog')
-  @ApiOperation({ summary: 'Get the real pricing catalog (sizes, type options, training types, add-ons) used to compute total_price server-side. Public -- no auth required.' })
+  @ApiOperation({
+    summary:
+      'Get the real pricing catalog (sizes, type options, training types, add-ons) used to compute total_price server-side. Public -- no auth required.',
+  })
   getPricingCatalog() {
     return this.bookingClient.send({ cmd: 'get_pricing_catalog' }, {});
   }

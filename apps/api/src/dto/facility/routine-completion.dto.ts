@@ -11,7 +11,11 @@ export class RoutineCompletionDto {
   @IsUUID()
   booking_id!: string;
 
-  @ApiProperty({ example: 'grooming-2', description: "Content-derived step key, e.g. '<category>-<occurrence within that category>'. Computed by the FE, not a raw array index." })
+  @ApiProperty({
+    example: 'grooming-2',
+    description:
+      "Content-derived step key, e.g. '<category>-<occurrence within that category>'. Computed by the FE, not a raw array index.",
+  })
   @IsString()
   @IsNotEmpty()
   step_key!: string;

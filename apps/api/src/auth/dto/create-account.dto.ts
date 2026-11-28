@@ -1,5 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import {
+  IsEmail,
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 
 // Staff-only account creation (POST /auth/accounts) — the one place a
 // caller may actually choose role_id, unlike public signup which is now
@@ -22,7 +28,11 @@ export class CreateAccountDto {
   @IsNotEmpty()
   name!: string;
 
-  @ApiProperty({ example: 2, description: '1=Business Owner, 2=Front Desk, 3=Attendant/Groomer, 4=Pet Owner, 5=Manager' })
+  @ApiProperty({
+    example: 2,
+    description:
+      '1=Business Owner, 2=Front Desk, 3=Attendant/Groomer, 4=Pet Owner, 5=Manager',
+  })
   @IsIn([1, 2, 3, 4, 5])
   role_id!: number;
 
@@ -36,7 +46,11 @@ export class CreateAccountDto {
   @IsString()
   address?: string;
 
-  @ApiPropertyOptional({ example: 'groomer', description: "Only meaningful when role_id is 3 — 'attendant' or 'groomer'." })
+  @ApiPropertyOptional({
+    example: 'groomer',
+    description:
+      "Only meaningful when role_id is 3 — 'attendant' or 'groomer'.",
+  })
   @IsOptional()
   @IsString()
   specialization?: string;

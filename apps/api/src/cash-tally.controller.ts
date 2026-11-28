@@ -1,6 +1,23 @@
-import { Controller, Post, Patch, Get, Param, Body, Query, UseGuards, Request, Inject } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Patch,
+  Get,
+  Param,
+  Body,
+  Query,
+  UseGuards,
+  Request,
+  Inject,
+} from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
-import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
+import {
+  ApiTags,
+  ApiOperation,
+  ApiResponse,
+  ApiBearerAuth,
+  ApiQuery,
+} from '@nestjs/swagger';
 import { RolesGuard, Roles } from '@app/common';
 import { LogCashTransactionDto } from './dto/billing/log-cash-transaction.dto';
 import { SubmitCashTallyDto } from './dto/billing/submit-cash-tally.dto';
@@ -23,14 +40,22 @@ import {
 @Controller('billing/cash-tally')
 @UseGuards(RolesGuard)
 export class CashTallyGatewayController {
-  constructor(@Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy) {}
+  constructor(
+    @Inject('BILLING_SERVICE') private readonly billingClient: ClientProxy,
+  ) {}
 
   @Post('transactions')
   @Roles(2)
   @ApiOperation({ summary: 'Log a single cash transaction as it happens' })
   @ApiResponse({ status: 201, type: LogCashTransactionResponseDto })
-  async logCashTransaction(@Request() req: any, @Body() body: LogCashTransactionDto) {
-    return this.billingClient.send({ cmd: 'log_cash_transaction' }, { recordedBy: req.user.user_id, ...body });
+  async logCashTransaction(
+    @Request() req: any,
+    @Body() body: LogCashTransactionDto,
+  ) {
+    return this.billingClient.send(
+      { cmd: 'log_cash_transaction' },
+      { recordedBy: req.user.user_id, ...body },
+    );
   }
 
   @Get('transactions')
@@ -44,12 +69,21 @@ export class CashTallyGatewayController {
 
   @Post('submit')
   @Roles(2)
-  @ApiOperation({ summary: "Submit (or update, before review) the day's counted cash. expected_cash is computed server-side, never trusted from the client." })
+  @ApiOperation({
+    summary:
+      "Submit (or update, before review) the day's counted cash. expected_cash is computed server-side, never trusted from the client.",
+  })
   @ApiResponse({ status: 201, type: SubmitCashTallyResponseDto })
   async submitCashTally(@Request() req: any, @Body() body: SubmitCashTallyDto) {
     return this.billingClient.send(
       { cmd: 'submit_cash_tally' },
-      { countedBy: req.user.user_id, date: body.date, openingFloat: body.opening_float, countedCash: body.counted_cash, notes: body.notes },
+      {
+        countedBy: req.user.user_id,
+        date: body.date,
+        openingFloat: body.opening_float,
+        countedCash: body.counted_cash,
+        notes: body.notes,
+      },
     );
   }
 
@@ -57,8 +91,14 @@ export class CashTallyGatewayController {
   @Roles(1, 5)
   @ApiOperation({ summary: 'Mark a cash tally reviewed' })
   @ApiResponse({ status: 200, type: SubmitCashTallyResponseDto })
-  async reviewCashTally(@Request() req: any, @Param('tally_id') tallyId: string) {
-    return this.billingClient.send({ cmd: 'review_cash_tally' }, { tallyId, reviewedBy: req.user.user_id });
+  async reviewCashTally(
+    @Request() req: any,
+    @Param('tally_id') tallyId: string,
+  ) {
+    return this.billingClient.send(
+      { cmd: 'review_cash_tally' },
+      { tallyId, reviewedBy: req.user.user_id },
+    );
   }
 
   // GAP FIX: a plain GET here with no further path segment collided with

@@ -1,5 +1,15 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsIn, IsNumber, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsIn,
+  IsNumber,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
 
 const MODES = ['off', 'shadow', 'on'];
 const REVIEW_OUTCOMES = ['confirmed_issue', 'false_alarm'];
@@ -27,13 +37,20 @@ export class PostPhotoCheckResultDto {
   @Max(1)
   confidence!: number;
 
-  @ApiProperty({ example: 'a golden retriever playing with a ball', maxLength: 120 })
+  @ApiProperty({
+    example: 'a golden retriever playing with a ball',
+    maxLength: 120,
+  })
   @IsString()
   @MinLength(1)
   @MaxLength(120)
   observed!: string;
 
-  @ApiProperty({ example: 'The photo clearly shows active play, matching the Playtime update type.', maxLength: 200 })
+  @ApiProperty({
+    example:
+      'The photo clearly shows active play, matching the Playtime update type.',
+    maxLength: 200,
+  })
   @IsString()
   @MinLength(1)
   @MaxLength(200)

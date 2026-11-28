@@ -1,8 +1,20 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Min, NotEquals } from 'class-validator';
+import {
+  IsInt,
+  IsNotEmpty,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+  NotEquals,
+} from 'class-validator';
 
 export class LogWaterChangeDto {
-  @ApiProperty({ example: -5, description: 'Positive = delivery/refill, negative = usage. Clamped server-side to [0, capacity_gallons].' })
+  @ApiProperty({
+    example: -5,
+    description:
+      'Positive = delivery/refill, negative = usage. Clamped server-side to [0, capacity_gallons].',
+  })
   @IsNumber()
   @NotEquals(0)
   change!: number;
@@ -24,7 +36,10 @@ export class CreateGuestItemDto {
   @IsString()
   category?: string;
 
-  @ApiPropertyOptional({ example: 10, description: 'Starting count, all in "available".' })
+  @ApiPropertyOptional({
+    example: 10,
+    description: 'Starting count, all in "available".',
+  })
   @IsOptional()
   @IsInt()
   @Min(0)
@@ -32,12 +47,18 @@ export class CreateGuestItemDto {
 }
 
 export class MoveGuestItemDto {
-  @ApiProperty({ example: 'available', enum: ['available', 'in_use', 'to_clean', 'damaged'] })
+  @ApiProperty({
+    example: 'available',
+    enum: ['available', 'in_use', 'to_clean', 'damaged'],
+  })
   @IsString()
   @IsNotEmpty()
   from!: string;
 
-  @ApiProperty({ example: 'in_use', enum: ['available', 'in_use', 'to_clean', 'damaged'] })
+  @ApiProperty({
+    example: 'in_use',
+    enum: ['available', 'in_use', 'to_clean', 'damaged'],
+  })
   @IsString()
   @IsNotEmpty()
   to!: string;

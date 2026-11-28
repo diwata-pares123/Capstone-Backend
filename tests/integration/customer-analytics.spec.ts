@@ -1,4 +1,12 @@
-import { api, authHeader, clearCart, loadSharedAccount, registerTestItem, deactivateTestItem, TestAccount } from './helpers/test-client';
+import type { TestAccount } from './helpers/test-client';
+import {
+  api,
+  authHeader,
+  clearCart,
+  loadSharedAccount,
+  registerTestItem,
+  deactivateTestItem,
+} from './helpers/test-client';
 
 // Covers the 3 new customer buying-pattern analytics endpoints (staff only,
 // computed live from inventory.orders + inventory.order_items, no new table).
@@ -29,7 +37,11 @@ describe('Customer buying-pattern analytics', () => {
 
   async function placeOrder(itemId: string, quantity: number) {
     await clearCart(po.accessToken);
-    await api.post('/shop/cart', { item_id: itemId, quantity }, { headers: authHeader(po.accessToken) });
+    await api.post(
+      '/shop/cart',
+      { item_id: itemId, quantity },
+      { headers: authHeader(po.accessToken) },
+    );
     const res = await api.post(
       '/shop/checkout',
       { delivery_method: 'pickup', confirmed: true },
@@ -47,13 +59,20 @@ describe('Customer buying-pattern analytics', () => {
       // page_size set generously high — the list now defaults to page 1/20
       // (see pagination.spec.ts), and this session has accumulated enough
       // real customers that the shared PO isn't guaranteed to land on page 1.
-      const res = await api.get('/shop/customers', { params: { page_size: 10000 }, headers: authHeader(bo.accessToken) });
+      const res = await api.get('/shop/customers', {
+        params: { page_size: 10000 },
+        headers: authHeader(bo.accessToken),
+      });
       expect(res.status).toBe(200);
-      expect(res.data.data.some((c: any) => c.user_id === po.userId)).toBe(true);
+      expect(res.data.data.some((c: any) => c.user_id === po.userId)).toBe(
+        true,
+      );
     });
 
     it('rejects a Pet Owner (staff only)', async () => {
-      const res = await api.get('/shop/customers', { headers: authHeader(po.accessToken) });
+      const res = await api.get('/shop/customers', {
+        headers: authHeader(po.accessToken),
+      });
       expect(res.status).toBe(403);
     });
   });
@@ -67,10 +86,21 @@ describe('Customer buying-pattern analytics', () => {
       // 5 + 3 = 8 total of itemA across 2 orders; 1 of itemB in the second order.
       await placeOrder(itemA, 5);
       await placeOrder(itemA, 3);
-      await api.post('/shop/cart', { item_id: itemB, quantity: 1 }, { headers: authHeader(po.accessToken) });
-      await api.post('/shop/checkout', { delivery_method: 'pickup', confirmed: true }, { headers: authHeader(po.accessToken) });
+      await api.post(
+        '/shop/cart',
+        { item_id: itemB, quantity: 1 },
+        { headers: authHeader(po.accessToken) },
+      );
+      await api.post(
+        '/shop/checkout',
+        { delivery_method: 'pickup', confirmed: true },
+        { headers: authHeader(po.accessToken) },
+      );
 
-      const res = await api.get(`/shop/customers/${po.userId}/purchase-summary`, { headers: authHeader(bo.accessToken) });
+      const res = await api.get(
+        `/shop/customers/${po.userId}/purchase-summary`,
+        { headers: authHeader(bo.accessToken) },
+      );
       expect(res.status).toBe(200);
       expect(res.data.owner.user_id).toBe(po.userId);
 
@@ -96,7 +126,10 @@ describe('Customer buying-pattern analytics', () => {
     });
 
     it('rejects a Pet Owner (staff only)', async () => {
-      const res = await api.get(`/shop/customers/${po.userId}/purchase-summary`, { headers: authHeader(po.accessToken) });
+      const res = await api.get(
+        `/shop/customers/${po.userId}/purchase-summary`,
+        { headers: authHeader(po.accessToken) },
+      );
       expect(res.status).toBe(403);
     });
   });
@@ -107,16 +140,22 @@ describe('Customer buying-pattern analytics', () => {
       createdItemIds.push(itemId);
       await placeOrder(itemId, 2);
 
-      const res = await api.get('/shop/customers/purchase-patterns', { headers: authHeader(bo.accessToken) });
+      const res = await api.get('/shop/customers/purchase-patterns', {
+        headers: authHeader(bo.accessToken),
+      });
       expect(res.status).toBe(200);
 
-      const entry = res.data.data.find((c: any) => c.owner.user_id === po.userId);
+      const entry = res.data.data.find(
+        (c: any) => c.owner.user_id === po.userId,
+      );
       expect(entry).toBeDefined();
       expect(entry.most_ordered_items.length).toBeLessThanOrEqual(3);
     });
 
     it('rejects a Pet Owner (staff only)', async () => {
-      const res = await api.get('/shop/customers/purchase-patterns', { headers: authHeader(po.accessToken) });
+      const res = await api.get('/shop/customers/purchase-patterns', {
+        headers: authHeader(po.accessToken),
+      });
       expect(res.status).toBe(403);
     });
   });

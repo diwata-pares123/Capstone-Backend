@@ -10,16 +10,25 @@ export class MarkAttendanceDto {
   @IsNotEmpty()
   date!: string;
 
-  @ApiProperty({ example: 'on_leave', enum: ['on_time', 'late', 'absent', 'on_leave'] })
+  @ApiProperty({
+    example: 'on_leave',
+    enum: ['on_time', 'late', 'absent', 'on_leave'],
+  })
   @IsIn(['on_time', 'late', 'absent', 'on_leave'])
   status!: string;
 
-  @ApiPropertyOptional({ example: '08:05', description: '24-hour HH:mm, only if correcting a real clock-in' })
+  @ApiPropertyOptional({
+    example: '08:05',
+    description: '24-hour HH:mm, only if correcting a real clock-in',
+  })
   @IsOptional()
   @IsString()
   clock_in?: string;
 
-  @ApiPropertyOptional({ example: '17:02', description: '24-hour HH:mm, only if correcting a real clock-out' })
+  @ApiPropertyOptional({
+    example: '17:02',
+    description: '24-hour HH:mm, only if correcting a real clock-out',
+  })
   @IsOptional()
   @IsString()
   clock_out?: string;

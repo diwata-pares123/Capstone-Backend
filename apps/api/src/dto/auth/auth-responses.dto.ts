@@ -31,13 +31,23 @@ export class AuthUserProfileDto {
   @ApiProperty() name!: string;
   @ApiProperty() email!: string;
   @ApiProperty() role_id!: number;
-  @ApiPropertyOptional({ type: String, nullable: true, example: 'groomer', description: "Only meaningful when role_id is 3 — 'attendant' or 'groomer'. Null/absent for every other role." })
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: 'groomer',
+    description:
+      "Only meaningful when role_id is 3 — 'attendant' or 'groomer'. Null/absent for every other role.",
+  })
   specialization?: string | null;
 }
 
 export class LoginDataDto {
   @ApiProperty() access_token!: string;
-  @ApiProperty({ description: 'Pass this to POST /auth/refresh once access_token expires (1 hour) to get a new pair without asking the user to log in again.' }) refresh_token!: string;
+  @ApiProperty({
+    description:
+      'Pass this to POST /auth/refresh once access_token expires (1 hour) to get a new pair without asking the user to log in again.',
+  })
+  refresh_token!: string;
   @ApiProperty({ type: AuthUserProfileDto }) user!: AuthUserProfileDto;
 }
 
@@ -48,7 +58,11 @@ export class LoginResponseDto {
 
 export class RefreshTokenDataDto {
   @ApiProperty() access_token!: string;
-  @ApiProperty({ description: 'A new refresh_token — the old one is single-use, store this one for the next refresh.' }) refresh_token!: string;
+  @ApiProperty({
+    description:
+      'A new refresh_token — the old one is single-use, store this one for the next refresh.',
+  })
+  refresh_token!: string;
 }
 
 export class RefreshTokenResponseDto {
@@ -66,7 +80,11 @@ export class ChangePasswordResponseDto {
 // registered.
 export class ForgotPasswordResponseDto {
   @ApiProperty() success!: boolean;
-  @ApiProperty({ example: 'If an account exists for this email, a password reset link has been sent.' }) message!: string;
+  @ApiProperty({
+    example:
+      'If an account exists for this email, a password reset link has been sent.',
+  })
+  message!: string;
 }
 
 export class ResetPasswordResponseDto {
@@ -77,7 +95,10 @@ export class ResetPasswordResponseDto {
 export class AuthMeDataDto {
   @ApiProperty() user_id!: string;
   @ApiProperty() role_id!: number;
-  @ApiProperty({ description: "The caller's own bearer token, echoed back as received" }) access_token!: string;
+  @ApiProperty({
+    description: "The caller's own bearer token, echoed back as received",
+  })
+  access_token!: string;
 }
 
 export class GetProfileResponseDto {

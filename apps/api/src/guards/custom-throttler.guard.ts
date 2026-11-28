@@ -23,11 +23,14 @@ export class CustomThrottlerGuard extends ThrottlerGuard {
 
   private extractUserId(req: Record<string, any>): string | null {
     const authHeader = req.headers?.authorization;
-    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) return null;
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer '))
+      return null;
     try {
       const payloadSegment = authHeader.slice(7).split('.')[1];
       if (!payloadSegment) return null;
-      const decoded = JSON.parse(Buffer.from(payloadSegment, 'base64').toString('utf8'));
+      const decoded = JSON.parse(
+        Buffer.from(payloadSegment, 'base64').toString('utf8'),
+      );
       return decoded?.sub || null;
     } catch {
       return null;
