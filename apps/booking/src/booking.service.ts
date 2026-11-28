@@ -185,8 +185,19 @@ export class BookingService {
     // getBelongings in qr-tracking.service.ts, same root cause.
     const adminClient = SupabaseFactory.createAdminClient();
 
-    const [petsRows, ownersRows, staffRows, requestsRows, waiversRows] =
-      await Promise.all([
+    // GAP FIX (query performance): ownerIds and staffIds used to be two
+    // fully independent fetchChunked calls against the exact same table
+    // (core.users) -- confirmed live this was part of why getBookingList/
+    // getMyBookings run slow (4.5-8s at real page sizes, flagged in
+    // WaiversPage.jsx's own comment). Merging into one combined id set
+    // halves the round trips this accounts for, with zero behavior change:
+    // a Map lookup by user_id doesn't care which original list an id came
+    // from, and the two sets are disjoint in practice anyway (owners are
+    // role 4, staff are role 2/3/5).
+    const userIds = [...new Set([...ownerIds, ...staffIds])];
+
+    const [petsRows, usersRows, requestsRows, waiversRows] = await Promise.all(
+      [
         this.fetchChunked(
           () => client.schema('core').from('pets'),
           'pet_id',
@@ -196,13 +207,7 @@ export class BookingService {
         this.fetchChunked(
           () => adminClient.schema('core').from('users'),
           'user_id',
-          ownerIds,
-          'user_id, name',
-        ),
-        this.fetchChunked(
-          () => adminClient.schema('core').from('users'),
-          'user_id',
-          staffIds,
+          userIds,
           'user_id, name',
         ),
         this.fetchChunked(
@@ -221,18 +226,16 @@ export class BookingService {
           bookingIds,
           'booking_id, status, reject_reason',
         ),
-      ]);
+      ],
+    );
 
     const petNameMap = new Map(petsRows.map((p: any) => [p.pet_id, p.name]));
     const petQrMap = new Map(
       petsRows.map((p: any) => [p.pet_id, p.qr_code_id]),
     );
-    const ownerNameMap = new Map(
-      ownersRows.map((u: any) => [u.user_id, u.name]),
-    );
-    const staffNameMap = new Map(
-      staffRows.map((u: any) => [u.user_id, u.name]),
-    );
+    const userNameMap = new Map(usersRows.map((u: any) => [u.user_id, u.name]));
+    const ownerNameMap = userNameMap;
+    const staffNameMap = userNameMap;
     const serviceRequestMap = new Map(
       requestsRows.map((r: any) => [r.booking_id, r.request_id]),
     );
