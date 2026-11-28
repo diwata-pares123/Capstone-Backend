@@ -127,7 +127,7 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npx jest --selectProjects api --coverage --coverageReporters=lcov
-      - uses: SonarSource/sonarqube-scan-action@v4
+      - uses: SonarSource/sonarqube-scan-action@v6
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
