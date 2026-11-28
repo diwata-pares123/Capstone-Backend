@@ -137,6 +137,13 @@ export class CheckOutKennelResponseDto {
   @ApiProperty() message!: string;
 }
 
+export class ReassignKennelResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() from_kennel_id!: string;
+  @ApiProperty() to_kennel_id!: string;
+  @ApiProperty() message!: string;
+}
+
 export class CheckOutBulkResultItemDto {
   @ApiProperty() kennel_id!: string;
   @ApiProperty() success!: boolean;

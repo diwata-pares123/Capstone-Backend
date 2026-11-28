@@ -715,6 +715,133 @@ export class QrTrackingService {
     };
   }
 
+  // GAP FIX: check-in has always auto-assigned a kennel (selectBestKennel
+  // above, already pet-preference-aware) with no way to change it -- the
+  // Kennels tab's own comment flagged this as "needs the backend." Business
+  // decision: keep check-in itself a single fast action (unchanged), and
+  // add this as a separate, explicit move instead of folding a kennel
+  // picker into check-in -- same reasoning as checkOutKennel being its own
+  // action rather than a side effect of something else. Front Desk only
+  // (@Roles enforced at the gateway).
+  async reassignKennel(payload: {
+    token: string;
+    from_kennel_id: string;
+    to_kennel_id: string;
+  }) {
+    if (payload.from_kennel_id === payload.to_kennel_id) {
+      throw new RpcException({
+        statusCode: 400,
+        message: 'This pet is already in that kennel.',
+      });
+    }
+
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data: fromKennel, error: fromError } = await client
+      .schema('core')
+      .from('kennels')
+      .select('kennel_id, status, current_pet_id, animal_type')
+      .eq('kennel_id', payload.from_kennel_id)
+      .maybeSingle();
+    if (fromError) throw new RpcException(fromError.message);
+    if (!fromKennel)
+      throw new RpcException({ statusCode: 404, message: 'Kennel not found.' });
+    if (fromKennel.status !== 'occupied' || !fromKennel.current_pet_id) {
+      throw new RpcException({
+        statusCode: 409,
+        message: 'This kennel is not currently occupied — nothing to move.',
+      });
+    }
+
+    const { data: toKennel, error: toError } = await client
+      .schema('core')
+      .from('kennels')
+      .select('kennel_id, status, current_pet_id, animal_type')
+      .eq('kennel_id', payload.to_kennel_id)
+      .maybeSingle();
+    if (toError) throw new RpcException(toError.message);
+    if (!toKennel)
+      throw new RpcException({ statusCode: 404, message: 'Kennel not found.' });
+    if (toKennel.status !== 'available' || toKennel.current_pet_id) {
+      throw new RpcException({
+        statusCode: 409,
+        message: 'That kennel is not available.',
+      });
+    }
+    if (toKennel.animal_type !== fromKennel.animal_type) {
+      throw new RpcException({
+        statusCode: 409,
+        message: `That kennel is for a different animal type (${toKennel.animal_type}), not ${fromKennel.animal_type}.`,
+      });
+    }
+
+    const petId = fromKennel.current_pet_id;
+
+    // Release the old kennel first, scoped to the pet we just verified is
+    // actually in it -- guards against a check-out racing in between the
+    // reads above and here.
+    const { data: released, error: releaseError } = await client
+      .schema('core')
+      .from('kennels')
+      .update({ status: 'available', current_pet_id: null })
+      .eq('kennel_id', payload.from_kennel_id)
+      .eq('current_pet_id', petId)
+      .select('kennel_id')
+      .maybeSingle();
+    if (releaseError) throw new RpcException(releaseError.message);
+    if (!released) {
+      throw new RpcException({
+        statusCode: 409,
+        message: 'This kennel just changed — please refresh and try again.',
+      });
+    }
+
+    // Occupy the new one, scoped to still-available -- guards against
+    // another check-in/reassignment racing into it between the read above
+    // and here. No real cross-table transaction exists in this codebase
+    // (same limitation as everywhere else using the Supabase client
+    // sequentially) -- if this loses the race, roll the old kennel back
+    // rather than leave the pet with no kennel at all.
+    const { data: occupied, error: occupyError } = await client
+      .schema('core')
+      .from('kennels')
+      .update({ status: 'occupied', current_pet_id: petId })
+      .eq('kennel_id', payload.to_kennel_id)
+      .eq('status', 'available')
+      .is('current_pet_id', null)
+      .select('kennel_id')
+      .maybeSingle();
+    if (occupyError || !occupied) {
+      await client
+        .schema('core')
+        .from('kennels')
+        .update({ status: 'occupied', current_pet_id: petId })
+        .eq('kennel_id', payload.from_kennel_id);
+      throw new RpcException({
+        statusCode: 409,
+        message: occupyError?.message || 'That kennel was just taken — please pick another.',
+      });
+    }
+
+    // Best-effort, matched by pet_id (not kennel_id, since that's exactly
+    // what's changing) -- same non-blocking pattern as checkOutKennel's own
+    // service_request update: the kennel swap above is already the real,
+    // successful state change, this just keeps the record consistent with it.
+    await client
+      .schema('qr_tracking')
+      .from('service_requests')
+      .update({ kennel_id: payload.to_kennel_id })
+      .eq('pet_id', petId)
+      .eq('status', 'checked_in');
+
+    return {
+      success: true,
+      from_kennel_id: payload.from_kennel_id,
+      to_kennel_id: payload.to_kennel_id,
+      message: 'Pet moved to the new kennel.',
+    };
+  }
+
   // GAP FIX: clearing N stuck kennels previously required N sequential
   // single check-out calls -- confirmed this is a real, not hypothetical,
   // problem: a shared test environment went down after accumulated test

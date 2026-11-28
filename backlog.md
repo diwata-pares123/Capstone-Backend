@@ -52,6 +52,14 @@ Not built. The sort-order bug (farthest-future-first instead of soonest-upcoming
 
 Flagged by Supabase's own advisory, not something I was looking for. All 3 tables are fully exposed to the `anon` and `authenticated` keys — anyone holding the public anon key could read or write every row directly against Supabase, completely bypassing the gateway. **Not auto-fixed deliberately**: enabling RLS with zero policies would just block all access instead of securing it, and these tables don't yet have a decided policy shape. Needs a decision on what access each actually needs (likely: public read-only for `service_types`/`kennels` since those look like reference data; `roles` probably needs to stay readable by the app but not writable by `anon`) before applying `ALTER TABLE ... ENABLE ROW LEVEL SECURITY` plus real policies.
 
+## 10. Database cleanup — deferred, needs explicit criteria before any deletion
+
+Raised during the 2026-11-28 cross-codebase QA audit. Not a code bug — no defect found causing bad data, this is pure data hygiene. Explicitly deferred by user decision ("let's just fix that later") rather than scoped now.
+
+**Bookings/pets**: `booking.bookings` currently holds 7,108 rows, largely accumulated test/randomized data over time (per existing code comments); only 1 waiver is genuinely orphaned against that set. Before any delete/deactivate: needs (a) an explicit marker for what counts as test data (specific test account IDs? a date range? obviously fake names?), and (b) a check of every table that references a booking/pet row despite this project's deliberate no-cross-schema-FK pattern (waivers, routine completions, order/payment history) so cleanup doesn't silently orphan a dependent row. Delete outright vs. soft-deactivate/archive is also still an open call.
+
+**Inventory**: same shape of decision needed — remove specific items outright, or deactivate via the existing `is_active=false` column (already used by `getCatalog`'s mapping) so booking/order history referencing them doesn't break. Item counts/scale not yet pulled.
+
 ## Explicitly decided, not a backlog item
 
 - **1,003 stale test-booking rows** (>460 days out, test-account-owned, `pending`/`cancelled`, no linked service_request/payment_proof) — user explicitly decided **not** to delete these. Left as-is; not scheduled for cleanup unless revisited.

@@ -120,6 +120,14 @@ export class QrTrackingController {
     return this.qrTrackingService.checkOutKennel(data);
   }
 
+  @MessagePattern({ cmd: 'reassign_kennel' })
+  async reassignKennel(
+    @Payload()
+    data: { token: string; from_kennel_id: string; to_kennel_id: string },
+  ) {
+    return this.qrTrackingService.reassignKennel(data);
+  }
+
   @MessagePattern({ cmd: 'check_out_kennel_bulk' })
   async checkOutKennelBulk(
     @Payload() data: { token: string; kennel_ids: string[] },

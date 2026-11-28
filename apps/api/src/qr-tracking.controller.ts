@@ -24,6 +24,7 @@ import { DailyActivityDto } from './dto/qr-tracking/daily-activity.dto';
 import { SlaComplianceDto } from './dto/qr-tracking/sla-compliance.dto';
 import { ExecutiveDashboardDto } from './dto/qr-tracking/executive-dashboard.dto';
 import { ScanKennelDto } from './dto/qr-tracking/scan-kennel.dto';
+import { ReassignKennelDto } from './dto/qr-tracking/reassign-kennel.dto';
 import { CheckOutBulkDto } from './dto/qr-tracking/check-out-bulk.dto';
 import { LogActivityDto } from './dto/qr-tracking/log-activity.dto';
 import { UpdateStatusDto } from './dto/qr-tracking/update-status.dto';
@@ -54,6 +55,7 @@ import {
   LookupQrResponseDto,
   ProcessCheckInResponseDto,
   CheckOutKennelResponseDto,
+  ReassignKennelResponseDto,
   CheckOutBulkResponseDto,
   GetKennelListResponseDto,
   GetAllPetsResponseDto,
@@ -579,6 +581,28 @@ export class QrGatewayController {
     return this.qrClient.send(
       { cmd: 'check_out_kennel' },
       { token: req.user.access_token, kennel_id: body.kennel_id },
+    );
+  }
+
+  // GAP FIX: check-in has always auto-assigned a kennel with no way to
+  // change it after the fact. Front Desk only (business decision) -- 3
+  // path segments, deliberately distinct from GET tracking/kennels'
+  // depth, per this project's own route-registration-order rule.
+  @Post('tracking/kennels/reassign')
+  @Roles(2)
+  @ApiOperation({
+    summary:
+      "Move a checked-in pet to a different kennel, overriding the automatic assignment made at check-in.",
+  })
+  @ApiResponse({ status: 201, type: ReassignKennelResponseDto })
+  async reassignKennel(@Request() req: any, @Body() body: ReassignKennelDto) {
+    return this.qrClient.send(
+      { cmd: 'reassign_kennel' },
+      {
+        token: req.user.access_token,
+        from_kennel_id: body.from_kennel_id,
+        to_kennel_id: body.to_kennel_id,
+      },
     );
   }
 
