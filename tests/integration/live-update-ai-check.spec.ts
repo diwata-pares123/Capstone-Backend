@@ -246,7 +246,11 @@ describe('Photo AI Check (Live Update photo verification)', () => {
     });
     const poRow = asPo.data.data.find((r: any) => r.update_id === updateId);
     expect(poRow.ai_check).toBeUndefined();
-  });
+    // GAP FIX: submitDaycareBooking + postLiveUpdate + 5 more sequential real
+    // HTTP calls as 4 different roles timed out for real under full-suite CI
+    // load -- same under-provisioned-timeout class already fixed this way
+    // elsewhere in this suite (kennel-checkout.spec.ts etc.), not a logic bug.
+  }, 90000);
 
   it(
     'full worker flow: pending excludes mode=off, includes it once on, result maps to flagged, ' +
@@ -375,8 +379,14 @@ describe('Photo AI Check (Live Update photo verification)', () => {
       expect(reportRes.data.success).toBe(true);
       expect(reportRes.data.data.total).toBeGreaterThan(0);
       expect(reportRes.data.data.false_alarms).toBeGreaterThan(0);
+      // GAP FIX: ~11 sequential real HTTP calls (submitDaycareBooking,
+      // postLiveUpdate, pending x2, result, idempotent replay, queue x2,
+      // review, report, plus waitForNotification's own polling) timed out
+      // for real under full-suite CI load -- same class already bumped to
+      // 90000ms in qr-tracking-workflow.spec.ts for an equivalent chain
+      // length, not a logic bug.
     },
-    30000,
+    90000,
   );
 
   it('shadow mode stores a real status but never notifies', async () => {
