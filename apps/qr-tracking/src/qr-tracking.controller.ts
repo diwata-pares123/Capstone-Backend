@@ -511,6 +511,30 @@ export class QrTrackingController {
     return this.qrTrackingService.listSopCompletions(data);
   }
 
+  @MessagePattern({ cmd: 'list_sop_items' })
+  async listSopItems(@Payload() data: { role?: string }) {
+    return this.qrTrackingService.listSopItems(data);
+  }
+
+  @MessagePattern({ cmd: 'create_sop_item' })
+  async createSopItem(
+    @Payload() data: { role: string; shift: string; text: string },
+  ) {
+    return this.qrTrackingService.createSopItem(data);
+  }
+
+  @MessagePattern({ cmd: 'update_sop_item' })
+  async updateSopItem(
+    @Payload() data: { itemId: string; shift?: string; text?: string },
+  ) {
+    return this.qrTrackingService.updateSopItem(data);
+  }
+
+  @MessagePattern({ cmd: 'deactivate_sop_item' })
+  async deactivateSopItem(@Payload() data: { itemId: string }) {
+    return this.qrTrackingService.deactivateSopItem(data);
+  }
+
   @MessagePattern({ cmd: 'list_marketing_calendar' })
   async listMarketingCalendar() {
     return this.qrTrackingService.listMarketingCalendar();

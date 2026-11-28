@@ -20,3 +20,27 @@ export class ListSopCompletionsResponseDto {
   @ApiProperty({ type: [SopCompletionRecordDto] })
   data!: SopCompletionRecordDto[];
 }
+
+export class SopItemRecordDto {
+  @ApiProperty() item_id!: string;
+  @ApiProperty() role!: string;
+  @ApiProperty() shift!: string;
+  @ApiProperty() text!: string;
+  @ApiProperty() sort_order!: number;
+  @ApiProperty() is_active!: boolean;
+  @ApiProperty() created_at!: string;
+  @ApiProperty() updated_at!: string;
+}
+
+export class ListSopItemsResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: [SopItemRecordDto] })
+  data!: SopItemRecordDto[];
+}
+
+export class SopItemResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiPropertyOptional({ type: SopItemRecordDto })
+  data?: SopItemRecordDto;
+  @ApiProperty() message!: string;
+}

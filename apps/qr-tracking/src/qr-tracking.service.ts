@@ -4765,6 +4765,111 @@ export class QrTrackingService {
     return { success: true, data: data || [] };
   }
 
+  // GAP FIX: the checklist's own content (which items exist, their shift
+  // and text) used to be a hardcoded FE constant (SOP_ITEMS) with no
+  // backend resource at all -- Manager had no way to add, edit, or remove
+  // a task without a code change + redeploy. Admin-client-only, zero RLS
+  // (same posture as sop_completions above), authorization via the
+  // gateway's @Roles() guard only.
+  async listSopItems(payload: { role?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    let query = adminClient
+      .schema('qr_tracking')
+      .from('sop_items')
+      .select('*')
+      .eq('is_active', true)
+      .order('role', { ascending: true })
+      .order('sort_order', { ascending: true });
+    if (payload.role) query = query.eq('role', payload.role);
+
+    const { data, error } = await query;
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data: data || [] };
+  }
+
+  async createSopItem(payload: {
+    role: string;
+    shift: string;
+    text: string;
+  }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    // Highest existing sort_order for this role + 1, so a new item lands
+    // at the end of its shift group rather than needing a manual number.
+    const { data: existing, error: existingError } = await adminClient
+      .schema('qr_tracking')
+      .from('sop_items')
+      .select('sort_order')
+      .eq('role', payload.role)
+      .order('sort_order', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (existingError) throw new RpcException(existingError.message);
+
+    const itemId = `${payload.role}-${Date.now()}`;
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('sop_items')
+      .insert({
+        item_id: itemId,
+        role: payload.role,
+        shift: payload.shift,
+        text: payload.text,
+        sort_order: (existing?.sort_order || 0) + 1,
+      })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data, message: 'Task added.' };
+  }
+
+  async updateSopItem(payload: {
+    itemId: string;
+    shift?: string;
+    text?: string;
+  }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (payload.shift) update.shift = payload.shift;
+    if (payload.text) update.text = payload.text;
+
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('sop_items')
+      .update(update)
+      .eq('item_id', payload.itemId)
+      .select()
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data)
+      throw new RpcException({ statusCode: 404, message: 'Task not found.' });
+
+    return { success: true, data, message: 'Task updated.' };
+  }
+
+  // Soft-delete (is_active = false), not a hard DELETE -- same pattern as
+  // inventory items/pets elsewhere in this codebase. A hard delete would
+  // leave every historical sop_completions row referencing this item_id
+  // (no FK to cascade or block it) pointing at nothing, silently losing
+  // the task's own text/shift from past compliance history.
+  async deactivateSopItem(payload: { itemId: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('sop_items')
+      .update({ is_active: false, updated_at: new Date().toISOString() })
+      .eq('item_id', payload.itemId)
+      .select()
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data)
+      throw new RpcException({ statusCode: 404, message: 'Task not found.' });
+
+    return { success: true, message: 'Task removed.' };
+  }
+
   // =====================================
   // MARKETING CALENDAR
   // Same domain/schema as Promotions (marketing.*) — a content-planning
