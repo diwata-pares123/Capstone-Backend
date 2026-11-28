@@ -390,6 +390,11 @@ describe('Photo AI Check (Live Update photo verification)', () => {
   );
 
   it('shadow mode stores a real status but never notifies', async () => {
+    // Bumped to 90000ms (same established fix as kennel-checkout.spec.ts
+    // and others in this suite) -- timed out at the default 30000ms under
+    // full 25-suite CI load (confirmed live, run 46117500943): the real
+    // submitDaycareBooking + postLiveUpdate chain this test runs is heavy
+    // enough to need it, not a logic bug.
     await setMode(bo.accessToken, 'shadow');
     const { bookingId, petId } = await submitDaycareBooking(po.accessToken);
     const updateId = await postLiveUpdate(
@@ -423,7 +428,7 @@ describe('Photo AI Check (Live Update photo verification)', () => {
     const notifTitle = `Photo check flagged — update ${updateId}`;
     const notif = await waitForNotification(fd.accessToken, notifTitle, 3, 150);
     expect(notif).toBeFalsy();
-  });
+  }, 90000);
 
   it('rejects an out-of-range confidence and an unknown update_id', async () => {
     const badConfidence = await api.post(

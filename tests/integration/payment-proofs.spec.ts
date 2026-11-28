@@ -54,6 +54,10 @@ describe('Payment proofs — signed URL batching', () => {
   });
 
   it('two proofs uploaded together each get their own distinct, working screenshot_url', async () => {
+    // Bumped to 90000ms, same established fix as kennel-checkout.spec.ts
+    // and others -- timed out at the default 30000ms under full-suite CI
+    // load (confirmed live, run 46117500943): 2 full submitDaycareBooking
+    // chains + 2 uploads + a list + a signed-URL fetch, not a logic bug.
     const bookingIdA = await submitDaycareBooking(po.accessToken);
     const bookingIdB = await submitDaycareBooking(po.accessToken);
 
@@ -103,7 +107,7 @@ describe('Payment proofs — signed URL batching', () => {
     // The signed URL must actually work, not just be a well-formed string.
     const imageRes = await api.get(rowA.screenshot_url);
     expect(imageRes.status).toBe(200);
-  });
+  }, 90000);
 });
 
 // Same batching fix, same regression risk, applied to booking.service.ts's
