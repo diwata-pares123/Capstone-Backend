@@ -1039,6 +1039,78 @@ export class BookingService {
     }
   }
 
+  // GAP FIX: neither createPendingBooking nor rescheduleBooking ever
+  // checked the submitted date/time against "now" -- a slot earlier today
+  // (or any past date) could be booked successfully. ServiceBookingPage.jsx
+  // only blocks this client-side (today's slots, via its own parseSlotTime),
+  // which a direct API call -- including the AI Agent Layer's submit_booking
+  // tool, which "has no frontend" per this file's own pricing comment --
+  // bypasses entirely. Accepts both the FE's "h:mm AM/PM" slot label and a
+  // plain 24-hour "HH:MM"/"HH:MM:SS" string (what's actually stored in
+  // appointment_time, confirmed live), since a non-FE caller has no reason
+  // to use the FE's display format. Returns null (never throws) on a time
+  // string this doesn't recognize -- failing open here, not closed, so a
+  // caller sending some other valid format isn't newly blocked by a format
+  // this check simply didn't anticipate.
+  //
+  // GAP FIX on the above (found live, via a direct test against the real
+  // running container): building `new Date(\`${date}T${hh}:${mm}:00\`)` with
+  // no timezone suffix parses in whatever local timezone the JS engine
+  // itself is running in -- the container's, which defaults to UTC, not
+  // Asia/Manila where this business actually operates (same fact
+  // getMyBookings' own todayManila comment already documents). That 8-hour
+  // gap meant a slot hours in the past, Manila-wall-clock, still read as
+  // "in the future" to a UTC container and sailed through uncaught.
+  // Fixed the same way todayManila already does: parse as if the wall-clock
+  // value were UTC, then shift by the fixed 8-hour offset to get the real
+  // UTC instant it actually corresponds to in Manila.
+  private static readonly MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+  private static parseBookingDateTime(
+    date: unknown,
+    time: unknown,
+  ): Date | null {
+    if (typeof date !== 'string' || typeof time !== 'string') return null;
+
+    let hh: string | undefined;
+    let mm: string | undefined;
+
+    const ampm = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(time);
+    if (ampm) {
+      const [, hoursStr, minutes, meridiem] = ampm;
+      if (!hoursStr || !minutes || !meridiem) return null;
+      let hours = Number.parseInt(hoursStr, 10);
+      if (meridiem.toUpperCase() === 'PM' && hours !== 12) hours += 12;
+      if (meridiem.toUpperCase() === 'AM' && hours === 12) hours = 0;
+      hh = String(hours).padStart(2, '0');
+      mm = minutes;
+    } else {
+      const hhmmMatch = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(time);
+      if (!hhmmMatch) return null;
+      const [, hours, minutes] = hhmmMatch;
+      if (!hours || !minutes) return null;
+      hh = hours.padStart(2, '0');
+      mm = minutes;
+    }
+
+    const utcMillis = Date.parse(`${date}T${hh}:${mm}:00Z`);
+    if (Number.isNaN(utcMillis)) return null;
+    return new Date(utcMillis - BookingService.MANILA_OFFSET_MS);
+  }
+
+  // Shared by createPendingBooking and rescheduleBooking -- same gap, same
+  // fix, same message.
+  private static rejectIfPast(date: unknown, time: unknown): void {
+    const slotDateTime = BookingService.parseBookingDateTime(date, time);
+    if (slotDateTime && slotDateTime.getTime() < Date.now()) {
+      throw new RpcException({
+        statusCode: 400,
+        message:
+          'This date and time has already passed. Please choose a future slot.',
+      });
+    }
+  }
+
   async createPendingBooking(payload: any) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
@@ -1122,6 +1194,8 @@ export class BookingService {
         message: 'You can only book a pet that is registered to your account.',
       });
     }
+
+    BookingService.rejectIfPast(bookingData.booking_date, time_slot);
 
     // 2. Map frontend strings to Candice's database integer IDs
     const serviceTypeMap: { [key: string]: number } = {
@@ -1926,6 +2000,8 @@ export class BookingService {
   }
 
   async rescheduleBooking(payload: any) {
+    BookingService.rejectIfPast(payload.new_date, payload.new_time_slot);
+
     const client = SupabaseFactory.createUserClient(payload.token);
     const { data, error } = await client
       .schema('booking')
