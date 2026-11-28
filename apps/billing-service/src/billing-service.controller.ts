@@ -109,4 +109,11 @@ export class BillingServiceController {
   async listCashTallies() {
     return this.billingService.listCashTallies();
   }
+
+  @MessagePattern({ cmd: 'get_reports_cash_summary' })
+  async getReportsCashSummary(
+    @Payload() data: { from: string; to: string },
+  ) {
+    return this.billingService.getReportsCashSummary(data);
+  }
 }

@@ -4871,6 +4871,214 @@ export class QrTrackingService {
   }
 
   // =====================================
+  // CLIENT INQUIRIES
+  // GAP FIX: PawBot's "a staff member will assist you soon" escalation used
+  // to be 100% local (inquiryStore.js) -- invisible across devices/staff,
+  // and Generate Reports' "Inquiries answered %" had no real data to
+  // compute from at all. Admin-client-only, zero RLS, same posture as
+  // sop_items/sop_completions above. owner_id nullable: PawBot also serves
+  // guests with no account yet, matching the local version's name/email
+  // fallback.
+  // =====================================
+  async createInquiry(payload: {
+    owner_id?: string;
+    name: string;
+    email?: string;
+    text: string;
+  }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('inquiries')
+      .insert({
+        owner_id: payload.owner_id || null,
+        name: payload.name,
+        email: payload.email || null,
+        text: payload.text,
+      })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data, message: 'Inquiry submitted.' };
+  }
+
+  // Staff-only (gated at the gateway) -- newest first, matching the local
+  // version's own stated order.
+  async listInquiries(payload: { status?: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    let query = adminClient
+      .schema('qr_tracking')
+      .from('inquiries')
+      .select('*')
+      .order('created_at', { ascending: false });
+    if (payload.status) query = query.eq('status', payload.status);
+
+    const { data, error } = await query;
+    if (error) throw new RpcException(error.message);
+
+    return { success: true, data: data || [] };
+  }
+
+  async answerInquiry(payload: {
+    inquiryId: string;
+    reply: string;
+    answeredBy: string;
+  }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('inquiries')
+      .update({
+        status: 'answered',
+        reply: payload.reply,
+        answered_by: payload.answeredBy,
+        answered_at: new Date().toISOString(),
+        client_notified: false,
+      })
+      .eq('inquiry_id', payload.inquiryId)
+      .select()
+      .maybeSingle();
+    if (error) throw new RpcException(error.message);
+    if (!data)
+      throw new RpcException({ statusCode: 404, message: 'Inquiry not found.' });
+
+    return { success: true, data, message: 'Reply sent.' };
+  }
+
+  // GAP FIX: Generate Reports used to compute average rating from
+  // getLocalFeedbacks()+defaultFeedbacks -- 100% browser-local/demo data,
+  // not the real qr_tracking.feedback table this exact app already writes
+  // real reviews to (same table the public Landing Page's testimonials
+  // already pull real data from). SOP compliance now uses the real,
+  // currently-active sop_items count per role instead of the hardcoded
+  // SOP_ITEMS constant -- after today's SOP CRUD feature, that constant no
+  // longer reflects the real task list a Manager may have edited.
+  // Inquiries now reads the real backend table built earlier in this same
+  // pass, replacing 100% local inquiryStore.js data.
+  async getReportsOperationsSummary(payload: { from: string; to: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    // GAP FIX: a plain .select() with no .range() silently caps results at
+    // PostgREST's own default row limit -- confirmed live elsewhere in this
+    // same reports feature (bookings table returned exactly 5000 of a real
+    // 7,265+ rows). feedback is small today but grows unboundedly over the
+    // app's lifetime, so page through it rather than assume it stays small.
+    const feedbackRows: any[] = [];
+    {
+      const pageSize = 1000;
+      let page = 0;
+      for (;;) {
+        const { data, error } = await adminClient
+          .schema('qr_tracking')
+          .from('feedback')
+          .select('rating')
+          .range(page * pageSize, page * pageSize + pageSize - 1);
+        if (error) throw new RpcException(error.message);
+        feedbackRows.push(...(data || []));
+        if (!data || data.length < pageSize) break;
+        page += 1;
+      }
+    }
+    const avgRating =
+      feedbackRows && feedbackRows.length
+        ? feedbackRows.reduce((s: number, r: any) => s + Number(r.rating || 0), 0) /
+          feedbackRows.length
+        : 0;
+
+    // SOP compliance: always "last 7 real days", independent of the
+    // report's own date-range picker -- same fixed window SopCompliancePage
+    // and the original client-side calc both already used.
+    const today = new Date();
+    const sevenDaysAgo = new Date(today);
+    sevenDaysAgo.setDate(today.getDate() - 6);
+    const sevenDaysAgoStr = sevenDaysAgo.toISOString().slice(0, 10);
+    const todayStr = today.toISOString().slice(0, 10);
+
+    const { data: activeItems, error: itemsError } = await adminClient
+      .schema('qr_tracking')
+      .from('sop_items')
+      .select('item_id, role')
+      .eq('is_active', true);
+    if (itemsError) throw new RpcException(itemsError.message);
+
+    const { data: completions, error: completionsError } = await adminClient
+      .schema('qr_tracking')
+      .from('sop_completions')
+      .select('item_id, completion_date')
+      .gte('completion_date', sevenDaysAgoStr)
+      .lte('completion_date', todayStr);
+    if (completionsError) throw new RpcException(completionsError.message);
+
+    const itemsByRole = new Map<string, Set<string>>();
+    for (const item of activeItems || []) {
+      if (!itemsByRole.has(item.role)) itemsByRole.set(item.role, new Set());
+      itemsByRole.get(item.role)!.add(item.item_id);
+    }
+    const itemIdToRole = new Map(
+      (activeItems || []).map((i: any) => [i.item_id, i.role]),
+    );
+    // Unique (item_id, date) completions, same as the original "done this
+    // many of the 7-day grid cells" counting, not raw completion rows
+    // (re-marking an already-completed item is a no-op server-side, but
+    // this guards the count either way).
+    const doneByRole = new Map<string, number>();
+    const seenCells = new Set<string>();
+    for (const c of completions || []) {
+      const role = itemIdToRole.get(c.item_id);
+      if (!role) continue;
+      const cellKey = `${c.item_id}|${c.completion_date}`;
+      if (seenCells.has(cellKey)) continue;
+      seenCells.add(cellKey);
+      doneByRole.set(role, (doneByRole.get(role) || 0) + 1);
+    }
+    const sopComplianceByRole: Record<string, number> = {};
+    for (const [role, ids] of itemsByRole.entries()) {
+      const possible = ids.size * 7;
+      sopComplianceByRole[role] = possible
+        ? Math.round(((doneByRole.get(role) || 0) / possible) * 100)
+        : 0;
+    }
+
+    const { data: periodInquiries, error: inquiriesError } = await adminClient
+      .schema('qr_tracking')
+      .from('inquiries')
+      .select('status, created_at')
+      .gte('created_at', `${payload.from}T00:00:00.000Z`)
+      .lte('created_at', `${payload.to}T23:59:59.999Z`);
+    if (inquiriesError) throw new RpcException(inquiriesError.message);
+    const inquiriesTotal = (periodInquiries || []).length;
+    const inquiriesAnswered = (periodInquiries || []).filter(
+      (i: any) => i.status === 'answered',
+    ).length;
+    const answeredRate = inquiriesTotal
+      ? Math.round((inquiriesAnswered / inquiriesTotal) * 100)
+      : 100;
+
+    return {
+      success: true,
+      avg_rating: Math.round(avgRating * 10) / 10,
+      feedback_count: (feedbackRows || []).length,
+      sop_compliance_by_role: sopComplianceByRole,
+      inquiries_total: inquiriesTotal,
+      inquiries_answered_rate: answeredRate,
+    };
+  }
+
+  async markInquiriesNotified(payload: { inquiryIds: string[] }) {
+    if (!payload.inquiryIds?.length) return { success: true };
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { error } = await adminClient
+      .schema('qr_tracking')
+      .from('inquiries')
+      .update({ client_notified: true })
+      .in('inquiry_id', payload.inquiryIds);
+    if (error) throw new RpcException(error.message);
+
+    return { success: true };
+  }
+
+  // =====================================
   // MARKETING CALENDAR
   // Same domain/schema as Promotions (marketing.*) — a content-planning
   // calendar rather than live storefront promos. Manager full CRUD,

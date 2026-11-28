@@ -29,6 +29,8 @@ import { ShopGatewayController } from './shop.controller';
 import { PaymentsGatewayController } from './payments.controller';
 import { NotificationsGatewayController } from './notifications.controller';
 import { SopGatewayController } from './sop.controller';
+import { InquiriesGatewayController } from './inquiries.controller';
+import { ReportsGatewayController } from './reports.controller';
 import { MarketingGatewayController } from './marketing.controller';
 import { CashTallyGatewayController } from './cash-tally.controller';
 import { PetCareGatewayController } from './pet-care.controller';
@@ -113,6 +115,8 @@ import { SettingsGatewayController } from './settings.controller';
     PaymentsGatewayController,
     NotificationsGatewayController,
     SopGatewayController,
+    InquiriesGatewayController,
+    ReportsGatewayController,
     MarketingGatewayController,
     CashTallyGatewayController,
     PetCareGatewayController,

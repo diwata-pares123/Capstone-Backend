@@ -646,4 +646,43 @@ export class BillingServiceService {
 
     return { success: true, data: withExpected };
   }
+
+  // GAP FIX: Generate Reports used to compute cashIn/variance client-side
+  // from whatever tallies the FE happened to already have fetched --
+  // reuses the exact same computeExpectedCash this service already applies
+  // in listCashTallies, just date-filtered and summed server-side instead
+  // of trusted from a client re-derivation of the same numbers.
+  async getReportsCashSummary(payload: { from: string; to: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('billing')
+      .from('cash_tallies')
+      .select('tally_date, opening_float, counted_cash')
+      .gte('tally_date', payload.from)
+      .lte('tally_date', payload.to);
+    if (error) throw new RpcException(error.message);
+
+    const computed = await Promise.all(
+      (data || []).map(async (t: any) => {
+        const expectedCash = await this.computeExpectedCash(
+          adminClient,
+          t.tally_date,
+          Number(t.opening_float),
+        );
+        return {
+          cashIn: expectedCash - Number(t.opening_float),
+          variance: Number(t.counted_cash) - expectedCash,
+        };
+      }),
+    );
+    const cashIn = computed.reduce((s, c) => s + c.cashIn, 0);
+    const variance = computed.reduce((s, c) => s + c.variance, 0);
+
+    return {
+      success: true,
+      cash_in: Math.round(cashIn * 100) / 100,
+      variance: Math.round(variance * 100) / 100,
+      tally_count: (data || []).length,
+    };
+  }
 }

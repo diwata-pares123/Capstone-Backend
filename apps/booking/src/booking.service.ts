@@ -1457,6 +1457,153 @@ export class BookingService {
     };
   }
 
+  // GAP FIX: Generate Reports (SummaryReportsPage.jsx) used to compute every
+  // one of these numbers client-side from whatever bookings happened to
+  // already be in the FE's own state -- its own independent aggregation,
+  // never verified against the database, exactly the kind of thing that
+  // silently drifts wrong. This is the real, authoritative computation;
+  // the gateway's /reports/summary combines this with the other services'
+  // own pieces into one response. Status derivation (Cancelled/In Progress/
+  // Completed/Confirmed/Expired/Pending) matches FrontdeskBookingsPage.jsx's
+  // own deriveStatus exactly -- same business rule, just computed here
+  // instead of trusted from a client that fetched it from this same table.
+  // GAP FIX (found live, this same migration): a plain .select() with no
+  // .range() silently caps at Supabase/PostgREST's own default row limit --
+  // confirmed live, "all time" returned exactly 5000 total_bookings against
+  // a real table with 7,265+ rows. Every other list endpoint in this
+  // codebase paginates explicitly for exactly this reason; this report
+  // query needs every matching row for an accurate count/sum, not a
+  // bounded page, so it pages through all of them instead.
+  private async fetchAllPages(
+    makeQuery: () => any,
+    pageSize = 1000,
+  ): Promise<any[]> {
+    const rows: any[] = [];
+    let page = 0;
+    for (;;) {
+      const { data, error } = await makeQuery().range(
+        page * pageSize,
+        page * pageSize + pageSize - 1,
+      );
+      if (error) throw new RpcException(error.message);
+      rows.push(...(data || []));
+      if (!data || data.length < pageSize) break;
+      page += 1;
+    }
+    return rows;
+  }
+
+  async getReportsBookingsSummary(payload: {
+    token: string;
+    from: string;
+    to: string;
+  }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const periodRows = await this.fetchAllPages(() =>
+      client
+        .schema('booking')
+        .from('bookings')
+        .select(
+          'booking_id, booking_date, status, service_type_id, discount_status, discount_amount, discount_reviewed_at',
+        )
+        .gte('booking_date', payload.from)
+        .lte('booking_date', payload.to),
+    );
+
+    const bookingIds = (periodRows || []).map((b: any) => b.booking_id);
+    const requestsRows = await this.fetchChunked(
+      () =>
+        client.schema('qr_tracking').from('service_requests'),
+      'booking_id',
+      bookingIds,
+      'booking_id, status',
+    );
+    const requestStatusByBooking = new Map(
+      requestsRows.map((r: any) => [r.booking_id, r.status]),
+    );
+
+    const deriveStatus = (b: any): string => {
+      const requestStatus = requestStatusByBooking.get(b.booking_id);
+      if (b.status === 'cancelled') return 'Cancelled';
+      if (['checked_in', 'under_care'].includes(requestStatus))
+        return 'In Progress';
+      if (['completed', 'closed', 'checked_out'].includes(requestStatus))
+        return 'Completed';
+      if (b.status === 'confirmed') return 'Confirmed';
+      if (b.status === 'expired') return 'Expired';
+      return 'Pending';
+    };
+
+    const byStatus: Record<string, number> = {};
+    const byServiceType: Record<string, number> = {};
+    for (const b of periodRows || []) {
+      const status = deriveStatus(b);
+      byStatus[status] = (byStatus[status] || 0) + 1;
+      const serviceName =
+        BookingService.SERVICE_TYPE_NAMES[b.service_type_id] ||
+        String(b.service_type_id);
+      byServiceType[serviceName] = (byServiceType[serviceName] || 0) + 1;
+    }
+    const total = (periodRows || []).length;
+    const completionRate = total
+      ? Math.round(((byStatus.Completed || 0) / total) * 100)
+      : 0;
+    const cancelRate = total
+      ? Math.round(((byStatus.Cancelled || 0) / total) * 100)
+      : 0;
+
+    const approvedDiscounts = (periodRows || []).filter(
+      (b: any) =>
+        b.discount_status === 'approved' &&
+        b.discount_reviewed_at &&
+        String(b.discount_reviewed_at).slice(0, 10) >= payload.from &&
+        String(b.discount_reviewed_at).slice(0, 10) <= payload.to,
+    );
+    const discountTotal = approvedDiscounts.reduce(
+      (s: number, b: any) => s + Number(b.discount_amount || 0),
+      0,
+    );
+
+    // New customers: owners whose EARLIEST-ever non-cancelled booking falls
+    // in this period -- needs every historical booking up to the period
+    // end, not just the period's own rows, to know who's actually new.
+    // Two narrow columns across the whole table is cheap (this is an
+    // internal service call, no HTTP header-size concern the way a direct
+    // client .in() lookup would have).
+    const allOwnerDates = await this.fetchAllPages(() =>
+      client
+        .schema('booking')
+        .from('bookings')
+        .select('owner_id, booking_date')
+        .neq('status', 'cancelled')
+        .lte('booking_date', payload.to),
+    );
+
+    const firstBookingByOwner = new Map<string, string>();
+    for (const row of allOwnerDates || []) {
+      const existing = firstBookingByOwner.get(row.owner_id);
+      if (!existing || row.booking_date < existing) {
+        firstBookingByOwner.set(row.owner_id, row.booking_date);
+      }
+    }
+    const newCustomers = [...firstBookingByOwner.values()].filter(
+      (d) => d >= payload.from && d <= payload.to,
+    ).length;
+
+    return {
+      success: true,
+      total_bookings: total,
+      by_status: byStatus,
+      by_service_type: byServiceType,
+      completion_rate: completionRate,
+      cancellation_rate: cancelRate,
+      new_customers: newCustomers,
+      approved_discounts_count: approvedDiscounts.length,
+      discount_total: Math.round(discountTotal * 100) / 100,
+    };
+  }
+
   // New: single-booking read, added for GET /facility/routines/:booking_id
   // (see qr-tracking.service.ts's getRoutineTaxonomy) -- every existing read
   // here was list-shaped; nothing previously exposed one booking's own

@@ -17,6 +17,11 @@ export class InventoryServiceController {
     );
   }
 
+  @MessagePattern({ cmd: 'get_reports_inventory_summary' })
+  async getReportsInventorySummary() {
+    return this.inventoryService.getReportsInventorySummary();
+  }
+
   @MessagePattern({ cmd: 'register_product' })
   async registerProduct(@Payload() data: any) {
     return this.inventoryService.registerProduct(data);

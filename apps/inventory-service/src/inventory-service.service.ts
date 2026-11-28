@@ -93,6 +93,89 @@ export class InventoryServiceService {
     };
   }
 
+  // GAP FIX: Generate Reports used to compute these two from whatever
+  // `inventory` prop happened to already be in the FE's own state. Current
+  // snapshot, not date-ranged -- same as the original client-side calc,
+  // which read live inventory/purchase-request/delivery-slip state
+  // regardless of the report's own period picker.
+  async getReportsInventorySummary() {
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    // GAP FIX: a plain .select() with no .range() silently caps results at
+    // PostgREST's own default row limit -- confirmed live elsewhere in this
+    // same reports feature (bookings table returned exactly 5000 of a real
+    // 7,265+ rows). The real inventory table has ~1,700+ items, well past
+    // that cap, so page through it instead of one unpaginated fetch.
+    const items: any[] = [];
+    {
+      const pageSize = 1000;
+      let page = 0;
+      for (;;) {
+        const { data, error } = await adminClient
+          .schema('inventory')
+          .from('inventory')
+          .select('item_id, stock_quantity, low_stock_threshold')
+          .range(page * pageSize, page * pageSize + pageSize - 1);
+        if (error) throw new RpcException(error.message);
+        items.push(...(data || []));
+        if (!data || data.length < pageSize) break;
+        page += 1;
+      }
+    }
+
+    const lowStockCount = (items || []).filter(
+      (i: any) => i.stock_quantity <= i.low_stock_threshold,
+    ).length;
+
+    const itemIds = (items || []).map((i: any) => i.item_id);
+    const CHUNK_SIZE = 150;
+    const idChunks: string[][] = [];
+    for (let i = 0; i < itemIds.length; i += CHUNK_SIZE)
+      idChunks.push(itemIds.slice(i, i + CHUNK_SIZE));
+
+    let awaitingDeliveryCount = 0;
+    if (idChunks.length > 0) {
+      const requestResults = await Promise.all(
+        idChunks.map((chunk) =>
+          adminClient
+            .schema('inventory')
+            .from('purchase_requests')
+            .select('item_id, status')
+            .in('item_id', chunk)
+            .neq('status', 'Rejected'),
+        ),
+      );
+      const deliveryResults = await Promise.all(
+        idChunks.map((chunk) =>
+          adminClient
+            .schema('inventory')
+            .from('delivery_slips')
+            .select('item_id')
+            .in('item_id', chunk),
+        ),
+      );
+      const requests: any[] = [];
+      for (const { data, error } of requestResults) {
+        if (error) throw new RpcException(error.message);
+        requests.push(...(data || []));
+      }
+      const itemsWithDelivery = new Set<string>();
+      for (const { data, error } of deliveryResults) {
+        if (error) throw new RpcException(error.message);
+        for (const d of data || []) itemsWithDelivery.add(d.item_id);
+      }
+      awaitingDeliveryCount = requests.filter(
+        (r: any) => !itemsWithDelivery.has(r.item_id),
+      ).length;
+    }
+
+    return {
+      success: true,
+      low_stock_count: lowStockCount,
+      awaiting_delivery_count: awaitingDeliveryCount,
+    };
+  }
+
   async getPurchaseRequest(payload: { token: string; itemId: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
     const { data, error } = await client
