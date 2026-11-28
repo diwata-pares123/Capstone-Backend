@@ -1497,6 +1497,7 @@ export class BookingService {
     token: string;
     from: string;
     to: string;
+    period: string;
   }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
@@ -1553,6 +1554,21 @@ export class BookingService {
       ? Math.round(((byStatus.Cancelled || 0) / total) * 100)
       : 0;
 
+    // GAP FIX: SummaryReportsPage.jsx's own bookings-over-time chart used to
+    // bucket its already-local `bookings` prop by day (or by month for "All
+    // Time") -- the one piece of this page's math that survived moving
+    // everything else server-side. Bucketing here instead, from the same
+    // periodRows already fetched above, keeps the whole page off
+    // client-side computation without any extra query.
+    const isAllTime = payload.period === 'all';
+    const trend: Record<string, number> = {};
+    for (const b of periodRows || []) {
+      const key = isAllTime
+        ? String(b.booking_date).slice(0, 7)
+        : String(b.booking_date).slice(0, 10);
+      trend[key] = (trend[key] || 0) + 1;
+    }
+
     const approvedDiscounts = (periodRows || []).filter(
       (b: any) =>
         b.discount_status === 'approved' &&
@@ -1601,6 +1617,7 @@ export class BookingService {
       new_customers: newCustomers,
       approved_discounts_count: approvedDiscounts.length,
       discount_total: Math.round(discountTotal * 100) / 100,
+      trend,
     };
   }
 

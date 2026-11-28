@@ -126,7 +126,8 @@ export class BookingController {
 
   @MessagePattern({ cmd: 'get_reports_bookings_summary' })
   async handleGetReportsBookingsSummary(
-    @Payload() data: { token: string; from: string; to: string },
+    @Payload()
+    data: { token: string; from: string; to: string; period: string },
   ) {
     return this.bookingService.getReportsBookingsSummary(data);
   }

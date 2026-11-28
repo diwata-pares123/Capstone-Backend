@@ -84,7 +84,7 @@ export class ReportsGatewayController {
         firstValueFrom(
           this.bookingClient.send(
             { cmd: 'get_reports_bookings_summary' },
-            { token, from, to },
+            { token, from, to, period: resolvedPeriod },
           ),
         ),
         firstValueFrom(
