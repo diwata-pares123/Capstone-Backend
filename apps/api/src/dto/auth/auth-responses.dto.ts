@@ -118,3 +118,8 @@ export class SetAccountActiveResponseDto {
   @ApiProperty() message!: string;
   @ApiProperty({ type: AccountRecordDto }) data!: AccountRecordDto;
 }
+
+export class MarketingPreferenceResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() marketing_opt_in!: boolean;
+}

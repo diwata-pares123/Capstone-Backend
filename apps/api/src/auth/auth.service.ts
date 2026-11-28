@@ -622,4 +622,54 @@ export class AuthService {
       message: 'Password updated successfully.',
     };
   }
+
+  // GAP FIX: the Pet Owner Settings page's "Marketing emails" toggle only
+  // ever flipped local React state -- no backend call existed at all, so
+  // it silently did nothing and reset on every reload, despite
+  // LegalPage.jsx's own copy explicitly promising users can manage this
+  // from Settings. Real persistence now exists; there is no marketing-send
+  // feature in this codebase yet to gate on it (confirmed: only
+  // transactional emails exist, e.g. booking confirmation), so
+  // canSendMarketingEmail below is a ready-to-call guard with nothing
+  // calling it yet, not a currently-exercised code path.
+  async getMarketingPreference(userId: string) {
+    const { data, error } = await this.adminClient
+      .schema('core')
+      .from('users')
+      .select('marketing_opt_in')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (error) throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    if (!data) throw new HttpException('User not found', HttpStatus.NOT_FOUND);
+
+    return { success: true, marketing_opt_in: data.marketing_opt_in };
+  }
+
+  async updateMarketingPreference(userId: string, optIn: boolean) {
+    const { data, error } = await this.adminClient
+      .schema('core')
+      .from('users')
+      .update({ marketing_opt_in: optIn, updated_at: new Date().toISOString() })
+      .eq('user_id', userId)
+      .select('marketing_opt_in')
+      .maybeSingle();
+    if (error) throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    if (!data) throw new HttpException('User not found', HttpStatus.NOT_FOUND);
+
+    return { success: true, marketing_opt_in: data.marketing_opt_in, message: 'Preference saved.' };
+  }
+
+  // Real send-gate, ready for whenever a real marketing-send feature exists
+  // -- every future marketing dispatch should check this before sending,
+  // the same way a password-reset email never should. Not called from
+  // anywhere in this codebase yet, since there is nothing to gate.
+  async canSendMarketingEmail(userId: string): Promise<boolean> {
+    const { data } = await this.adminClient
+      .schema('core')
+      .from('users')
+      .select('marketing_opt_in')
+      .eq('user_id', userId)
+      .maybeSingle();
+    return data?.marketing_opt_in !== false;
+  }
 }

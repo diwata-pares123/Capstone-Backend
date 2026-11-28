@@ -28,6 +28,7 @@ import { CreateAccountDto } from './dto/create-account.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { UpdateMarketingPreferenceDto } from './dto/update-marketing-preference.dto';
 import {
   SignUpResponseDto,
   LoginResponseDto,
@@ -38,6 +39,7 @@ import {
   GetProfileResponseDto,
   ListAccountsResponseDto,
   SetAccountActiveResponseDto,
+  MarketingPreferenceResponseDto,
 } from '../dto/auth/auth-responses.dto';
 
 @ApiTags('Auth')
@@ -110,6 +112,35 @@ export class AuthController {
   @ApiResponse({ status: 201, type: ChangePasswordResponseDto })
   async changePassword(@Request() req: any, @Body() body: ChangePasswordDto) {
     return this.authService.changePassword(req.user.user_id, body);
+  }
+
+  // GAP FIX: Settings page's Marketing emails toggle previously flipped
+  // local React state only, no backend call at all. Pet-Owner-scoped --
+  // this is a customer consent setting, not something a staff account needs.
+  @Get('me/marketing-preference')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @Roles(4)
+  @ApiOperation({ summary: "Get the current Pet Owner's marketing-email preference" })
+  @ApiResponse({ status: 200, type: MarketingPreferenceResponseDto })
+  async getMarketingPreference(@Request() req: any) {
+    return this.authService.getMarketingPreference(req.user.user_id);
+  }
+
+  @Patch('me/marketing-preference')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @Roles(4)
+  @ApiOperation({ summary: "Set the current Pet Owner's marketing-email preference" })
+  @ApiResponse({ status: 200, type: MarketingPreferenceResponseDto })
+  async updateMarketingPreference(
+    @Request() req: any,
+    @Body() body: UpdateMarketingPreferenceDto,
+  ) {
+    return this.authService.updateMarketingPreference(
+      req.user.user_id,
+      body.marketing_opt_in,
+    );
   }
 
   @Get('me')
