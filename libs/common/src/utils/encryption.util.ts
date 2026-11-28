@@ -6,8 +6,20 @@ export class EncryptionUtil {
   private static readonly IV_LENGTH = 16;
 
   private static getKey(): Buffer {
-    const key =
-      process.env.AES_ENCRYPTION_KEY || 'P@ws1t1v3!_Db_S3cur1ty_2026_$x9q';
+    // GAP FIX (security): this used to silently fall back to a hardcoded,
+    // committed-to-git key when the env var was missing -- meaning
+    // production was actually encrypting real pet sensitive data (and
+    // waiver signatures) with a key anyone with repo access could read in
+    // plain source code. Fail loudly instead: a missing key is a
+    // deployment misconfiguration that must be fixed, never silently
+    // "handled" with an insecure default. All existing encrypted data was
+    // migrated to a real, non-committed key before this change shipped.
+    const key = process.env.AES_ENCRYPTION_KEY;
+    if (!key) {
+      throw new Error(
+        'AES_ENCRYPTION_KEY is not set. Set it in your .env file -- there is no fallback.',
+      );
+    }
     if (key.length !== 32) {
       throw new Error(
         'AES_ENCRYPTION_KEY must be exactly 32 characters long in your .env file',
