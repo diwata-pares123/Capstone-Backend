@@ -60,6 +60,14 @@ Raised during the 2026-11-28 cross-codebase QA audit. Not a code bug — no defe
 
 **Inventory**: same shape of decision needed — remove specific items outright, or deactivate via the existing `is_active=false` column (already used by `getCatalog`'s mapping) so booking/order history referencing them doesn't break. Item counts/scale not yet pulled.
 
+## 11. `@IsBoolean()` can never actually reject invalid input, anywhere in the app
+
+Found 2026-11-29 while writing a retroactive integration test for `PATCH /auth/me/marketing-preference`. `apps/api/src/main.ts`'s global `ValidationPipe` has `enableImplicitConversion: true`, which runs every DTO field's incoming value through class-transformer's implicit type coercion before any `class-validator` decorator checks it. For a `boolean`-typed field with no field-level `@Transform()` override, that coercion is plain JS `Boolean(value)` — which is `true` for literally every value except exactly `false`, `0`, `""`, `null`, `undefined`, `NaN`. So `@IsBoolean()` validates a value that's *already been force-coerced into a real boolean* and can never see, let alone reject, the original invalid input. Confirmed live: `PATCH /auth/me/marketing-preference` with `{"marketing_opt_in": "no thanks"}` returns `200` with `marketing_opt_in: true`, not a 400.
+
+**Scope**: this is a property of the global pipe config, not specific to the marketing-preference DTO — every other `@IsBoolean()` field in the codebase shares it: `process-payment.dto.ts`, `care-completion.dto.ts`, `routine-completion.dto.ts`, `update-product.dto.ts`, `promotion.dto.ts`. None of them can currently reject a malformed boolean value either.
+
+**Not fixed**: explicitly deferred by user decision (2026-11-29) while writing retroactive tests — the test for marketing-preference was updated to assert the *real* coercion behavior instead of an unreachable 400, and this gap logged here instead. A real fix needs a decision first: either scope `enableImplicitConversion` more narrowly (it also legitimately helps numeric/query-param fields, per its own comment in main.ts, so a blanket removal isn't free), or add an explicit `@Transform()` per boolean field that only accepts real booleans or the literal strings `"true"`/`"false"`, applied consistently across every affected DTO.
+
 ## Explicitly decided, not a backlog item
 
 - **1,003 stale test-booking rows** (>460 days out, test-account-owned, `pending`/`cancelled`, no linked service_request/payment_proof) — user explicitly decided **not** to delete these. Left as-is; not scheduled for cleanup unless revisited.
