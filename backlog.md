@@ -20,6 +20,8 @@ Open items only — see CLAUDE.md for standing workflow rules and confirmed arch
 
 Confirmed and fixed in cart update/remove (`inventory-service.service.ts`) this session — a `.update()`/`.delete()` that doesn't check matched rows reports fake `{success: true}` on 0 matched rows. Other mutation handlers across the codebase haven't been individually re-audited; worth spot-checking live rather than assuming "endpoint exists = endpoint works."
 
+**Confirmed second instance, 2026-11-29**: `markInquiriesNotified` in `qr-tracking.service.ts` (`PATCH /inquiries/notified`) does `.update({client_notified: true}).in('inquiry_id', payload.inquiryIds)` with no `.select()`/row-count check — passing entirely bogus/nonexistent inquiry IDs still returns `{success: true}`, live-verified, not a 404 or any other signal that nothing actually matched. The retroactive integration test for this endpoint documents the real behavior (asserts 200/success even for fake IDs) rather than an idealized one. Not fixed here — same deferred scope as this item's general audit.
+
 ## 4. Grooming Supplies — demo seed data needs replacing with the real catalog
 
 `inventory.grooming_supplies` was seeded with 14 placeholder rows (confirmed mock/demo by the FE team — mirrors the frontend's old local `DEMO_SUPPLIES` list) solely so the Groomer's "Use 1" / "Request Restock" / "Update Condition" actions had real rows to act on. Stock counts and conditions are not real inventory counts.
