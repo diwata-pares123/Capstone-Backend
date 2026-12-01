@@ -311,22 +311,104 @@ export class BookingService {
   // customer/staff who genuinely cancels should never be silently
   // reinstated by a late proof upload, but an 'expired' one should be,
   // if the slot is still unclaimed (see checkBookingForProofUpload below).
+  // GAP FIX, 2026-12-01: returns the rows it just expired (instead of
+  // notifying them itself) so its one caller, createPendingBooking, can
+  // decide which email fits -- if a new booking goes on to actually claim
+  // this exact slot right after, the dispossessed owner gets the more
+  // definitive "your booking was cancelled, this slot was given to another
+  // customer" email instead of the generic "released, might still be free"
+  // one (which would be actively misleading once someone else already has it).
   private async expireStaleBookingForSlot(
     adminClient: any,
     serviceTypeId: number,
     bookingDate: string,
     appointmentTime: string,
-  ): Promise<void> {
-    await adminClient
+  ): Promise<{ booking_id: string; owner_id: string }[]> {
+    // GAP FIX, 2026-12-01: this used to only expire 'pending' rows, so a
+    // booking Front Desk confirmed WITHOUT payment ever being verified held
+    // its slot forever -- confirming never checked/cleared payment_deadline,
+    // but this query's own .eq('status', 'pending') meant a confirmed one
+    // could never be caught by it either. Widening to 'confirmed' too lets
+    // the exact same 15-minute window (never reset/extended by confirming,
+    // see payment_deadline's own lifecycle above) keep applying after
+    // confirm: if proof still isn't in by the original deadline, it expires
+    // and frees the slot exactly like an unconfirmed one always has.
+    // checkBookingForProofUpload's reinstate-if-still-free path already
+    // handles the rest generically (reinstates to 'pending', same as today).
+    const { data: expiredRows } = await adminClient
       .schema('booking')
       .from('bookings')
       .update({ status: 'expired', updated_at: new Date().toISOString() })
       .eq('service_type_id', serviceTypeId)
       .eq('booking_date', bookingDate)
       .eq('appointment_time', appointmentTime)
-      .eq('status', 'pending')
+      .in('status', ['pending', 'confirmed'])
       .eq('payment_status', 'unpaid')
-      .lt('payment_deadline', new Date().toISOString());
+      .lt('payment_deadline', new Date().toISOString())
+      .select('booking_id, owner_id');
+    return expiredRows || [];
+  }
+
+  // GAP FIX, 2026-12-01: lets the Pet Owner know their slot was actually
+  // released, instead of them finding out only by noticing nothing happened
+  // after they forgot to upload proof. Shared by all 3 lazy-expire call
+  // sites below -- each is scoped differently (one slot, one date, one
+  // owner's whole list) but the notification itself is identical either way.
+  private async notifyExpiredBookings(
+    rows: { booking_id: string; owner_id: string }[] | null | undefined,
+  ): Promise<void> {
+    for (const row of rows || []) {
+      await this.sendOwnerEmail(
+        row.owner_id,
+        'Your Reservation Was Released',
+        `
+          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; padding: 20px; border-radius: 10px;">
+            <h2 style="color: #2c3e50; border-bottom: 2px solid #f1c40f; padding-bottom: 10px;">Your Reservation Was Released</h2>
+            <p>Hi there,</p>
+            <p>We didn't receive your payment proof in time, so this booking's time slot has been released and may now be taken by someone else.</p>
+            <div style="background-color: #f8f9fa; padding: 15px; border-radius: 5px; margin: 20px 0;">
+              <p style="margin: 5px 0;"><strong>Booking Reference ID:</strong> ${row.booking_id}</p>
+            </div>
+            <p>If the slot hasn't been taken yet, you can still log in and upload payment proof on this same booking to try to keep it. Otherwise, you're welcome to submit a new booking.</p>
+            <hr style="border: none; border-top: 1px solid #e0e0e0; margin-top: 20px;" />
+            <p style="font-size: 12px; color: #7f8c8d; text-align: center;">Pawsitive Pet Hotel, Inc. • Automated System Notification</p>
+          </div>
+        `,
+        'Slot-released',
+      );
+    }
+  }
+
+  // GAP FIX, 2026-12-01: the definitive counterpart to notifyExpiredBookings
+  // above -- used only when a new booking has just actually claimed the
+  // exact slot a stale one lost, so there's no ambiguity left ("might still
+  // be free" would be actively wrong here). Deliberately phrased as this
+  // booking now being cancelled, since from the dispossessed owner's point
+  // of view that's what happened -- it supersedes whatever their earlier
+  // "Your Booking is Confirmed!" email (if they'd gotten that far) told them.
+  private async notifyDispossessedBookings(
+    rows: { booking_id: string; owner_id: string }[] | null | undefined,
+  ): Promise<void> {
+    for (const row of rows || []) {
+      await this.sendOwnerEmail(
+        row.owner_id,
+        'Your Booking Has Been Cancelled',
+        `
+          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; padding: 20px; border-radius: 10px;">
+            <h2 style="color: #2c3e50; border-bottom: 2px solid #f1c40f; padding-bottom: 10px;">Your Booking Has Been Cancelled</h2>
+            <p>Hi there,</p>
+            <p>We didn't receive your payment proof in time, so this booking's time slot was released -- and it has now been booked by another customer. This booking is <strong>cancelled</strong> and can no longer be reinstated.</p>
+            <div style="background-color: #f8f9fa; padding: 15px; border-radius: 5px; margin: 20px 0;">
+              <p style="margin: 5px 0;"><strong>Booking Reference ID:</strong> ${row.booking_id}</p>
+            </div>
+            <p>If this was a mistake, you're welcome to submit a new booking for a different available slot.</p>
+            <hr style="border: none; border-top: 1px solid #e0e0e0; margin-top: 20px;" />
+            <p style="font-size: 12px; color: #7f8c8d; text-align: center;">Pawsitive Pet Hotel, Inc. • Automated System Notification</p>
+          </div>
+        `,
+        'Booking-cancelled-slot-given-away',
+      );
+    }
   }
 
   // Same lazy-expire, scoped to a whole date+service_type instead of one
@@ -337,15 +419,21 @@ export class BookingService {
     bookingDate: string,
   ): Promise<void> {
     const adminClient = SupabaseFactory.createAdminClient();
-    await adminClient
+    // GAP FIX, 2026-12-01: see expireStaleBookingForSlot above -- same
+    // widening, same reason (a Front-Desk-confirmed-but-unpaid booking now
+    // expires on its original deadline too, instead of holding its slot
+    // forever).
+    const { data: expiredRows } = await adminClient
       .schema('booking')
       .from('bookings')
       .update({ status: 'expired', updated_at: new Date().toISOString() })
       .eq('service_type_id', serviceTypeId)
       .eq('booking_date', bookingDate)
-      .eq('status', 'pending')
+      .in('status', ['pending', 'confirmed'])
       .eq('payment_status', 'unpaid')
-      .lt('payment_deadline', new Date().toISOString());
+      .lt('payment_deadline', new Date().toISOString())
+      .select('booking_id, owner_id');
+    await this.notifyExpiredBookings(expiredRows);
   }
 
   // GAP FIX companion: the proof-upload path (see payments.controller.ts's
@@ -1220,7 +1308,7 @@ export class BookingService {
     // below runs, or a genuinely new customer would still hit the same
     // false 409 the partial-index fix above was meant to close.
     const adminClient = SupabaseFactory.createAdminClient();
-    await this.expireStaleBookingForSlot(
+    const dispossessedRows = await this.expireStaleBookingForSlot(
       adminClient,
       resolvedServiceTypeId,
       bookingData.booking_date,
@@ -1287,6 +1375,14 @@ export class BookingService {
       throw new RpcException(error.message);
     }
 
+    // GAP FIX, 2026-12-01: the new booking above just successfully claimed
+    // this exact slot -- any owner expireStaleBookingForSlot dispossessed
+    // moments ago (right above) definitely lost it now, not "might still be
+    // free". That's a more serious, different notification than the generic
+    // "released" one (see notifyExpiredBookings), since it actively
+    // overrides whatever their earlier confirmation email told them.
+    await this.notifyDispossessedBookings(dispossessedRows);
+
     // GAP FIX: auto-balanced staff assignment — tracking/display only, does
     // NOT gate who can confirm (Front Desk/BO only, unchanged). Uses the
     // admin client: resolving load across ALL staff and writing an
@@ -1314,6 +1410,33 @@ export class BookingService {
     // Unmapped service types (no mapping defined yet) pass through untouched.
     const inventoryWarning = await this.checkServiceSupplyCapacity(
       resolvedServiceTypeId,
+    );
+
+    // GAP FIX, 2026-12-01: no email ever told the Pet Owner they had a
+    // 15-minute window to upload payment proof or lose the slot -- the
+    // countdown only ever showed up if they happened to be looking at the
+    // app. No link (per decision): just the booking ID and where to go, so
+    // it still works if this address is a placeholder/typo'd inbox and
+    // matches how the other two new emails in this flow are written too.
+    await this.sendOwnerEmail(
+      data.owner_id,
+      'Action Needed: Upload Your Payment Proof',
+      `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; padding: 20px; border-radius: 10px;">
+          <h2 style="color: #2c3e50; border-bottom: 2px solid #f1c40f; padding-bottom: 10px;">Your Reservation is Held -- For Now 🐾</h2>
+          <p>Hi there,</p>
+          <p>We've received your booking request. Your appointment slot is being held, but it will only stay reserved for <strong>15 minutes</strong> unless we receive your payment proof.</p>
+          <div style="background-color: #f8f9fa; padding: 15px; border-radius: 5px; margin: 20px 0;">
+            <p style="margin: 5px 0;"><strong>Booking Reference ID:</strong> ${data.booking_id}</p>
+            <p style="margin: 5px 0;"><strong>Appointment Date:</strong> ${data.booking_date}</p>
+          </div>
+          <p>To keep this reservation: log in to your account, go to your Booked Services, find the booking with the reference ID above, and upload your payment proof there.</p>
+          <p>If we don't receive it in time, this slot will be released and may be taken by someone else.</p>
+          <hr style="border: none; border-top: 1px solid #e0e0e0; margin-top: 20px;" />
+          <p style="font-size: 12px; color: #7f8c8d; text-align: center;">Pawsitive Pet Hotel, Inc. • Automated System Notification</p>
+        </div>
+      `,
+      'Payment-proof reminder',
     );
 
     // Return formatted data matching Maxene's API contract
@@ -1737,15 +1860,22 @@ export class BookingService {
     // shows here would never reflect reality until something else (a new
     // booking attempt on that same slot) happened to trigger the expiry
     // first. Scoped to this one owner's own bookings, not a table sweep.
+    // GAP FIX, 2026-12-01: see expireStaleBookingForSlot -- widened to also
+    // catch a confirmed-but-still-unpaid booking once its original 15-minute
+    // deadline passes, so My Bookings reflects the real 'Expired' state here
+    // too instead of only ever showing it for bookings that were never
+    // confirmed.
     const adminClientForExpiry = SupabaseFactory.createAdminClient();
-    await adminClientForExpiry
+    const { data: expiredOwnRows } = await adminClientForExpiry
       .schema('booking')
       .from('bookings')
       .update({ status: 'expired', updated_at: new Date().toISOString() })
       .eq('owner_id', ownerId)
-      .eq('status', 'pending')
+      .in('status', ['pending', 'confirmed'])
       .eq('payment_status', 'unpaid')
-      .lt('payment_deadline', new Date().toISOString());
+      .lt('payment_deadline', new Date().toISOString())
+      .select('booking_id, owner_id');
+    await this.notifyExpiredBookings(expiredOwnRows);
 
     // "Today" in Asia/Manila (UTC+8) — this business operates there regardless
     // of where the request originates.
@@ -1833,6 +1963,63 @@ export class BookingService {
         total_pages: Math.max(1, Math.ceil((total || 0) / pageSize)),
       },
     };
+  }
+
+  // GAP FIX, 2026-12-01: shared Resend dispatch for the 3 new payment-proof
+  // lifecycle emails (upload reminder on booking creation, payment
+  // confirmed, slot released on expiry) -- same mechanics as
+  // executeConfirmationWorkflow's own inline Resend call below (admin
+  // client to resolve the real owner's email across RLS, same API-key/
+  // sandbox-rejection handling), factored out so three new call sites don't
+  // each re-duplicate that boilerplate. The existing confirm-email call site
+  // is left untouched/un-refactored on purpose -- it's already live-verified
+  // working, no reason to risk it for a cosmetic dedupe.
+  private async sendOwnerEmail(
+    ownerId: string,
+    subject: string,
+    html: string,
+    logLabel: string,
+  ): Promise<void> {
+    try {
+      const { Resend } = require('resend');
+      const apiKey = process.env.RESEND_API_KEY;
+      const adminClient = SupabaseFactory.createAdminClient();
+      const { data: owner } = await adminClient
+        .schema('core')
+        .from('users')
+        .select('email')
+        .eq('user_id', ownerId)
+        .maybeSingle();
+      const recipientEmail = owner?.email || process.env.TEST_RECEIVER_EMAIL;
+
+      if (!apiKey || apiKey.startsWith('re_your_actual')) {
+        console.warn(
+          `⚠️ Resend API Key is missing or unconfigured -- skipped ${logLabel} email.`,
+        );
+        return;
+      }
+      const resend = new Resend(apiKey);
+      const sendResult = await resend.emails.send({
+        from: 'Pawsitive Pet Hotel <noreply@mail.pawsitivemakaticity.com>',
+        to: recipientEmail || 'test-email@example.com',
+        subject,
+        html,
+      });
+      if (sendResult?.error) {
+        console.error(
+          `⚠️ ${logLabel} email to ${recipientEmail} was rejected by Resend:`,
+          sendResult.error.message,
+        );
+      } else {
+        console.log(
+          `✅ ${logLabel} email successfully dispatched to ${recipientEmail} (id: ${sendResult?.data?.id})`,
+        );
+      }
+    } catch (emailError) {
+      const errorMessage =
+        emailError instanceof Error ? emailError.message : String(emailError);
+      console.error(`⚠️ ${logLabel} email dispatch skipped or failed:`, errorMessage);
+    }
   }
 
   // THE MASTER ITIL 4 TRIGGER WITH LIVE EMAIL DISPATCH
@@ -1955,6 +2142,13 @@ export class BookingService {
               </div>
 
               <p>An internal ITIL service ticket (ID: <code>${requestData.request_id}</code>) has been issued for your pet's stay. No telephone verification is required.</p>
+              ${
+                bookingUpdate.payment_status !== 'paid'
+                  ? `<div style="background-color: #fff3e0; border: 1px solid #ffcc80; padding: 12px; border-radius: 5px; margin: 15px 0;">
+                      <p style="margin: 0; color: #8a4a00;"><strong>One more step:</strong> we still haven't received your payment proof for this booking. Please log in to your account, go to your Booked Services, and upload it as soon as possible -- if it doesn't arrive in time, this reservation will be automatically released.</p>
+                    </div>`
+                  : ''
+              }
               <br/>
               <p>See you and your furry friend soon!</p>
               <hr style="border: none; border-top: 1px solid #e0e0e0; margin-top: 20px;" />
@@ -2150,7 +2344,7 @@ export class BookingService {
         updated_at: new Date().toISOString(),
       })
       .eq('booking_id', payload.bookingId)
-      .select('booking_id, payment_status')
+      .select('booking_id, owner_id, payment_status')
       .maybeSingle();
 
     if (error) throw new RpcException(error.message);
@@ -2159,6 +2353,32 @@ export class BookingService {
         statusCode: 404,
         message: 'Booking not found.',
       });
+
+    // GAP FIX, 2026-12-01: tells the Pet Owner their payment actually went
+    // through -- only fires on 'paid' (an approval), never on 'rejected'
+    // (reviewWaiver-style rejection emails are a separate, un-requested
+    // concern, out of scope here).
+    if (payload.paymentStatus === 'paid') {
+      await this.sendOwnerEmail(
+        data.owner_id,
+        'Payment Confirmed 🐾',
+        `
+          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; padding: 20px; border-radius: 10px;">
+            <h2 style="color: #2c3e50; border-bottom: 2px solid #f1c40f; padding-bottom: 10px;">Payment Confirmed 🐾</h2>
+            <p>Hi there,</p>
+            <p>We've verified your payment proof -- your reservation fee has been <strong>confirmed</strong>.</p>
+            <div style="background-color: #f8f9fa; padding: 15px; border-radius: 5px; margin: 20px 0;">
+              <p style="margin: 5px 0;"><strong>Booking Reference ID:</strong> ${data.booking_id}</p>
+            </div>
+            <p>See you and your furry friend soon!</p>
+            <hr style="border: none; border-top: 1px solid #e0e0e0; margin-top: 20px;" />
+            <p style="font-size: 12px; color: #7f8c8d; text-align: center;">Pawsitive Pet Hotel, Inc. • Automated System Notification</p>
+          </div>
+        `,
+        'Payment-confirmed',
+      );
+    }
+
     return {
       success: true,
       booking_id: data.booking_id,
