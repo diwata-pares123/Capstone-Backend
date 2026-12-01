@@ -1531,11 +1531,19 @@ export class BookingService {
   // request -- 20+ second waits and intermittent 500s at page_size >=
   // 1000 against the real, 3400+-row table. Same cap as getMyBookings,
   // for the same reason.
+  // GAP FIX, 2026-12-01: fromDate/toDate let a caller scope this to the
+  // date range it actually needs (inclusive both ends) instead of always
+  // paging through the entire table -- Client Bookings' own date filter
+  // used to only apply client-side AFTER a full, unfiltered fetch, which is
+  // the real cause of its ~81s load on the real 7,700+-row table. Both
+  // optional/additive: omitted, behavior is byte-identical to before.
   async getBookingList(
     token: string,
     date?: string,
     page?: string | number,
     pageSize?: string | number,
+    fromDate?: string,
+    toDate?: string,
   ) {
     const client = SupabaseFactory.createUserClient(token);
     const {
@@ -1550,6 +1558,8 @@ export class BookingService {
       .from('bookings')
       .select('*', { count: 'exact' });
     if (date) query = query.eq('booking_date', date);
+    if (fromDate) query = query.gte('booking_date', fromDate);
+    if (toDate) query = query.lte('booking_date', toDate);
 
     // Added to fulfill Candice's "ORDER BY appointment_time ASC" requirement.
     // booking_id is a unique tiebreaker: appointment_time alone ties on

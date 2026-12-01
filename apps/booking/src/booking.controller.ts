@@ -112,6 +112,8 @@ export class BookingController {
     data: {
       token: string;
       date?: string;
+      fromDate?: string;
+      toDate?: string;
       page?: string;
       pageSize?: string;
     },
@@ -121,6 +123,8 @@ export class BookingController {
       data.date,
       data.page,
       data.pageSize,
+      data.fromDate,
+      data.toDate,
     );
   }
 

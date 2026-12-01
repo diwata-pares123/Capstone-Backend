@@ -1252,6 +1252,7 @@ export class InventoryServiceService {
     token: string;
     orderId: string;
     status: string;
+    deliveryNotes?: string;
   }) {
     if (
       !InventoryServiceService.VALID_ORDER_STATUSES.includes(payload.status)
@@ -1263,10 +1264,21 @@ export class InventoryServiceService {
     }
 
     const client = SupabaseFactory.createUserClient(payload.token);
+    // GAP FIX, 2026-12-01: delivery_notes (manually-recorded courier/
+    // tracking reference) is independent of status -- only written when
+    // actually provided, so a plain status-only update never blanks out a
+    // note a previous call already recorded.
+    const update: Record<string, unknown> = {
+      status: payload.status,
+      updated_at: new Date().toISOString(),
+    };
+    if (payload.deliveryNotes !== undefined) {
+      update.delivery_notes = payload.deliveryNotes;
+    }
     const { data, error } = await client
       .schema('inventory')
       .from('orders')
-      .update({ status: payload.status, updated_at: new Date().toISOString() })
+      .update(update)
       .eq('order_id', payload.orderId)
       .select()
       .single();
@@ -1278,7 +1290,118 @@ export class InventoryServiceService {
       success: true,
       order_id: data.order_id,
       status: data.status,
+      delivery_notes: data.delivery_notes,
       message: 'Order status updated.',
+    };
+  }
+
+  // GAP FIX, 2026-12-01: staff had no way to ever see the order list at
+  // all (getMyOrders above is scoped to one owner, Pet-Owner-only) --
+  // same shape, unscoped, plus the owner's name resolved (cross-schema
+  // read against core.users, same established pattern as booking.service.
+  // ts's own resolveNames) since staff need to know whose order it is.
+  async getAllOrders(payload: {
+    token: string;
+    page?: string | number;
+    pageSize?: string | number;
+  }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+    const { page, pageSize, from, to } = parsePagination(
+      payload.page,
+      payload.pageSize,
+    );
+
+    const {
+      data: orders,
+      error,
+      count,
+    } = await client
+      .schema('inventory')
+      .from('orders')
+      .select('*', { count: 'exact' })
+      .order('created_at', { ascending: false })
+      .order('order_id', { ascending: true })
+      .range(from, to);
+
+    if (error) throw new RpcException(error.message);
+    if (!orders || orders.length === 0)
+      return {
+        success: true,
+        ...buildPaginatedResponse([], page, pageSize, count || 0),
+      };
+
+    // GAP FIX, 2026-12-01: caught live before shipping -- unchunked .in()
+    // against a big id list breaks past a certain size (confirmed live:
+    // "fetch failed" at page_size=500, fine at page_size=20), the exact
+    // same undici header-size limit already documented and fixed
+    // elsewhere in this file (getCatalog's own CHUNK_SIZE=150). This
+    // endpoint takes page_size up to 500+ (staff viewing the whole order
+    // list), so it's not an edge case here either.
+    const CHUNK_SIZE = 150;
+    const chunk = <T>(arr: T[]): T[][] => {
+      const out: T[][] = [];
+      for (let i = 0; i < arr.length; i += CHUNK_SIZE)
+        out.push(arr.slice(i, i + CHUNK_SIZE));
+      return out;
+    };
+
+    const orderIds = orders.map((o) => o.order_id);
+    const orderItemResults = await Promise.all(
+      chunk(orderIds).map((idChunk) =>
+        client
+          .schema('inventory')
+          .from('order_items')
+          .select('*')
+          .in('order_id', idChunk),
+      ),
+    );
+    const orderItems: any[] = [];
+    for (const { data, error: itemsError } of orderItemResults) {
+      if (itemsError) throw new RpcException(itemsError.message);
+      orderItems.push(...(data || []));
+    }
+
+    const itemIds = [...new Set(orderItems.map((i) => i.item_id))];
+    const productResults = await Promise.all(
+      chunk(itemIds).map((idChunk) =>
+        client
+          .schema('inventory')
+          .from('inventory')
+          .select('item_id, name, image_urls')
+          .in('item_id', idChunk),
+      ),
+    );
+    const products: any[] = [];
+    for (const { data } of productResults) products.push(...(data || []));
+    const productMap = new Map(products.map((p) => [p.item_id, p]));
+
+    const adminClient = SupabaseFactory.createAdminClient();
+    const ownerIds = [...new Set(orders.map((o) => o.user_id))];
+    const ownerResults = await Promise.all(
+      chunk(ownerIds).map((idChunk) =>
+        adminClient
+          .schema('core')
+          .from('users')
+          .select('user_id, name, email')
+          .in('user_id', idChunk),
+      ),
+    );
+    const owners: any[] = [];
+    for (const { data } of ownerResults) owners.push(...(data || []));
+    const ownerMap = new Map(owners.map((o) => [o.user_id, o]));
+
+    const data = orders.map((order) => ({
+      ...order,
+      owner_name: ownerMap.get(order.user_id)?.name || 'Customer',
+      owner_email: ownerMap.get(order.user_id)?.email || null,
+      items: (orderItems || [])
+        .filter((i) => i.order_id === order.order_id)
+        .map((i) => ({ ...i, product: productMap.get(i.item_id) || null })),
+    }));
+
+    return {
+      success: true,
+      ...buildPaginatedResponse(data, page, pageSize, count || 0),
     };
   }
 

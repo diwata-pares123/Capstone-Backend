@@ -70,6 +70,29 @@ describe('POS — barcode scan deducts inventory and appends to the bill', () =>
     expect(bill.status).toBe(200);
     expect(bill.data.total_amount).toBeGreaterThanOrEqual(50);
 
+    // GAP FIX, 2026-12-01: compileBill's line_items used to show
+    // "Item ID: <uuid> (2x)" (a self-documented placeholder, per the
+    // backend's own prior comment) instead of the real item name -- now
+    // resolved via a second read against inventory.inventory, same
+    // cross-schema-read pattern already used throughout this codebase.
+    const line = bill.data.line_items.find((li: any) => li.amount === 50);
+    expect(line).toBeTruthy();
+    expect(line.description).toContain('POS Test Item');
+    expect(line.description).not.toContain('Item ID:');
+
+    // GAP FIX, 2026-12-01: pay_bill existed with zero real Frontend caller
+    // (now wired into Front Desk's Check Out flow -- FinalBillModal.jsx) --
+    // this confirms the endpoint itself still closes the ITIL ticket
+    // correctly end-to-end.
+    const pay = await api.patch(
+      `/billing/pay/${serviceRequestId}`,
+      { payment_method: 'cash', amount_tendered: bill.data.total_amount, confirmed: true },
+      { headers: authHeader(bo.accessToken) },
+    );
+    expect(pay.status).toBe(200);
+    expect(pay.data.payment_status).toBe('Paid');
+    expect(pay.data.itil_status).toBe('Closed');
+
     // Test-suite hygiene: deactivates the registered item instead of
     // leaving it in the catalog forever (same reasoning as
     // inventory-catalog.spec.ts).

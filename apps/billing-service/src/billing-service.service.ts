@@ -83,9 +83,32 @@ export class BillingServiceService {
       throw new RpcException(`Supabase Items Error: ${itemsError.message}`);
     }
 
-    // FIX: Map the data in Node.js instead of relying on the database
+    // GAP FIX, 2026-12-01: this used to show "Item ID: <uuid> (3x)" as a
+    // deliberate placeholder (code's own prior comment: "Use ID as
+    // placeholder") instead of ever resolving the real item name -- same
+    // cross-schema name-resolution need as booking.service.ts's own
+    // resolveNames (reads core.users/qr_tracking.pets from a different
+    // service's schema), just a READ, not a join or a cross-schema write,
+    // which this codebase's architecture already does throughout. No
+    // chunking needed here (unlike resolveNames) -- scoped to one service
+    // request's own scanned items, never a page-sized list.
+    const itemIds = [...new Set(items.map((item: any) => item.item_id))];
+    const { data: inventoryRows, error: inventoryError } = itemIds.length
+      ? await client
+          .schema('inventory')
+          .from('inventory')
+          .select('item_id, name')
+          .in('item_id', itemIds)
+      : { data: [], error: null };
+    if (inventoryError) {
+      throw new RpcException(`Supabase Inventory Error: ${inventoryError.message}`);
+    }
+    const nameByItemId = new Map(
+      (inventoryRows || []).map((row: any) => [row.item_id, row.name]),
+    );
+
     const line_items = items.map((item: any) => ({
-      description: `Item ID: ${item.item_id} (${item.quantity}x)`, // Use ID as placeholder
+      description: `${nameByItemId.get(item.item_id) || `Item ID: ${item.item_id}`} (${item.quantity}x)`,
       amount: item.subtotal,
     }));
 

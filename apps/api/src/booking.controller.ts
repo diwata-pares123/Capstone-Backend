@@ -292,18 +292,30 @@ export class BookingGatewayController {
       'Fetch the front-desk calendar/list of bookings (staff only, paginated, page 1/20 by default). Business Owner/Front Desk/Manager see all bookings; Attendant/Groomer see only bookings assigned to them.',
   })
   @ApiQuery({ name: 'date', required: false, example: '2026-06-20' })
+  // GAP FIX, 2026-12-01: Client Bookings used to always fetch the entire
+  // table (7,700+ rows, 52 pages at page_size 150) regardless of its own
+  // date filter, which only ever applied client-side AFTER the full fetch
+  // -- confirmed live as the real cause of its ~81s load. from_date/to_date
+  // let a caller ask for just the range it actually needs (inclusive on
+  // both ends); independent of `date` above (exact match, used elsewhere),
+  // and both optional/additive -- no params still means unfiltered, so
+  // every existing caller is unaffected.
+  @ApiQuery({ name: 'from_date', required: false, example: '2026-06-20' })
+  @ApiQuery({ name: 'to_date', required: false, example: '2026-06-27' })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'page_size', required: false, example: 20 })
   @ApiResponse({ status: 200, type: GetBookingListResponseDto })
   getBookingList(
     @Request() req: any,
     @Query('date') date?: string,
+    @Query('from_date') fromDate?: string,
+    @Query('to_date') toDate?: string,
     @Query('page') page?: string,
     @Query('page_size') pageSize?: string,
   ) {
     return this.bookingClient.send(
       { cmd: 'get_booking_list' },
-      { token: req.user.access_token, date, page, pageSize },
+      { token: req.user.access_token, date, fromDate, toDate, page, pageSize },
     );
   }
 

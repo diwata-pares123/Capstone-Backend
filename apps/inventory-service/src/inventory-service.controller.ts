@@ -254,9 +254,22 @@ export class InventoryServiceController {
 
   @MessagePattern({ cmd: 'update_order_status' })
   async updateOrderStatus(
-    @Payload() data: { token: string; orderId: string; status: string },
+    @Payload()
+    data: {
+      token: string;
+      orderId: string;
+      status: string;
+      deliveryNotes?: string;
+    },
   ) {
     return this.inventoryService.updateOrderStatus(data);
+  }
+
+  @MessagePattern({ cmd: 'get_all_orders' })
+  async getAllOrders(
+    @Payload() data: { token: string; page?: string; pageSize?: string },
+  ) {
+    return this.inventoryService.getAllOrders(data);
   }
 
   @MessagePattern({ cmd: 'set_order_payment_status' })

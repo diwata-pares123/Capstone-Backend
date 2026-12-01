@@ -270,7 +270,7 @@ export class ShopGatewayController {
   @Roles(1, 2)
   @ApiBearerAuth()
   @ApiOperation({
-    summary: "Update an order's fulfillment status (staff only)",
+    summary: "Update an order's fulfillment status (staff only). Optionally attach/update a delivery_notes reference (e.g. courier name, tracking number) in the same call -- independent of status.",
   })
   @ApiResponse({ status: 200, type: UpdateOrderStatusResponseDto })
   updateOrderStatus(
@@ -280,7 +280,38 @@ export class ShopGatewayController {
   ) {
     return this.inventoryClient.send(
       { cmd: 'update_order_status' },
-      { token: req.user.access_token, orderId, status: body.status },
+      {
+        token: req.user.access_token,
+        orderId,
+        status: body.status,
+        deliveryNotes: body.delivery_notes,
+      },
+    );
+  }
+
+  // GAP FIX, 2026-12-01: GET /shop/orders above is Pet-Owner-only (their
+  // own order history) -- staff had PATCH .../status to update fulfillment
+  // but no way to ever actually see the list of orders needing it. 'all'
+  // is a literal, distinct-depth path segment from the plain 'orders'
+  // route above (2 segments vs 1), so this doesn't risk the wildcard-param
+  // registration-order gotcha documented elsewhere in this codebase.
+  @Get('orders/all')
+  @UseGuards(RolesGuard)
+  @Roles(1, 2, 5)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Fetch every customer order, across all owners (staff only, paginated, page 1/20 by default)',
+  })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'page_size', required: false, example: 20 })
+  getAllOrders(
+    @Request() req: any,
+    @Query('page') page?: string,
+    @Query('page_size') pageSize?: string,
+  ) {
+    return this.inventoryClient.send(
+      { cmd: 'get_all_orders' },
+      { token: req.user.access_token, page, pageSize },
     );
   }
 
