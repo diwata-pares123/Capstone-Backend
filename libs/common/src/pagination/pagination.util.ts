@@ -35,6 +35,33 @@ export function parsePagination(
   return { page: parsedPage, pageSize: parsedPageSize, from, to };
 }
 
+// GAP FIX: PostgREST throws "Requested range not satisfiable" (PGRST103)
+// instead of returning an empty result when `.range(from, to)`'s `from` is
+// past the last row the query's filters actually match — e.g. requesting
+// page 3 of a search that only has 1 page. Confirmed live via stress
+// testing: every .range(from, to) call in the codebase surfaced this as an
+// unhandled 500 instead of a normal empty page. Wrap the query promise in
+// this at the call site — surrounding code is untouched, since on the
+// error path this just hands back the same { data: [], count: 0 } shape
+// the existing `data || []` / `count || 0` fallbacks already expect.
+export function isRangeNotSatisfiableError(error: any): boolean {
+  if (!error) return false;
+  return (
+    error.code === 'PGRST103' ||
+    /requested range not satisfiable/i.test(error.message || '')
+  );
+}
+
+export async function rangeOrEmpty<
+  T extends { data: any; error: any; count?: number | null },
+>(queryPromise: PromiseLike<T>): Promise<T> {
+  const result = await queryPromise;
+  if (isRangeNotSatisfiableError(result.error)) {
+    return { ...result, data: [], error: null, count: 0 };
+  }
+  return result;
+}
+
 export function buildPaginatedResponse<T>(
   data: T[],
   page: number,

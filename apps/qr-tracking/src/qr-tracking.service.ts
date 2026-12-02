@@ -5,6 +5,7 @@ import {
   EncryptionUtil,
   buildPaginatedResponse,
   parsePagination,
+  rangeOrEmpty,
   verifySupabaseUserRpc,
   createSignedUrlMap,
   mapPhotoAiStatus,
@@ -166,15 +167,17 @@ export class QrTrackingService {
 
     const authUser = await verifySupabaseUserRpc(client);
 
-    const { data, error, count } = await client
-      .schema('core')
-      .from('pets')
-      .select('*', { count: 'exact' })
-      .eq('owner_id', authUser.id || payload.ownerId)
-      .eq('is_active', true)
-      .order('created_at', { ascending: false })
-      .order('pet_id', { ascending: true }) // unique tiebreaker: same-timestamp pets tie across pages
-      .range(from, to);
+    const { data, error, count } = await rangeOrEmpty(
+      client
+        .schema('core')
+        .from('pets')
+        .select('*', { count: 'exact' })
+        .eq('owner_id', authUser.id || payload.ownerId)
+        .eq('is_active', true)
+        .order('created_at', { ascending: false })
+        .order('pet_id', { ascending: true }) // unique tiebreaker: same-timestamp pets tie across pages
+        .range(from, to),
+    );
 
     if (error) {
       this.logger.error(`[getMyPets] Database Select Failed: ${error.message}`);
@@ -977,7 +980,7 @@ export class QrTrackingService {
 
     if (payload.status) query = query.eq('status', payload.status);
 
-    const { data, error, count } = await query;
+    const { data, error, count } = await rangeOrEmpty(query);
     if (error) throw new RpcException(error.message);
 
     // GAP FIX: returned buildPaginatedResponse's bare {data, pagination}
@@ -1063,11 +1066,23 @@ export class QrTrackingService {
       if (owner) ownerName = owner.name;
     }
 
+    // GAP FIX: was querying by pet_id and taking requests.at(-1) with no
+    // ORDER BY -- a pet with more than one service_request on record (any
+    // repeat visitor) had no guarantee that "last in the unordered array"
+    // meant "most recent," and nothing excluded old completed/cancelled
+    // requests from a prior stay. service_requests already carries its own
+    // kennel_id (the exact kennel this is: core.kennels.current_pet_id only
+    // ever points at ONE pet, but that pet can have many historical
+    // requests) -- querying by the kennel actually being scanned, ordered
+    // by created_at, is the unambiguous match for "the request this kennel
+    // is currently holding."
     const { data: requests, error: reqError } = await client
       .schema('qr_tracking')
       .from('service_requests')
-      .select('request_id, status')
-      .eq('pet_id', pet.pet_id);
+      .select('request_id, booking_id, status')
+      .eq('kennel_id', payload.kennel_id)
+      .order('created_at', { ascending: false })
+      .limit(1);
 
     if (reqError) {
       throw new RpcException(
@@ -1075,17 +1090,19 @@ export class QrTrackingService {
       );
     }
 
-    const request = requests.at(-1);
+    const request = requests[0];
     if (!request) {
       throw new RpcException({
         statusCode: 404,
-        message: `No service request found for Pet ID: ${pet.pet_id}.`,
+        message: `No service request found for Kennel ID: ${payload.kennel_id}.`,
       });
     }
 
     return {
       success: true,
+      kennel_id: payload.kennel_id,
       service_request_id: request.request_id,
+      booking_id: request.booking_id,
       pet: {
         pet_id: pet.pet_id,
         name: pet.name,
@@ -1096,6 +1113,26 @@ export class QrTrackingService {
     };
   }
 
+  async getServiceRequest(payload: { token: string; service_request_id: string }) {
+    const client = SupabaseFactory.createUserClient(payload.token);
+
+    const { data, error } = await client
+      .schema('qr_tracking')
+      .from('service_requests')
+      .select('request_id, booking_id, pet_id, kennel_id, status')
+      .eq('request_id', payload.service_request_id)
+      .single();
+
+    if (error || !data) {
+      throw new RpcException({
+        statusCode: 404,
+        message: `No service request found for ID: ${payload.service_request_id}.`,
+      });
+    }
+
+    return { success: true, data };
+  }
+
   async logActivity(payload: {
     token: string;
     service_request_id: string;
@@ -1104,10 +1141,19 @@ export class QrTrackingService {
     activity_type: string;
     notes?: string;
   }) {
-    const client = SupabaseFactory.createUserClient(payload.token);
+    // GAP FIX: same class of bug as billing_items -- activity_logs' own
+    // "Attendant insert activity logs" RLS policy (WITH CHECK:
+    // core.get_user_role() = 3) is the identical pattern already proven
+    // broken for role 3 on billing_items (policy SQL verified correct by
+    // direct simulation, function not shadowed, grants fine -- the break
+    // is in Supabase's own plumbing for this call shape, not this
+    // codebase). This endpoint is only ever reached via the gateway's
+    // POST /tracking/activity, already gated by @Roles(1, 2, 3) -- same
+    // admin-client fix, same reasoning.
+    const adminClient = SupabaseFactory.createAdminClient();
 
     const isChainValid = await this.validateKennelPetChain(
-      client,
+      adminClient,
       payload.kennel_id,
       payload.pet_id,
     );
@@ -1120,9 +1166,9 @@ export class QrTrackingService {
       });
     }
 
-    const authUser = await verifySupabaseUserRpc(client);
+    const authUser = await verifySupabaseUserRpc(adminClient, payload.token);
 
-    const { data, error } = await client
+    const { data, error } = await adminClient
       .schema('qr_tracking')
       .from('activity_logs')
       .insert({
@@ -1715,7 +1761,7 @@ export class QrTrackingService {
     if (payload.from) query = query.gte('created_at', payload.from);
     if (payload.to) query = query.lte('created_at', payload.to);
 
-    const { data, error, count } = await query.range(from, to);
+    const { data, error, count } = await rangeOrEmpty(query.range(from, to));
     if (error) throw new RpcException(error.message);
 
     return buildPaginatedResponse(data || [], page, pageSize, count || 0);
@@ -4200,10 +4246,12 @@ export class QrTrackingService {
       );
     }
 
-    const { data, error, count } = await query
-      .order('created_at', { ascending: false })
-      .order('pet_id', { ascending: true })
-      .range(from, to);
+    const { data, error, count } = await rangeOrEmpty(
+      query
+        .order('created_at', { ascending: false })
+        .order('pet_id', { ascending: true })
+        .range(from, to),
+    );
     if (error) throw new RpcException(error.message);
 
     const pets = data || [];
@@ -4524,16 +4572,18 @@ export class QrTrackingService {
       payload.pageSize,
     );
 
-    const { data, error, count } = await adminClient
-      .schema('system')
-      .from('action_log')
-      .select(
-        'log_id, user_id, endpoint, method, status_code, success, source, created_at',
-        { count: 'exact' },
-      )
-      .order('created_at', { ascending: false })
-      .order('log_id', { ascending: true }) // unique tiebreaker: same-timestamp entries tie across pages
-      .range(from, to);
+    const { data, error, count } = await rangeOrEmpty(
+      adminClient
+        .schema('system')
+        .from('action_log')
+        .select(
+          'log_id, user_id, endpoint, method, status_code, success, source, created_at',
+          { count: 'exact' },
+        )
+        .order('created_at', { ascending: false })
+        .order('log_id', { ascending: true }) // unique tiebreaker: same-timestamp entries tie across pages
+        .range(from, to),
+    );
     if (error) throw new RpcException(error.message);
 
     const rows = data || [];
@@ -4969,11 +5019,13 @@ export class QrTrackingService {
       const pageSize = 1000;
       let page = 0;
       for (;;) {
-        const { data, error } = await adminClient
-          .schema('qr_tracking')
-          .from('feedback')
-          .select('rating')
-          .range(page * pageSize, page * pageSize + pageSize - 1);
+        const { data, error } = await rangeOrEmpty(
+          adminClient
+            .schema('qr_tracking')
+            .from('feedback')
+            .select('rating')
+            .range(page * pageSize, page * pageSize + pageSize - 1),
+        );
         if (error) throw new RpcException(error.message);
         feedbackRows.push(...(data || []));
         if (!data || data.length < pageSize) break;

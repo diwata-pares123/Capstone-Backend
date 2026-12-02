@@ -163,6 +163,11 @@ export class BookingController {
     return this.bookingService.getBookingFieldsForRoutine(data);
   }
 
+  @MessagePattern({ cmd: 'get_booking_service_type' })
+  async handleGetBookingServiceType(@Payload() data: { bookingId: string }) {
+    return this.bookingService.getBookingServiceType(data);
+  }
+
   @MessagePattern({ cmd: 'confirm_booking' })
   async handleConfirmBooking(
     @Payload() data: { token: string; bookingId: string },

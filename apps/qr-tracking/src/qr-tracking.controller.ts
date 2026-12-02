@@ -156,6 +156,17 @@ export class QrTrackingController {
     return this.qrTrackingService.scanKennel(data);
   }
 
+  // GAP FIX: the gateway needs a service_request's booking_id to resolve
+  // the booking's service_type_id for the essential-vs-add-on POS scan
+  // check (inventory/booking own those pieces, not qr_tracking -- no
+  // microservice-to-microservice calls, so the gateway fetches this first).
+  @MessagePattern({ cmd: 'get_service_request' })
+  async getServiceRequest(
+    @Payload() data: { token: string; service_request_id: string },
+  ) {
+    return this.qrTrackingService.getServiceRequest(data);
+  }
+
   @MessagePattern({ cmd: 'log_activity' })
   async logActivity(@Payload() data: any) {
     return this.qrTrackingService.logActivity(data);

@@ -144,6 +144,19 @@ export class InventoryServiceController {
     return this.inventoryService.deductInventory(data);
   }
 
+  // GAP FIX: POS scan essential-vs-add-on check -- is this barcode's item
+  // mapped as "essential" (already included in the price) for the
+  // booking's service type, and if so, how many free uses does that allow
+  // per booking? Pure lookup against inventory's own service_type_supplies;
+  // the gateway resolves service_type_id first (booking-service's own
+  // schema, not this one) since no microservice-to-microservice calls.
+  @MessagePattern({ cmd: 'check_essential_supply' })
+  async checkEssentialSupply(
+    @Payload() data: { token: string; service_type_id: number; item_id: string },
+  ) {
+    return this.inventoryService.checkEssentialSupply(data);
+  }
+
   @MessagePattern({ cmd: 'get_deduction_report' })
   async getDeductionReport(
     @Payload() data: { month: string; year: string; token: string },

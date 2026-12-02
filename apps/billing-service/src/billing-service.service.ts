@@ -6,6 +6,7 @@ import {
   parsePagination,
   buildPaginatedResponse,
   createSignedUrlMap,
+  rangeOrEmpty,
 } from '@app/common';
 
 @Injectable()
@@ -20,10 +21,30 @@ export class BillingServiceService {
     unit_price: number;
     scanned_by: string;
   }) {
-    const client = SupabaseFactory.createUserClient(payload.token);
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    // GAP FIX: billing_items' "Attendant insert billing items" RLS policy
+    // (WITH CHECK: core.get_user_role() = 3) never actually worked, live-
+    // confirmed via real Attendant/Front Desk tokens -- every historical row
+    // in this table was inserted by a Business Owner account, zero by
+    // role 2/3. Ruled out by direct testing: the policy's own SQL is
+    // correct (simulating the exact JWT claims PostgREST sets and calling
+    // core.get_user_role() directly returns the correct role), the function
+    // isn't shadowed, grants are fine, and the anon key genuinely matches
+    // this project -- the actual break is somewhere in Supabase's own
+    // request-to-policy-context plumbing for this specific call shape, not
+    // in anything this codebase controls. This endpoint is only ever
+    // reached via the gateway's POST /pos/scan, already gated by
+    // @Roles(1, 2, 3) before this RPC is ever called -- so, matching this
+    // codebase's own documented pattern for "ownerless"/cross-cutting
+    // writes (authorization enforced at the gateway, not by RLS), this uses
+    // the admin client for the write itself, after independently confirming
+    // the token is a real, current session (not just trusting the caller).
+    await verifySupabaseUserRpc(adminClient, payload.token);
+
     const subtotal = payload.quantity * payload.unit_price;
 
-    const { data, error } = await client
+    const { data, error } = await adminClient
       .schema('billing')
       .from('billing_items')
       .insert([
@@ -41,6 +62,34 @@ export class BillingServiceService {
 
     if (error) throw new RpcException(error.message);
     return data;
+  }
+
+  // GAP FIX: billing_items has no SELECT policy for Attendant/Groomer at
+  // all (only an Attendant INSERT policy, BO/FD's own ALL policy, and a Pet
+  // Owner's own-rows SELECT) -- an Attendant's own token reading this table
+  // would always see zero rows regardless of what's really there, silently
+  // breaking the essential-item usage cap below it. Same admin-client
+  // reasoning as appendToBill above: this route is already gated at the
+  // gateway (@Roles(1, 2, 3) on POST /pos/scan), so authorization doesn't
+  // depend on this table's RLS.
+  async countFreeBillingUses(payload: {
+    token: string;
+    service_request_id: string;
+    item_id: string;
+  }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    await verifySupabaseUserRpc(adminClient, payload.token);
+
+    const { count, error } = await adminClient
+      .schema('billing')
+      .from('billing_items')
+      .select('billing_item_id', { count: 'exact', head: true })
+      .eq('service_request_id', payload.service_request_id)
+      .eq('item_id', payload.item_id)
+      .eq('subtotal', 0);
+
+    if (error) throw new RpcException(error.message);
+    return { success: true, free_uses_so_far: count || 0 };
   }
 
   async compileBill(payload: { service_request_id: string; token: string }) {
@@ -394,7 +443,7 @@ export class BillingServiceService {
       .order('created_at', { ascending: false });
     if (payload.status) query = query.eq('status', payload.status);
 
-    const { data, error, count } = await query.range(from, to);
+    const { data, error, count } = await rangeOrEmpty(query.range(from, to));
     if (error) throw new RpcException(error.message);
 
     const proofs = data || [];

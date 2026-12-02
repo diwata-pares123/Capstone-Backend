@@ -12,6 +12,16 @@ export class BillingServiceController {
     return this.billingService.appendToBill(data);
   }
 
+  // GAP FIX: POS scan essential-vs-add-on cap check -- counts this
+  // booking's existing free (subtotal = 0) uses of a mapped-essential item,
+  // compared against its uses_per_item allowance, decided by the gateway.
+  @MessagePattern({ cmd: 'count_free_billing_uses' })
+  async countFreeBillingUses(
+    @Payload() data: { token: string; service_request_id: string; item_id: string },
+  ) {
+    return this.billingService.countFreeBillingUses(data);
+  }
+
   // Fulfills GET /api/billing/:service_request_id (Compile Final Bill)
   @MessagePattern({ cmd: 'compile_bill' })
   async compileBill(

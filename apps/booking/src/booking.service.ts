@@ -6,6 +6,7 @@ import {
   parsePagination,
   verifySupabaseUserRpc,
   createSignedUrlMap,
+  rangeOrEmpty,
 } from '@app/common';
 import {
   computeBookingPrice,
@@ -723,9 +724,9 @@ export class BookingService {
       .from('waivers')
       .select('*', { count: 'exact' });
     if (payload.status) query = query.eq('status', payload.status);
-    const { data, error, count } = await query
-      .order('created_at', { ascending: false })
-      .range(from, to);
+    const { data, error, count } = await rangeOrEmpty(
+      query.order('created_at', { ascending: false }).range(from, to),
+    );
     if (error) throw new RpcException(error.message);
 
     const signedUrlByPath = await createSignedUrlMap(
@@ -1570,7 +1571,7 @@ export class BookingService {
       .order('booking_id', { ascending: true })
       .range(from, to);
 
-    const { data, error, count } = await query;
+    const { data, error, count } = await rangeOrEmpty(query);
     if (error) throw new RpcException(error.message);
 
     const enriched = await this.resolveNames(client, data || [], {
@@ -1614,9 +1615,11 @@ export class BookingService {
     const rows: any[] = [];
     let page = 0;
     for (;;) {
-      const { data, error } = await makeQuery().range(
-        page * pageSize,
-        page * pageSize + pageSize - 1,
+      const { data, error } = await rangeOrEmpty(
+        makeQuery().range(
+          page * pageSize,
+          page * pageSize + pageSize - 1,
+        ),
       );
       if (error) throw new RpcException(error.message);
       rows.push(...(data || []));
@@ -1823,6 +1826,7 @@ export class BookingService {
       success: true,
       data: rows.map((b: any) => ({
         booking_id: b.booking_id,
+        service_type_id: b.service_type_id,
         service_type:
           BookingService.SERVICE_TYPE_NAMES[b.service_type_id] ||
           String(b.service_type_id),
@@ -1833,6 +1837,32 @@ export class BookingService {
         assigned_staff_id: b.assigned_staff_id,
       })),
     };
+  }
+
+  // GAP FIX: a deliberately separate, narrower lookup from
+  // getBookingFieldsForRoutine above -- that one correctly uses the
+  // caller's own token because ScheduleView's routine feature means "show
+  // ME my own assigned bookings" (bookings.bookings' RLS restricts
+  // Attendant SELECT to assigned_staff_id = auth.uid(), by design). The POS
+  // scan's essential-vs-add-on check is a different access pattern: ANY
+  // scanning staff member (not just the one assigned to this booking)
+  // needs to know the service type to price a scan correctly -- confirmed
+  // live, a real Attendant token scanning a booking they weren't assigned
+  // to got zero rows back from the assignment-scoped query, silently
+  // skipping the essential check. This is a system-internal pricing lookup
+  // gated by the gateway's own @Roles(1, 2, 3) on POST /pos/scan, not a
+  // staff-visibility feature, so it uses the admin client.
+  async getBookingServiceType(payload: { bookingId: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('booking')
+      .from('bookings')
+      .select('service_type_id')
+      .eq('booking_id', payload.bookingId)
+      .maybeSingle();
+
+    if (error) throw new RpcException(error.message);
+    return { success: true, service_type_id: data?.service_type_id ?? null };
   }
 
   // GAP FIX: Pet Owner's own bookings (getBookingList above is staff-only,
@@ -1930,25 +1960,29 @@ export class BookingService {
 
     if (to < (upcomingCount || 0)) {
       // Page lands entirely within "upcoming".
-      const { data, error } = await upcomingQuery().range(from, to);
+      const { data, error } = await rangeOrEmpty(
+        upcomingQuery().range(from, to),
+      );
       if (error) throw new RpcException(error.message);
       rows = data || [];
     } else if (from >= (upcomingCount || 0)) {
       // Page lands entirely within "past".
       const pastFrom = from - (upcomingCount || 0);
       const pastTo = to - (upcomingCount || 0);
-      const { data, error } = await pastQuery().range(pastFrom, pastTo);
+      const { data, error } = await rangeOrEmpty(
+        pastQuery().range(pastFrom, pastTo),
+      );
       if (error) throw new RpcException(error.message);
       rows = data || [];
     } else {
       // Page straddles the upcoming/past boundary — take the tail of
       // upcoming and the head of past.
-      const { data: upcomingTail, error: upcomingErr } =
-        await upcomingQuery().range(from, (upcomingCount || 0) - 1);
+      const { data: upcomingTail, error: upcomingErr } = await rangeOrEmpty(
+        upcomingQuery().range(from, (upcomingCount || 0) - 1),
+      );
       if (upcomingErr) throw new RpcException(upcomingErr.message);
-      const { data: pastHead, error: pastErr } = await pastQuery().range(
-        0,
-        to - (upcomingCount || 0),
+      const { data: pastHead, error: pastErr } = await rangeOrEmpty(
+        pastQuery().range(0, to - (upcomingCount || 0)),
       );
       if (pastErr) throw new RpcException(pastErr.message);
       rows = [...(upcomingTail || []), ...(pastHead || [])];

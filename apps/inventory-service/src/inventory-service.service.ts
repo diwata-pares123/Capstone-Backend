@@ -4,6 +4,7 @@ import {
   SupabaseFactory,
   buildPaginatedResponse,
   parsePagination,
+  rangeOrEmpty,
   verifySupabaseUserRpc,
   verifyUserPassword,
 } from '@app/common';
@@ -18,13 +19,15 @@ export class InventoryServiceService {
     const client = SupabaseFactory.createUserClient(token);
     const { page: p, pageSize: ps, from, to } = parsePagination(page, pageSize);
 
-    const { data, error, count } = await client
-      .schema('inventory')
-      .from('inventory')
-      .select('*', { count: 'exact' })
-      .order('name', { ascending: true })
-      .order('item_id', { ascending: true }) // unique tiebreaker: duplicate names would tie across pages
-      .range(from, to);
+    const { data, error, count } = await rangeOrEmpty(
+      client
+        .schema('inventory')
+        .from('inventory')
+        .select('*', { count: 'exact' })
+        .order('name', { ascending: true })
+        .order('item_id', { ascending: true }) // unique tiebreaker: duplicate names would tie across pages
+        .range(from, to),
+    );
 
     if (error) throw new RpcException(error.message);
     const items = data || [];
@@ -111,11 +114,13 @@ export class InventoryServiceService {
       const pageSize = 1000;
       let page = 0;
       for (;;) {
-        const { data, error } = await adminClient
-          .schema('inventory')
-          .from('inventory')
-          .select('item_id, stock_quantity, low_stock_threshold')
-          .range(page * pageSize, page * pageSize + pageSize - 1);
+        const { data, error } = await rangeOrEmpty(
+          adminClient
+            .schema('inventory')
+            .from('inventory')
+            .select('item_id, stock_quantity, low_stock_threshold')
+            .range(page * pageSize, page * pageSize + pageSize - 1),
+        );
         if (error) throw new RpcException(error.message);
         items.push(...(data || []));
         if (!data || data.length < pageSize) break;
@@ -703,6 +708,45 @@ export class InventoryServiceService {
     };
   }
 
+  // GAP FIX: same reasoning as checkServiceSupplyCapacity (booking.service.ts)
+  // -- service_type_supplies' RLS restricts SELECT to Business Owners only,
+  // so an Attendant/Groomer's own token (the real caller for a POS scan)
+  // would see zero rows. This is a system-internal lookup (is this barcode
+  // part of the service's included supplies, not a user-privileged read),
+  // so it uses the admin client, same as the existing capacity check.
+  //
+  // GAP FIX: confirmed live, real duplicate (service_type_id, item_id) rows
+  // already exist in this table (same mapping inserted more than once,
+  // pre-existing test-data seeding, not caused by this change) -- .single()/
+  // .maybeSingle() would throw "multiple rows returned" on exactly the data
+  // this check needs to run against. .limit(1) is deliberately defensive
+  // here instead of trusting uniqueness this table doesn't actually have;
+  // deduplicating the table itself is a separate, real cleanup task.
+  async checkEssentialSupply(payload: {
+    token: string;
+    service_type_id: number;
+    item_id: string;
+  }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+
+    const { data, error } = await adminClient
+      .schema('inventory')
+      .from('service_type_supplies')
+      .select('uses_per_item')
+      .eq('service_type_id', payload.service_type_id)
+      .eq('item_id', payload.item_id)
+      .limit(1);
+
+    if (error) throw new RpcException(error.message);
+    const match = data?.[0];
+
+    return {
+      success: true,
+      is_essential: !!match,
+      uses_per_item: match?.uses_per_item ?? null,
+    };
+  }
+
   // =====================================
   // GAP FIX: deduction_report is a database VIEW (confirmed via pg_views)
   // that pre-aggregates billing.billing_items by month, already joined
@@ -770,10 +814,12 @@ export class InventoryServiceService {
     if (filters.minPrice) query = query.gte('price', Number(filters.minPrice));
     if (filters.maxPrice) query = query.lte('price', Number(filters.maxPrice));
 
-    const { data, error, count } = await query
-      .order('name', { ascending: true })
-      .order('item_id', { ascending: true }) // unique tiebreaker: duplicate names would tie across pages
-      .range(from, to);
+    const { data, error, count } = await rangeOrEmpty(
+      query
+        .order('name', { ascending: true })
+        .order('item_id', { ascending: true }) // unique tiebreaker: duplicate names would tie across pages
+        .range(from, to),
+    );
 
     if (error) throw new RpcException(error.message);
     return {
@@ -1182,14 +1228,16 @@ export class InventoryServiceService {
       data: orders,
       error,
       count,
-    } = await client
-      .schema('inventory')
-      .from('orders')
-      .select('*', { count: 'exact' })
-      .eq('user_id', payload.ownerId)
-      .order('created_at', { ascending: false })
-      .order('order_id', { ascending: true }) // unique tiebreaker: same-timestamp orders tie across pages
-      .range(from, to);
+    } = await rangeOrEmpty(
+      client
+        .schema('inventory')
+        .from('orders')
+        .select('*', { count: 'exact' })
+        .eq('user_id', payload.ownerId)
+        .order('created_at', { ascending: false })
+        .order('order_id', { ascending: true }) // unique tiebreaker: same-timestamp orders tie across pages
+        .range(from, to),
+    );
 
     if (error) throw new RpcException(error.message);
     if (!orders || orders.length === 0)
@@ -1315,13 +1363,15 @@ export class InventoryServiceService {
       data: orders,
       error,
       count,
-    } = await client
-      .schema('inventory')
-      .from('orders')
-      .select('*', { count: 'exact' })
-      .order('created_at', { ascending: false })
-      .order('order_id', { ascending: true })
-      .range(from, to);
+    } = await rangeOrEmpty(
+      client
+        .schema('inventory')
+        .from('orders')
+        .select('*', { count: 'exact' })
+        .order('created_at', { ascending: false })
+        .order('order_id', { ascending: true })
+        .range(from, to),
+    );
 
     if (error) throw new RpcException(error.message);
     if (!orders || orders.length === 0)
@@ -1963,12 +2013,14 @@ export class InventoryServiceService {
     const PAGE = 1000;
     const rows: any[] = [];
     for (let from = 0; ; from += PAGE) {
-      const { data, error } = await client
-        .schema('inventory')
-        .from('orders')
-        .select(select)
-        .order('order_id', { ascending: true })
-        .range(from, from + PAGE - 1);
+      const { data, error } = await rangeOrEmpty(
+        client
+          .schema('inventory')
+          .from('orders')
+          .select(select)
+          .order('order_id', { ascending: true })
+          .range(from, from + PAGE - 1),
+      );
       if (error) throw new RpcException(error.message);
       if (!data || data.length === 0) break;
       rows.push(...data);
