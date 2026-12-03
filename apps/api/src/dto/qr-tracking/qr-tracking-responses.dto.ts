@@ -175,12 +175,16 @@ export class ScanKennelPetDto {
 
 export class ScanKennelResponseDto {
   @ApiProperty() success!: boolean;
-  // Only present on a successful scan — an empty/unregistered kennel or
-  // missing pet returns { success: false, message } with none of these.
+  // Only present on a successful scan — an unregistered/vacant kennel or
+  // missing pet returns { success: false, reason, message } with none of these.
   @ApiPropertyOptional() service_request_id?: string;
   @ApiPropertyOptional({ type: ScanKennelPetDto }) pet?: ScanKennelPetDto;
   @ApiPropertyOptional() current_status?: string;
   @ApiPropertyOptional() message?: string;
+  // 'not_found' (this QR doesn't match any kennel) vs 'not_occupied' (a
+  // real kennel with no pet checked in right now) -- lets the frontend
+  // show a routine "nothing here" state differently from a real error.
+  @ApiPropertyOptional({ enum: ['not_found', 'not_occupied'] }) reason?: string;
 }
 
 export class LogActivityResponseDto {

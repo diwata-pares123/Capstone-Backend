@@ -1037,10 +1037,24 @@ export class QrTrackingService {
       .eq('kennel_id', payload.kennel_id)
       .single();
 
-    if (kennelError || !kennel?.current_pet_id) {
+    // GAP FIX: "doesn't exist" and "exists but no pet checked in" were one
+    // message ("empty or unregistered"), which reads as an error even for a
+    // perfectly normal, expected state -- most kennels are vacant most of
+    // the time. Split them so the frontend can tell a real problem (QR
+    // doesn't match any kennel) from routine information (this kennel just
+    // isn't occupied right now) and render each differently.
+    if (kennelError || !kennel) {
       return {
         success: false,
-        message: 'Invalid scan: Kennel is empty or unregistered.',
+        reason: 'not_found',
+        message: 'Invalid scan: this QR code is not a registered kennel.',
+      };
+    }
+    if (!kennel.current_pet_id) {
+      return {
+        success: false,
+        reason: 'not_occupied',
+        message: 'This kennel is not occupied -- no pet or booking is tied to it right now.',
       };
     }
 
