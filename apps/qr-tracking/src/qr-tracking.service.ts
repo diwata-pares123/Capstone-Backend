@@ -1244,66 +1244,122 @@ export class QrTrackingService {
     };
   }
 
+  // GAP FIX: the Pet Owner's "Track [pet]" page used to pair this real feed
+  // with a second, fully hardcoded "activity this week" day-by-day card
+  // (fictional staff names, stock photos, fixed PAW-40x service IDs) that
+  // rendered regardless of what this endpoint actually returned. Reshaping
+  // the response into real per-stay groups (one per service_request, i.e.
+  // one per actual checked-in visit) lets the frontend build that same
+  // day-by-day view from genuine data instead. Also restores `notes` --
+  // the old flat `activity_feed` silently dropped it even though the
+  // frontend was already reading `item.notes` on every entry.
   async getActivityFeed(payload: { token: string; pet_id: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
-    const { data: requests } = await client
+    const { data: requests, error: requestsError } = await client
       .schema('qr_tracking')
       .from('service_requests')
-      .select('status')
-      .eq('pet_id', payload.pet_id);
+      .select(
+        'request_id, booking_id, kennel_id, status, check_in_timestamp, check_out_timestamp',
+      )
+      .eq('pet_id', payload.pet_id)
+      .not('check_in_timestamp', 'is', null)
+      .order('check_in_timestamp', { ascending: false });
+    if (requestsError) throw new RpcException(requestsError.message);
 
-    const request = requests?.[requests.length - 1];
-
-    const { data: logs, error } = await client
+    const { data: logs, error: logsError } = await client
       .schema('qr_tracking')
       .from('activity_logs')
       .select('*')
       .eq('pet_id', payload.pet_id);
+    if (logsError) throw new RpcException(logsError.message);
 
-    if (error) throw new RpcException(error.message);
-
-    const sortedLogs = (logs || []).sort((a: any, b: any) => {
-      const timeA = new Date(
-        a.created_at || a.inserted_at || a.timestamp || 0,
-      ).getTime();
-      const timeB = new Date(
-        b.created_at || b.inserted_at || b.timestamp || 0,
-      ).getTime();
-      return timeB - timeA;
-    });
-
-    const loggerIds = [
-      ...new Set(sortedLogs.map((l: any) => l.logged_by).filter(Boolean)),
+    const kennelIds = [
+      ...new Set((requests || []).map((r: any) => r.kennel_id).filter(Boolean)),
     ];
-    let userMap = new Map();
+    const bookingIds = [
+      ...new Set((requests || []).map((r: any) => r.booking_id).filter(Boolean)),
+    ];
+    const loggerIds = [
+      ...new Set((logs || []).map((l: any) => l.logged_by).filter(Boolean)),
+    ];
 
-    if (loggerIds.length > 0) {
-      const { data: users } = await client
-        .schema('core')
-        .from('users')
-        .select('user_id, name')
-        .in('user_id', loggerIds);
+    const [kennelsRes, bookingsRes, usersRes] = await Promise.all([
+      kennelIds.length
+        ? client
+            .schema('core')
+            .from('kennels')
+            .select('kennel_id, kennel_number')
+            .in('kennel_id', kennelIds)
+        : Promise.resolve({ data: [] }),
+      bookingIds.length
+        ? client
+            .schema('booking')
+            .from('bookings')
+            .select('booking_id, service_type_id')
+            .in('booking_id', bookingIds)
+        : Promise.resolve({ data: [] }),
+      loggerIds.length
+        ? client
+            .schema('core')
+            .from('users')
+            .select('user_id, name')
+            .in('user_id', loggerIds)
+        : Promise.resolve({ data: [] }),
+    ]);
 
-      userMap = new Map((users || []).map((u: any) => [u.user_id, u.name]));
+    const kennelNumberMap = new Map(
+      (kennelsRes.data || []).map((k: any) => [k.kennel_id, k.kennel_number]),
+    );
+    const bookingMap = new Map(
+      (bookingsRes.data || []).map((b: any) => [b.booking_id, b]),
+    );
+    const userMap = new Map(
+      (usersRes.data || []).map((u: any) => [u.user_id, u.name]),
+    );
+
+    const logsByRequest = new Map<string, any[]>();
+    for (const log of logs || []) {
+      const key = log.service_request_id;
+      if (!logsByRequest.has(key)) logsByRequest.set(key, []);
+      logsByRequest.get(key)!.push(log);
     }
 
-    const formattedFeed = sortedLogs.map((log: any) => ({
-      log_id: log.log_id,
-      activity_type: log.activity_type,
-      timestamp:
-        log.created_at ||
-        log.inserted_at ||
-        log.timestamp ||
-        new Date().toISOString(),
-      logged_by_name: userMap.get(log.logged_by) || 'Staff Member',
-    }));
+    const stays = (requests || []).map((r: any) => {
+      const booking = bookingMap.get(r.booking_id);
+      const activities = (logsByRequest.get(r.request_id) || [])
+        .slice()
+        .sort(
+          (a: any, b: any) =>
+            new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
+        )
+        .map((log: any) => ({
+          log_id: log.log_id,
+          activity_type: log.activity_type,
+          notes: log.notes || '',
+          timestamp: log.timestamp,
+          logged_by_name: userMap.get(log.logged_by) || 'Staff Member',
+        }));
+      return {
+        service_request_id: r.request_id,
+        booking_id: r.booking_id,
+        service_type: booking
+          ? QrTrackingService.SERVICE_TYPE_NAMES[booking.service_type_id] ||
+            String(booking.service_type_id)
+          : null,
+        kennel_number: kennelNumberMap.get(r.kennel_id) ?? null,
+        status: r.status,
+        check_in_timestamp: r.check_in_timestamp,
+        check_out_timestamp: r.check_out_timestamp,
+        activities,
+      };
+    });
 
     return {
       success: true,
       pet_id: payload.pet_id,
-      current_status: request?.status || 'Unknown',
-      activity_feed: formattedFeed,
+      current_status: stays[0]?.status || 'Unknown',
+      stays,
     };
   }
 

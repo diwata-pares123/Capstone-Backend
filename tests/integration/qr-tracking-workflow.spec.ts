@@ -103,8 +103,12 @@ describe('QR Tracking — full check-in and activity workflow', () => {
       headers: authHeader(po.accessToken),
     });
     expect(feed.status).toBe(200);
+    const stay = feed.data.stays.find(
+      (s: any) => s.service_request_id === serviceRequestId,
+    );
+    expect(stay).toBeDefined();
     expect(
-      feed.data.activity_feed.some(
+      stay.activities.some(
         (a: any) => a.log_id === logActivity.data.log_id,
       ),
     ).toBe(true);

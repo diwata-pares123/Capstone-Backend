@@ -205,16 +205,38 @@ export class UpdateStatusResponseDto {
 export class ActivityFeedItemDto {
   @ApiProperty() log_id!: string;
   @ApiProperty() activity_type!: string;
+  @ApiProperty() notes!: string;
   @ApiProperty() timestamp!: string;
   @ApiProperty() logged_by_name!: string;
+}
+
+// One real checked-in visit (= one service_request), with its own logged
+// activities -- replaces the old flat activity_feed so the frontend can
+// build a genuine per-stay, day-by-day view instead of a hardcoded one.
+export class ActivityFeedStayDto {
+  @ApiProperty() service_request_id!: string;
+  @ApiProperty() booking_id!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) service_type?:
+    | string
+    | null;
+  @ApiPropertyOptional({ type: Number, nullable: true }) kennel_number?:
+    | number
+    | null;
+  @ApiProperty() status!: string;
+  @ApiProperty() check_in_timestamp!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) check_out_timestamp?:
+    | string
+    | null;
+  @ApiProperty({ type: [ActivityFeedItemDto] })
+  activities!: ActivityFeedItemDto[];
 }
 
 export class GetActivityFeedResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() pet_id!: string;
   @ApiProperty() current_status!: string;
-  @ApiProperty({ type: [ActivityFeedItemDto] })
-  activity_feed!: ActivityFeedItemDto[];
+  @ApiProperty({ type: [ActivityFeedStayDto] })
+  stays!: ActivityFeedStayDto[];
 }
 
 export class LiveUpdateRecordDto {
