@@ -161,6 +161,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY=${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
           AES_ENCRYPTION_KEY=${{ secrets.AES_ENCRYPTION_KEY }}
+          RESEND_API_KEY=${{ secrets.RESEND_API_KEY }}
           GITHUB_TOKEN=${{ secrets.NPM_GITHUB_TOKEN }}
           QR_SERVICE_HOST=service_qr_tracking
           BOOKING_SERVICE_HOST=service_booking
