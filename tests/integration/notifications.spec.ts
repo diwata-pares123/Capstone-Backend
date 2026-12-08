@@ -252,4 +252,72 @@ describe('Notifications — real backend events', () => {
     expect(mgrFound).toBeTruthy();
     expect(boFound).toBeTruthy();
   });
+
+  // GAP FIX: uploading a style reference (ServiceBookingPage.jsx) never
+  // reached the groomer at all before -- "new booking"/"new assignment"
+  // already notified this same way; this locks in the third of the three
+  // notification types. createTestAccount doesn't set specialization, so
+  // this uses the real staff-creation endpoint directly to get a real
+  // 'pet_groomer' audience (not 'pet_attendant').
+  it('uploading a style reference notifies groomers (not attendants)', async () => {
+    const email = `it-notif-stylegroomer-${Date.now()}@mailinator.com`;
+    const password = 'TestPass123!';
+    const createRes = await api.post(
+      '/auth/accounts',
+      { email, password, name: 'Integration Test style-groomer', role_id: ROLE.ATTENDANT, specialization: 'groomer' },
+      { headers: authHeader(bo.accessToken) },
+    );
+    expect(createRes.status).toBe(201);
+    const loginRes = await api.post('/auth/login', { email, password });
+    const groomerToken = loginRes.data?.data?.access_token;
+    const groomerUserId = loginRes.data?.data?.user?.user_id;
+    expect(groomerToken).toBeTruthy();
+
+    const petId = await createTestPet(po.accessToken);
+    const slot = uniqueBookingSlot();
+    const submit = await api.post(
+      '/booking/submit',
+      {
+        pet_id: petId,
+        service_type: 'grooming',
+        booking_date: slot.date,
+        time_slot: slot.time,
+        size: 'Dog Medium (7.01kg - 12kg)',
+        type_option: 'Full Grooming',
+      },
+      { headers: authHeader(po.accessToken) },
+    );
+    const bookingId = submit.data.booking_id;
+
+    const styleRes = await api.post(
+      '/booking/style-reference',
+      { booking_id: bookingId, pet_id: petId, notes: 'Integration test style note.' },
+      { headers: authHeader(po.accessToken) },
+    );
+    expect(styleRes.status).toBe(201);
+
+    const groomerFound = await waitForNotification(
+      groomerToken,
+      'Style reference uploaded',
+      bookingId,
+    );
+    expect(groomerFound).toBeTruthy();
+
+    // The shared attendant account (specialization unset -> 'pet_attendant')
+    // should NOT see a groomer-audience notification.
+    const attendantFound = await waitForNotification(
+      groomer.accessToken,
+      'Style reference uploaded',
+      bookingId,
+      2,
+      150,
+    );
+    expect(attendantFound).toBeFalsy();
+
+    await api.patch(
+      `/auth/accounts/${groomerUserId}/deactivate`,
+      {},
+      { headers: authHeader(bo.accessToken) },
+    );
+  });
 });

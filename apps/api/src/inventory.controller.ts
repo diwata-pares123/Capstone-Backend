@@ -128,8 +128,11 @@ export class InventoryGatewayController {
 
   // GAP FIX: previously there was no way to edit a product after creation
   // (image_urls, is_new, is_sale, sale_price, type, price, etc.)
+  // GAP FIX: this was @Roles(1) only — Manager couldn't edit a product at
+  // all, unlike registerProduct/restockItem right above and below it,
+  // which both already include Manager. Widened to match.
   @Patch(':item_id')
-  @Roles(1)
+  @Roles(1, 5) // Business Owner, Manager
   @ApiOperation({ summary: 'Update an existing product (partial update)' })
   @ApiResponse({ status: 200, type: UpdateProductResponseDto })
   async updateProduct(
@@ -344,7 +347,7 @@ export class InventoryGatewayController {
   }
 
   @Get('low-stock')
-  @Roles(1, 2)
+  @Roles(1, 2, 5) // Business Owner, Front Desk, Manager — matches every other inventory-read/write route's role set (e.g. clearDeliverySlip above); Manager was missing here only.
   @ApiOperation({ summary: 'Fetch real-time low-stock alerts' })
   @ApiResponse({ status: 200, type: GetLowStockResponseDto })
   async getLowStockAlerts(@Request() req: any) {

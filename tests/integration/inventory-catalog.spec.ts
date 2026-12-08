@@ -54,7 +54,7 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
     createdItemIds.push(itemId);
     const res = await api.patch(
       `/inventory/${itemId}`,
-      { is_sale: true, sale_price: 5 },
+      { is_sale: true, sale_price: 5, confirm_password: bo.password },
       { headers: authHeader(bo.accessToken) },
     );
     expect(res.status).toBe(200);
@@ -68,6 +68,63 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
     expect(item.sale_price).toBe(5);
     // GAP FIX: same page_size: 10000 full-catalog-fetch timeout risk as the
     // test above -- see its own comment.
+  }, 90000);
+
+  // GAP FIX: barcode edits never actually saved -- the DTO's public field
+  // names (item_name/category/reorder_level/barcode) didn't match the real
+  // columns (name/type/low_stock_threshold/barcode_id), so Postgres
+  // rejected the UPDATE outright whenever one of those four was touched.
+  // Also locks in: this endpoint now requires confirm_password (previously
+  // didn't check it at all, unlike every sibling inventory mutation), and
+  // Manager (role_id 5) can now call it (previously @Roles(1) only).
+  it('PATCH /inventory/:item_id updates name/category/reorder_level/barcode (previously rejected by Postgres)', async () => {
+    const itemId = await registerTestItem(bo, 5);
+    createdItemIds.push(itemId);
+    const newBarcode = `it-updated-${Date.now()}`;
+    const res = await api.patch(
+      `/inventory/${itemId}`,
+      {
+        item_name: 'Updated Test Item',
+        category: 'equipment',
+        reorder_level: 7,
+        barcode: newBarcode,
+        confirm_password: bo.password,
+      },
+      { headers: authHeader(bo.accessToken) },
+    );
+    expect(res.status).toBe(200);
+
+    const catalog = await api.get('/inventory', {
+      params: { page_size: 10000 },
+      headers: authHeader(bo.accessToken),
+    });
+    const item = catalog.data.data.find((i: any) => i.item_id === itemId);
+    expect(item.name).toBe('Updated Test Item');
+    expect(item.type).toBe('equipment');
+    expect(item.barcode_id).toBe(newBarcode);
+  }, 90000);
+
+  it('PATCH /inventory/:item_id rejects a wrong confirm_password', async () => {
+    const itemId = await registerTestItem(bo, 5);
+    createdItemIds.push(itemId);
+    const res = await api.patch(
+      `/inventory/${itemId}`,
+      { item_name: 'Should Not Apply', confirm_password: 'WrongPassword123!' },
+      { headers: authHeader(bo.accessToken) },
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it('allows Manager to update a product (previously 403, Business-Owner-only)', async () => {
+    const mgr = loadSharedAccount('mgr');
+    const itemId = await registerTestItem(bo, 5);
+    createdItemIds.push(itemId);
+    const res = await api.patch(
+      `/inventory/${itemId}`,
+      { item_name: 'Manager Edited Item', confirm_password: mgr.password },
+      { headers: authHeader(mgr.accessToken) },
+    );
+    expect(res.status).toBe(200);
   }, 90000);
 
   it('POST /inventory/restock increases stock and logs a transaction', async () => {
@@ -97,6 +154,19 @@ describe('Inventory — catalog, update, restock, low-stock alerts', () => {
     });
     expect(res.status).toBe(200);
     expect(res.data.data.some((i: any) => i.item_id === itemId)).toBe(true);
+  });
+
+  // GAP FIX: @Roles(1, 2) on this route excluded Manager (role_id 5) even
+  // though every other inventory-read/write route includes it — a Manager
+  // hitting this got a 403 despite being allowed everywhere else in
+  // inventory. Widened to @Roles(1, 2, 5) in inventory.controller.ts.
+  it('allows Manager to read the low-stock alerts (previously 403)', async () => {
+    const mgr = loadSharedAccount('mgr');
+    const res = await api.get('/inventory/low-stock', {
+      headers: authHeader(mgr.accessToken),
+    });
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.data.data)).toBe(true);
   });
 
   it('rejects a non-Business-Owner from registering a product', async () => {

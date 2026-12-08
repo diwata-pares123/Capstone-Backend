@@ -39,6 +39,10 @@ export class AuthUserProfileDto {
       "Only meaningful when role_id is 3 — 'attendant' or 'groomer'. Null/absent for every other role.",
   })
   specialization?: string | null;
+  @ApiProperty({ description: 'When this account was created — used as "Member since" in Settings.' })
+  created_at!: string;
+  @ApiPropertyOptional({ nullable: true, example: '09171234567' })
+  phone?: string | null;
 }
 
 export class LoginDataDto {
@@ -122,4 +126,26 @@ export class SetAccountActiveResponseDto {
 export class MarketingPreferenceResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty() marketing_opt_in!: boolean;
+}
+
+export class UpdateProfileDataDto {
+  @ApiProperty() user_id!: string;
+  @ApiProperty() name!: string;
+  @ApiPropertyOptional({ nullable: true }) phone?: string | null;
+}
+
+export class UpdateProfileResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() message!: string;
+  @ApiProperty({ type: UpdateProfileDataDto }) data!: UpdateProfileDataDto;
+}
+
+export class SendMarketingEmailResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() message!: string;
+  @ApiProperty({
+    description:
+      'How many opted-in Pet Owners this was queued for at request time — dispatch itself is fire-and-forget and happens after this response.',
+  })
+  recipient_count!: number;
 }

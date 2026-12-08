@@ -20,11 +20,14 @@ import { RolesGuard, Roles } from '@app/common';
 import { RecordWeighInDto } from './dto/pet-care/record-weigh-in.dto';
 import { FeedingInstructionsDto } from './dto/pet-care/feeding-instructions.dto';
 import { FoodSupplyDto } from './dto/pet-care/food-supply.dto';
+import { AddGroomingRecommendationDto } from './dto/pet-care/add-grooming-recommendation.dto';
 import {
   WeighInResponseDto,
   FeedingInstructionsResponseDto,
   FoodSupplyResponseDto,
   ListFoodAlertsResponseDto,
+  AddGroomingRecommendationResponseDto,
+  ListGroomingRecommendationsResponseDto,
 } from './dto/pet-care/pet-care-responses.dto';
 
 // Thin proxy to the QR Tracking microservice, same "ownerless feature"
@@ -186,5 +189,42 @@ export class PetCareGatewayController {
   @ApiResponse({ status: 200, type: ListFoodAlertsResponseDto })
   async getFoodAlerts() {
     return this.qrClient.send({ cmd: 'get_food_alerts' }, {});
+  }
+
+  // GAP FIX: GroomingNotesPanel.jsx's groomer recommendations
+  // (getGroomingRecommendations/addGroomingRecommendation) used to live
+  // entirely in groomingStore.js (localStorage) — never reached the
+  // backend, so nothing persisted past the groomer's own browser.
+  // Staff-only, by design decision — Pet Owner has no route here (role 4
+  // omitted from both), unlike the owner-visible pet-care records above.
+  @Post(':pet_id/grooming-recommendations')
+  @Roles(3)
+  @ApiOperation({ summary: "Add a groomer recommendation for a pet's care" })
+  @ApiResponse({ status: 201, type: AddGroomingRecommendationResponseDto })
+  async addGroomingRecommendation(
+    @Request() req: any,
+    @Param('pet_id') petId: string,
+    @Body() body: AddGroomingRecommendationDto,
+  ) {
+    return this.qrClient.send(
+      { cmd: 'add_grooming_recommendation' },
+      {
+        petId,
+        groomerId: req.user.user_id,
+        text: body.text,
+        nextVisit: body.next_visit,
+      },
+    );
+  }
+
+  @Get(':pet_id/grooming-recommendations')
+  @Roles(1, 2, 3, 5)
+  @ApiOperation({ summary: "List groomer recommendations for a pet, newest first" })
+  @ApiResponse({ status: 200, type: ListGroomingRecommendationsResponseDto })
+  async listGroomingRecommendations(@Param('pet_id') petId: string) {
+    return this.qrClient.send(
+      { cmd: 'list_grooming_recommendations' },
+      { petId },
+    );
   }
 }

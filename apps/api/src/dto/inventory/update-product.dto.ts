@@ -2,12 +2,34 @@ import { ApiProperty } from '@nestjs/swagger';
 import {
   IsArray,
   IsBoolean,
+  IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
 } from 'class-validator';
 
 export class UpdateProductDto {
+  // GAP FIX: this endpoint never re-verified the caller's own password,
+  // unlike registerProduct/restockItem — same pattern as those two now.
+  @ApiProperty({
+    example: 'MyAccountPassword123!',
+    description:
+      "The caller's own account password, re-verified before this mutation runs.",
+  })
+  @IsString()
+  @IsNotEmpty()
+  confirm_password!: string;
+
+  // GAP FIX: editing an existing barcode was never possible through this
+  // endpoint at all (no field for it) -- a barcode is a lookup key, same
+  // industry-standard treatment as a SKU in Shopify/Square/Lightspeed, so
+  // it's editable like any other field. Mapped to the real barcode_id
+  // column in updateProduct below, same as registerProduct's own mapping.
+  @ApiProperty({ example: '8901234567891', required: false })
+  @IsOptional()
+  @IsString()
+  barcode?: string;
+
   @ApiProperty({ example: 'Premium Dog Shampoo 500ml', required: false })
   @IsOptional()
   @IsString()

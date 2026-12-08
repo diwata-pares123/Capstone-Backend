@@ -197,8 +197,8 @@ export class BookingService {
     // role 4, staff are role 2/3/5).
     const userIds = [...new Set([...ownerIds, ...staffIds])];
 
-    const [petsRows, usersRows, requestsRows, waiversRows] = await Promise.all(
-      [
+    const [petsRows, usersRows, requestsRows, waiversRows, styleRefRows] =
+      await Promise.all([
         this.fetchChunked(
           () => client.schema('core').from('pets'),
           'pet_id',
@@ -227,8 +227,16 @@ export class BookingService {
           bookingIds,
           'booking_id, status, reject_reason',
         ),
-      ],
-    );
+        // GAP FIX: style-reference photo/notes (ServiceBookingPage.jsx)
+        // used to stay in the owner's own browser storage, never reaching
+        // the groomer's Grooming Notes panel at all.
+        this.fetchChunked(
+          () => adminClient.schema('booking').from('style_references'),
+          'booking_id',
+          bookingIds,
+          'booking_id, notes, image_path',
+        ),
+      ]);
 
     const petNameMap = new Map(petsRows.map((p: any) => [p.pet_id, p.name]));
     const petQrMap = new Map(
@@ -255,6 +263,18 @@ export class BookingService {
     const serviceRequestStatusMap = new Map(
       requestsRows.map((r: any) => [r.booking_id, r.status]),
     );
+    const styleRefNotesMap = new Map(
+      styleRefRows.map((s: any) => [s.booking_id, s.notes]),
+    );
+    const styleRefImagePathMap = new Map(
+      styleRefRows.map((s: any) => [s.booking_id, s.image_path]),
+    );
+    const styleRefSignedUrlByPath = await createSignedUrlMap(
+      adminClient.storage,
+      BookingService.STYLE_REFERENCES_BUCKET,
+      styleRefRows.map((s: any) => s.image_path),
+      600,
+    );
 
     return bookings.map((b) => ({
       ...b,
@@ -280,6 +300,11 @@ export class BookingService {
             waiver_status: waiverStatusMap.get(b.booking_id) || null,
             waiver_reject_reason:
               waiverRejectReasonMap.get(b.booking_id) || null,
+            style_reference_notes: styleRefNotesMap.get(b.booking_id) || null,
+            style_reference_image_url: (() => {
+              const path = styleRefImagePathMap.get(b.booking_id);
+              return path ? styleRefSignedUrlByPath.get(path) || null : null;
+            })(),
           }
         : {}),
     }));
@@ -609,6 +634,7 @@ export class BookingService {
   }
 
   private static readonly WAIVER_SCANS_BUCKET = 'waiver-scans';
+  private static readonly STYLE_REFERENCES_BUCKET = 'style-references';
 
   // =====================================
   // SPRINT 2: WAIVERS
@@ -703,6 +729,84 @@ export class BookingService {
       statusCode: 201,
       message: 'Waiver submitted for Front Desk/Manager review.',
       waiver: data,
+    };
+  }
+
+  // GAP FIX: ServiceBookingPage.jsx's style-reference photo/notes
+  // (saveStyleReference) used to go straight to localStorage
+  // (groomingStore.js) and never reach the groomer at all. Same
+  // backend-mediated Storage pattern as createDigitalWaiver above, with no
+  // FK to booking.bookings (this project's standing no-FK convention) and
+  // check-then-insert-or-update keyed by booking_id so re-submitting from
+  // the same booking replaces the previous photo/notes instead of
+  // duplicating a row. Unlike a waiver scan, the photo is optional — a
+  // groomer may only need the text notes.
+  async submitStyleReference(payload: {
+    ownerId: string;
+    bookingId: string;
+    petId: string;
+    notes?: string;
+    imageBase64?: string;
+    mimeType?: string;
+  }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    let imagePath: string | null = null;
+
+    if (payload.imageBase64) {
+      const buffer = Buffer.from(
+        payload.imageBase64.replace(/^data:.*;base64,/, ''),
+        'base64',
+      );
+      const contentType = payload.mimeType || 'image/jpeg';
+      const ext = contentType.split('/')[1] || 'jpg';
+      imagePath = `${payload.bookingId}.${ext}`;
+
+      const { error: uploadError } = await adminClient.storage
+        .from(BookingService.STYLE_REFERENCES_BUCKET)
+        .upload(imagePath, buffer, { contentType, upsert: true });
+      if (uploadError)
+        throw new RpcException(
+          `Style reference photo upload failed: ${uploadError.message}`,
+        );
+    }
+
+    const styleReferenceRow: Record<string, unknown> = {
+      pet_id: payload.petId,
+      owner_id: payload.ownerId,
+      notes: payload.notes || null,
+      updated_at: new Date().toISOString(),
+    };
+    // Only overwrite image_path when a new photo was actually sent — a
+    // notes-only re-submit shouldn't wipe out a previously uploaded photo.
+    if (imagePath) styleReferenceRow.image_path = imagePath;
+
+    const { data: existing, error: existingError } = await adminClient
+      .schema('booking')
+      .from('style_references')
+      .select('reference_id')
+      .eq('booking_id', payload.bookingId)
+      .maybeSingle();
+    if (existingError) throw new RpcException(existingError.message);
+
+    const writeQuery = existing
+      ? adminClient
+          .schema('booking')
+          .from('style_references')
+          .update(styleReferenceRow)
+          .eq('reference_id', existing.reference_id)
+      : adminClient
+          .schema('booking')
+          .from('style_references')
+          .insert({ ...styleReferenceRow, booking_id: payload.bookingId });
+
+    const { data, error } = await writeQuery.select().single();
+    if (error) throw new RpcException(error.message);
+
+    return {
+      success: true,
+      statusCode: 201,
+      message: 'Style reference saved.',
+      style_reference: data,
     };
   }
 

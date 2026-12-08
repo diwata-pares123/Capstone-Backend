@@ -27,6 +27,7 @@ import {
   RequiresConfirmation,
 } from '@app/common';
 import { SubmitWaiverDto } from './dto/booking/submit-waiver.dto';
+import { SubmitStyleReferenceDto } from './dto/booking/submit-style-reference.dto';
 import { SubmitBookingDto } from './dto/booking/submit-booking.dto';
 import { RescheduleBookingDto } from './dto/booking/reschedule-booking.dto';
 import { RequestDiscountDto } from './dto/booking/request-discount.dto';
@@ -37,6 +38,7 @@ import { ReassignStaffDto } from './dto/booking/reassign-staff.dto';
 import { ConfirmActionDto } from './dto/shared/confirm-action.dto';
 import {
   SubmitWaiverResponseDto,
+  SubmitStyleReferenceResponseDto,
   ListWaiversResponseDto,
   ReviewWaiverResponseDto,
   CheckKennelAvailabilityResponseDto,
@@ -104,6 +106,49 @@ export class BookingGatewayController {
         mimeType,
       },
     );
+  }
+
+  // GAP FIX: ServiceBookingPage.jsx's style-reference photo/notes used to
+  // save to local-only storage (groomingStore.js) and never reach the
+  // groomer — this is the real backend call behind it, same
+  // backend-mediated upload pattern as submitWaiver above. Pet-Owner-only,
+  // same as the page that calls it.
+  @Post('style-reference')
+  @Roles(4)
+  @ApiOperation({ summary: 'Attach a grooming style reference (photo/notes) to a booking' })
+  @ApiResponse({ status: 201, type: SubmitStyleReferenceResponseDto })
+  async submitStyleReference(@Request() req: any, @Body() body: SubmitStyleReferenceDto) {
+    const {
+      booking_id: bookingId,
+      pet_id: petId,
+      notes,
+      image_base64: imageBase64,
+      mime_type: mimeType,
+    } = body;
+    const result: any = await firstValueFrom(
+      this.bookingClient.send(
+        { cmd: 'submit_style_reference' },
+        {
+          ownerId: req.user.user_id,
+          bookingId,
+          petId,
+          notes,
+          imageBase64,
+          mimeType,
+        },
+      ),
+    );
+    // GAP FIX: this never reached the groomer at all before -- "new
+    // booking"/"new assignment" already notify('frontdesk'/audience, ...)
+    // the same way right after their own firstValueFrom above; this is the
+    // same mechanism for the third of the three notification types.
+    this.notify(
+      'pet_groomer',
+      'Style reference uploaded',
+      `A style reference was added for booking ${bookingId}.`,
+      'Schedule',
+    );
+    return result;
   }
 
   // GAP FIX: WaiversPage.jsx's review queue — staff-only, Pet Owner never

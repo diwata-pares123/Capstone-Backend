@@ -108,6 +108,20 @@ describe('Payment proofs — signed URL batching', () => {
     const imageRes = await api.get(rowA.screenshot_url);
     expect(imageRes.status).toBe(200);
   }, 90000);
+
+  // GAP FIX: a stale paymentsService.js comment claimed Front Desk got
+  // 403'd here -- the live @Roles(1, 2, 5) gate in payments.controller.ts
+  // always allowed it. Locks in the real behavior so this can't silently
+  // regress back to matching the old, wrong comment.
+  it('allows Front Desk to read the full payment history', async () => {
+    const fd = loadSharedAccount('fd');
+    const res = await api.get('/payments', {
+      params: { page_size: 10 },
+      headers: authHeader(fd.accessToken),
+    });
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.data?.data)).toBe(true);
+  });
 });
 
 // Same batching fix, same regression risk, applied to booking.service.ts's

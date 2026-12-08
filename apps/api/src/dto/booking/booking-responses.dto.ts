@@ -29,6 +29,26 @@ export class SubmitWaiverResponseDto {
   @ApiProperty({ type: WaiverRecordDto }) waiver!: WaiverRecordDto;
 }
 
+export class StyleReferenceRecordDto {
+  @ApiProperty() reference_id!: string;
+  @ApiProperty() booking_id!: string;
+  @ApiProperty() pet_id!: string;
+  @ApiProperty() owner_id!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) notes?:
+    | string
+    | null;
+  @ApiPropertyOptional({ type: String, nullable: true }) image_path?:
+    | string
+    | null;
+}
+
+export class SubmitStyleReferenceResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty() statusCode!: number;
+  @ApiProperty() message!: string;
+  @ApiProperty({ type: StyleReferenceRecordDto }) style_reference!: StyleReferenceRecordDto;
+}
+
 export class WaiverReviewRecordDto extends WaiverRecordDto {
   @ApiProperty({ enum: ['pending_review', 'verified', 'rejected'] })
   status!: string;
@@ -252,6 +272,20 @@ export class BookingRecordDto {
       'Only present when waiver_status is "rejected" — show as context, not an action needed.',
   })
   waiver_reject_reason?: string | null;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      'Grooming style/cut notes left by the owner at booking time — staff-visible only, groomer/attendant reads this in the Grooming Notes panel.',
+  })
+  style_reference_notes?: string | null;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      'Signed URL to the owner-uploaded style reference photo, valid 10 minutes. Null if none was uploaded.',
+  })
+  style_reference_image_url?: string | null;
   @ApiProperty() booking_date!: string;
   @ApiProperty() appointment_time!: string;
   @ApiPropertyOptional({ type: String, nullable: true }) pickup_time?:

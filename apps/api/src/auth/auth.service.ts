@@ -268,6 +268,8 @@ export class AuthService {
           email: userData.email,
           role_id: userData.role_id,
           specialization: userData.specialization,
+          created_at: userData.created_at,
+          phone: userData.contact_number,
         },
       },
     };
@@ -471,11 +473,13 @@ export class AuthService {
     role_id: number;
     is_active: boolean;
     specialization: string | null;
+    created_at: string;
+    contact_number: string | null;
   } | null> {
     const { data, error: dbError } = await this.adminClient
       .schema('core')
       .from('users')
-      .select('user_id, name, email, role_id, is_active, specialization')
+      .select('user_id, name, email, role_id, is_active, specialization, created_at, contact_number')
       .eq('user_id', userId)
       .maybeSingle();
 
@@ -509,7 +513,7 @@ export class AuthService {
     const { data: existingUser, error: fetchError } = await this.adminClient
       .schema('core')
       .from('users')
-      .select('user_id, name, email, role_id')
+      .select('user_id, name, email, role_id, created_at, contact_number')
       .eq('user_id', googleUser.id)
       .maybeSingle();
 
@@ -537,7 +541,7 @@ export class AuthService {
           name,
           role_id: 4,
         })
-        .select('user_id, name, email, role_id')
+        .select('user_id, name, email, role_id, created_at, contact_number')
         .single();
 
       if (insertError) {
@@ -559,6 +563,8 @@ export class AuthService {
           name: profile.name,
           email: profile.email,
           role_id: profile.role_id,
+          created_at: profile.created_at,
+          phone: profile.contact_number,
         },
       },
     };
@@ -671,5 +677,148 @@ export class AuthService {
       .eq('user_id', userId)
       .maybeSingle();
     return data?.marketing_opt_in !== false;
+  }
+
+  // GAP FIX: canSendMarketingEmail above was a ready-to-call guard with
+  // nothing calling it -- this is the real send path. Fire-and-forget by
+  // design (confirmed with the user): 275 real Pet Owners today, sequential
+  // Resend calls (this codebase's only email pattern -- no batching/queue
+  // exists anywhere) could take 1-2+ minutes synchronously. The caller gets
+  // an immediate recipient count instead of a request that blocks that long
+  // or risks a gateway timeout, same "a failure here shouldn't fail the
+  // triggering action" posture as this.notify()'s own fire-and-forget calls.
+  // test_email (confirmed with the user) bypasses the real fan-out entirely
+  // and sends one preview synchronously instead -- both a real "preview
+  // before blasting everyone" feature and the only safe way to verify this
+  // send path without emailing all 275 real opted-in customers.
+  // .or(...) below matches canSendMarketingEmail's own `!== false` check --
+  // a plain .neq('marketing_opt_in', false) would silently exclude every
+  // NULL row (SQL's `NULL <> false` is NULL, not true), which is wrong here
+  // since NULL means "never explicitly opted out," not "excluded."
+  async sendMarketingEmail(subject: string, html: string, testEmail?: string) {
+    if (testEmail) {
+      const result = await this.sendOneMarketingEmail(testEmail, subject, html);
+      return {
+        success: result.ok,
+        message: result.ok
+          ? `Preview sent to ${testEmail}.`
+          : `Preview to ${testEmail} failed: ${result.errorMessage}`,
+        recipient_count: result.ok ? 1 : 0,
+      };
+    }
+
+    const { data: recipients, error } = await this.adminClient
+      .schema('core')
+      .from('users')
+      .select('user_id, email, name')
+      .eq('role_id', 4)
+      .eq('is_active', true)
+      .or('marketing_opt_in.is.null,marketing_opt_in.eq.true');
+    if (error)
+      throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
+
+    const list = recipients || [];
+    // Not awaited -- intentionally fire-and-forget, see comment above.
+    void this.dispatchMarketingEmails(list, subject, html);
+
+    return {
+      success: true,
+      message: `Queued for ${list.length} recipient${list.length === 1 ? '' : 's'}.`,
+      recipient_count: list.length,
+    };
+  }
+
+  private async sendOneMarketingEmail(
+    toEmail: string,
+    subject: string,
+    html: string,
+  ): Promise<{ ok: boolean; errorMessage?: string }> {
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey || apiKey.startsWith('re_your_actual')) {
+      console.warn(
+        '⚠️ Resend API Key is missing or unconfigured — marketing email not sent.',
+      );
+      return { ok: false, errorMessage: 'Resend API key is not configured.' };
+    }
+    try {
+      const { Resend } = require('resend');
+      const resend = new Resend(apiKey);
+      const sendResult = await resend.emails.send({
+        from: 'Pawsitive Pet Hotel <noreply@mail.pawsitivemakaticity.com>',
+        to: toEmail,
+        subject,
+        html,
+      });
+      if (sendResult?.error) {
+        console.error(
+          `⚠️ Marketing email to ${toEmail} was rejected by Resend:`,
+          sendResult.error.message,
+        );
+        return { ok: false, errorMessage: sendResult.error.message };
+      }
+      console.log(
+        `✅ Marketing email dispatched to ${toEmail} (id: ${sendResult?.data?.id})`,
+      );
+      return { ok: true };
+    } catch (emailError) {
+      const errorMessage =
+        emailError instanceof Error ? emailError.message : String(emailError);
+      console.error(`⚠️ Marketing email to ${toEmail} failed:`, errorMessage);
+      return { ok: false, errorMessage };
+    }
+  }
+
+  private async dispatchMarketingEmails(
+    recipients: { user_id: string; email: string; name: string }[],
+    subject: string,
+    html: string,
+  ): Promise<void> {
+    for (const recipient of recipients) {
+      // Re-checked at send time, not just at the query above -- an opt-out
+      // between the initial query and this send (which, across hundreds of
+      // recipients sent sequentially, can be real wall-clock minutes later)
+      // is still honored.
+      // eslint-disable-next-line no-await-in-loop
+      if (!(await this.canSendMarketingEmail(recipient.user_id))) continue;
+      // eslint-disable-next-line no-await-in-loop
+      await this.sendOneMarketingEmail(recipient.email, subject, html);
+    }
+  }
+
+  // GAP FIX: Settings' display name/phone edits only ever flipped local
+  // React state -- no backend call existed, so a changed name/phone was
+  // lost on next login. phone maps to the real contact_number column
+  // (public field name kept as "phone" to match what every Settings view
+  // already sends via onUpdateProfile({name, phone})).
+  async updateProfile(
+    userId: string,
+    fields: { name?: string; phone?: string },
+  ) {
+    const updateRow: Record<string, string> = {};
+    if (fields.name !== undefined) updateRow.name = fields.name;
+    if (fields.phone !== undefined) updateRow.contact_number = fields.phone;
+
+    if (Object.keys(updateRow).length === 0) {
+      throw new HttpException(
+        'No fields provided to update.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const { data, error } = await this.adminClient
+      .schema('core')
+      .from('users')
+      .update({ ...updateRow, updated_at: new Date().toISOString() })
+      .eq('user_id', userId)
+      .select('user_id, name, contact_number')
+      .maybeSingle();
+    if (error) throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    if (!data) throw new HttpException('User not found', HttpStatus.NOT_FOUND);
+
+    return {
+      success: true,
+      message: 'Profile updated successfully.',
+      data: { user_id: data.user_id, name: data.name, phone: data.contact_number },
+    };
   }
 }

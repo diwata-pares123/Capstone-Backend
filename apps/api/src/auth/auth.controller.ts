@@ -29,6 +29,8 @@ import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { UpdateMarketingPreferenceDto } from './dto/update-marketing-preference.dto';
+import { UpdateProfileDto } from './dto/update-profile.dto';
+import { SendMarketingEmailDto } from './dto/send-marketing-email.dto';
 import {
   SignUpResponseDto,
   LoginResponseDto,
@@ -40,6 +42,8 @@ import {
   ListAccountsResponseDto,
   SetAccountActiveResponseDto,
   MarketingPreferenceResponseDto,
+  UpdateProfileResponseDto,
+  SendMarketingEmailResponseDto,
 } from '../dto/auth/auth-responses.dto';
 
 @ApiTags('Auth')
@@ -114,6 +118,21 @@ export class AuthController {
     return this.authService.changePassword(req.user.user_id, body);
   }
 
+  // GAP FIX: Settings' display name/phone edits only ever flipped local
+  // React state, on every role (Pet Owner's own SettingsPage and every
+  // staff view's shared InlineSettings) -- no backend call existed, so a
+  // changed name/phone was lost on next login. No @Roles() here, same as
+  // changePassword above -- any authenticated role updates only their own
+  // row (req.user.user_id), not an arbitrary one.
+  @Patch('me')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @ApiOperation({ summary: "Update the current user's own name/phone" })
+  @ApiResponse({ status: 200, type: UpdateProfileResponseDto })
+  async updateProfile(@Request() req: any, @Body() body: UpdateProfileDto) {
+    return this.authService.updateProfile(req.user.user_id, body);
+  }
+
   // GAP FIX: Settings page's Marketing emails toggle previously flipped
   // local React state only, no backend call at all. Pet-Owner-scoped --
   // this is a customer consent setting, not something a staff account needs.
@@ -140,6 +159,27 @@ export class AuthController {
     return this.authService.updateMarketingPreference(
       req.user.user_id,
       body.marketing_opt_in,
+    );
+  }
+
+  // GAP FIX: canSendMarketingEmail existed with nothing calling it -- this
+  // is the real send feature. Business-Owner-only; fire-and-forget (see
+  // auth.service.ts's own comment) so this responds with a recipient count
+  // immediately rather than blocking on every Resend call.
+  @Post('marketing/send')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @Roles(1)
+  @ApiOperation({
+    summary:
+      'Send a marketing email to every opted-in, active Pet Owner. Fire-and-forget -- responds with the recipient count immediately, dispatch happens after.',
+  })
+  @ApiResponse({ status: 201, type: SendMarketingEmailResponseDto })
+  async sendMarketingEmail(@Body() body: SendMarketingEmailDto) {
+    return this.authService.sendMarketingEmail(
+      body.subject,
+      body.html,
+      body.test_email,
     );
   }
 

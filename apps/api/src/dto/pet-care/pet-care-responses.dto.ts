@@ -72,3 +72,27 @@ export class ListFoodAlertsResponseDto {
   @ApiProperty() success!: boolean;
   @ApiProperty({ type: [FoodSupplyRecordDto] }) data!: FoodSupplyRecordDto[];
 }
+
+export class GroomingRecommendationRecordDto {
+  @ApiProperty() recommendation_id!: string;
+  @ApiProperty() pet_id!: string;
+  @ApiProperty() groomer_id!: string;
+  @ApiProperty() groomer_name!: string;
+  @ApiProperty() text!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) next_visit?:
+    | string
+    | null;
+  @ApiProperty() created_at!: string;
+}
+
+export class AddGroomingRecommendationResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: GroomingRecommendationRecordDto })
+  data!: GroomingRecommendationRecordDto;
+}
+
+export class ListGroomingRecommendationsResponseDto {
+  @ApiProperty() success!: boolean;
+  @ApiProperty({ type: [GroomingRecommendationRecordDto] })
+  data!: GroomingRecommendationRecordDto[];
+}

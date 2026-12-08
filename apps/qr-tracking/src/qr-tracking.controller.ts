@@ -692,6 +692,19 @@ export class QrTrackingController {
     return this.qrTrackingService.getFoodAlerts();
   }
 
+  @MessagePattern({ cmd: 'add_grooming_recommendation' })
+  async addGroomingRecommendation(
+    @Payload()
+    data: { petId: string; groomerId: string; text: string; nextVisit?: string },
+  ) {
+    return this.qrTrackingService.addGroomingRecommendation(data);
+  }
+
+  @MessagePattern({ cmd: 'list_grooming_recommendations' })
+  async listGroomingRecommendations(@Payload() data: { petId: string }) {
+    return this.qrTrackingService.listGroomingRecommendations(data);
+  }
+
   // =====================================
   // STAFF SHIFT SCHEDULE + ATTENDANCE (moved from the gateway)
   // =====================================

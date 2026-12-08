@@ -604,14 +604,33 @@ export class QrTrackingService {
       });
     }
 
-    const { error: assignError } = await client
+    // GAP FIX: selectBestKennel's own SELECT (status='available') isn't
+    // atomic with this write -- two concurrent check-ins for the same
+    // species could both pick the same kennel, and without re-checking
+    // status here, the second write would silently clobber the first
+    // pet's occupancy with no error (same root cause as, though not
+    // identical to, this project's silent-success-on-0-rows bug class).
+    // Same re-verify-at-write-time pattern reassignKennel's own occupy
+    // step already uses below. Nothing has been written yet at this point
+    // in check-in, so a lost race can safely surface as a clean 409 --
+    // no rollback needed.
+    const { data: assigned, error: assignError } = await client
       .schema('core')
       .from('kennels')
       .update({ status: 'occupied', current_pet_id: pet.pet_id })
-      .eq('kennel_id', kennel.kennel_id);
+      .eq('kennel_id', kennel.kennel_id)
+      .eq('status', 'available')
+      .is('current_pet_id', null)
+      .select('kennel_id')
+      .maybeSingle();
 
     if (assignError)
       throw new RpcException(assignError.message || 'Failed to assign kennel');
+    if (!assigned)
+      throw new RpcException({
+        statusCode: 409,
+        message: 'That kennel was just taken by another check-in -- please try again.',
+      });
 
     const { data: requestUpdate, error: requestError } = await client
       .schema('qr_tracking')
@@ -5623,6 +5642,56 @@ export class QrTrackingService {
       .sort((a: any, b: any) => a.days_left - b.days_left);
 
     return { success: true, data: alerts };
+  }
+
+  // GAP FIX: GroomingNotesPanel.jsx's groomer recommendations
+  // (getGroomingRecommendations/addGroomingRecommendation) used to live
+  // entirely in groomingStore.js (localStorage) — never reached the
+  // backend. No FK to core.users (this project's standing no-FK
+  // convention) — groomer_name is captured at write time instead, same
+  // reasoning as denormalizing assigned_staff_name elsewhere, so a
+  // deactivated/renamed account never breaks reading old recommendations.
+  async addGroomingRecommendation(payload: {
+    petId: string;
+    groomerId: string;
+    text: string;
+    nextVisit?: string;
+  }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data: groomer, error: groomerError } = await adminClient
+      .schema('core')
+      .from('users')
+      .select('name')
+      .eq('user_id', payload.groomerId)
+      .maybeSingle();
+    if (groomerError) throw new RpcException(groomerError.message);
+
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('grooming_recommendations')
+      .insert({
+        pet_id: payload.petId,
+        groomer_id: payload.groomerId,
+        groomer_name: groomer?.name || 'Unknown Staff',
+        text: payload.text,
+        next_visit: payload.nextVisit || null,
+      })
+      .select()
+      .single();
+    if (error) throw new RpcException(error.message);
+    return { success: true, data };
+  }
+
+  async listGroomingRecommendations(payload: { petId: string }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data, error } = await adminClient
+      .schema('qr_tracking')
+      .from('grooming_recommendations')
+      .select('*')
+      .eq('pet_id', payload.petId)
+      .order('created_at', { ascending: false });
+    if (error) throw new RpcException(error.message);
+    return { success: true, data: data || [] };
   }
 
   // =====================================

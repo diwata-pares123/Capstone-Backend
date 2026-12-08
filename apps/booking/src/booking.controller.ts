@@ -32,6 +32,21 @@ export class BookingController {
     return this.bookingService.createDigitalWaiver(data);
   }
 
+  @MessagePattern({ cmd: 'submit_style_reference' })
+  async handleSubmitStyleReference(
+    @Payload()
+    data: {
+      ownerId: string;
+      bookingId: string;
+      petId: string;
+      notes?: string;
+      imageBase64?: string;
+      mimeType?: string;
+    },
+  ) {
+    return this.bookingService.submitStyleReference(data);
+  }
+
   @MessagePattern({ cmd: 'list_waivers' })
   async handleListWaivers(
     @Payload()

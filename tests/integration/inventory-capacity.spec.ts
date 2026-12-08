@@ -67,6 +67,38 @@ describe('Service-supply mapping, projected shortages, and booking capacity warn
     expect(del.status).toBe(200);
   });
 
+  // GAP FIX: deleteServiceSupply's .delete() only checked the `error` field,
+  // not whether a row actually matched -- deleting an already-deleted (or
+  // never-existed) mapping_id silently returned the same 200 "Mapping
+  // removed." as a real delete, instead of a 404. Same silent-success-on-
+  // 0-rows bug class as cart update/remove, found via a full backend audit
+  // of every UPDATE/DELETE handler. Fixed to .select().maybeSingle() + an
+  // explicit 404 when nothing matched, matching updateServiceSupply's own
+  // existing pattern right above it.
+  it('deleting an already-deleted service-supply mapping returns a real 404, not a fake success', async () => {
+    const itemId = await registerTestItem(bo, 10);
+    createdItemIds.push(itemId);
+    const create = await api.post(
+      '/inventory/service-supplies',
+      { service_type: 'daycare', item_id: itemId, uses_per_item: 5 },
+      { headers: authHeader(bo.accessToken) },
+    );
+    const mappingId = create.data.mapping_id;
+
+    const firstDelete = await api.delete(
+      `/inventory/service-supplies/${mappingId}`,
+      { headers: authHeader(bo.accessToken) },
+    );
+    expect(firstDelete.status).toBe(200);
+
+    const secondDelete = await api.delete(
+      `/inventory/service-supplies/${mappingId}`,
+      { headers: authHeader(bo.accessToken) },
+    );
+    expect(secondDelete.status).toBe(404);
+    expect(secondDelete.data.success).toBe(false);
+  });
+
   it('rejects a non-Business-Owner from managing service-supply mappings', async () => {
     const itemId = await registerTestItem(bo, 10);
     createdItemIds.push(itemId);

@@ -1,14 +1,22 @@
 // Runs once before the whole integration suite (Jest globalSetup — a separate
 // process, so plain JS/CommonJS, no ts-jest transform involved). Creates ONE
-// shared Business Owner and Pet Owner account and writes their tokens to an
-// OS-temp file, so every spec file's beforeAll can reuse them via
-// loadSharedAccount() instead of calling /auth/signup + /auth/login again.
+// shared account per role and writes their tokens to an OS-temp file, so
+// every spec file's beforeAll can reuse them via loadSharedAccount() instead
+// of calling /auth/signup + /auth/login again.
 //
 // Why this matters: /auth/login is rate-limited to 10 requests/60s per IP
 // (apps/api/src/auth/auth.controller.ts). Every spec file creating its own
 // fresh accounts adds up fast across a whole suite run and collides with the
-// dedicated rate-limiting test, which deliberately exhausts that same bucket.
-// Sharing accounts keeps total login-call volume to exactly 2 for the run.
+// dedicated rate-limiting test, which deliberately exhausts that same bucket
+// — but that spec (zz-rate-limiting.spec.ts) runs last alphabetically and
+// fires its own 13 requests regardless, well past this file's 60s window, so
+// a few more logins here don't change its outcome.
+// GAP FIX: test-client.ts's loadSharedAccount() already declared 'fd',
+// 'groomer' and 'mgr' as valid keys (TestAccount's own type signature), but
+// this file only ever wrote 'bo'/'po' -- any spec calling loadSharedAccount
+// with one of those three got `undefined` and crashed on the next property
+// access. Filling in the three missing roles instead of leaving the type
+// promise half-kept.
 const axios = require('axios');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -62,7 +70,14 @@ async function createAccount(rolePrefix, roleId) {
 module.exports = async function globalSetup() {
   const bo = await createAccount('bo', 1);
   const po = await createAccount('po', 4);
-  fs.writeFileSync(SHARED_ACCOUNTS_FILE, JSON.stringify({ bo, po }), 'utf-8');
+  const fd = await createAccount('fd', 2);
+  const groomer = await createAccount('groomer', 3);
+  const mgr = await createAccount('mgr', 5);
+  fs.writeFileSync(
+    SHARED_ACCOUNTS_FILE,
+    JSON.stringify({ bo, po, fd, groomer, mgr }),
+    'utf-8',
+  );
 };
 
 module.exports.SHARED_ACCOUNTS_FILE = SHARED_ACCOUNTS_FILE;

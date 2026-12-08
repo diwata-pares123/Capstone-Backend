@@ -472,14 +472,23 @@ export class InventoryServiceService {
   // other editable column) — previously there was no way to set
   // image_urls/is_new/is_sale/sale_price/type after creation at all.
   // =====================================
+  // GAP FIX: this used to pass item_name/category/reorder_level/barcode
+  // straight through unchanged -- those are UpdateProductDto's public
+  // field names (matching registerProduct's own contract below), not the
+  // real inventory.inventory columns (name/type/low_stock_threshold/
+  // barcode_id), so Postgres rejected the UPDATE outright on an unknown
+  // column every time one of those four was edited. Mapped the same way
+  // registerProduct already maps them on insert.
   async updateProduct(payload: {
     token: string;
     item_id: string;
-    name?: string;
-    type?: string;
+    confirm_password: string;
+    barcode?: string;
+    item_name?: string;
+    category?: string;
     price?: number;
     stock_quantity?: number;
-    low_stock_threshold?: number;
+    reorder_level?: number;
     image_urls?: string[];
     is_new?: boolean;
     is_sale?: boolean;
@@ -487,12 +496,27 @@ export class InventoryServiceService {
     is_active?: boolean;
   }) {
     const client = SupabaseFactory.createUserClient(payload.token);
-    const { token, item_id, ...fields } = payload;
+    // GAP FIX: this never re-verified the caller's own password at all,
+    // unlike every other inventory mutation (registerProduct/restockItem
+    // above) — editing an existing product (including its barcode, which a
+    // printed label depends on matching) is the same sensitivity, so it
+    // gets the same re-auth-on-write treatment.
+    const authUser = await verifySupabaseUserRpc(client);
+    await verifyUserPassword(
+      authUser.email as string,
+      payload.confirm_password,
+    );
+
+    const { token, item_id, confirm_password, barcode, item_name, category, reorder_level, ...rest } = payload;
 
     const updateRow: any = {};
-    for (const [key, value] of Object.entries(fields)) {
+    for (const [key, value] of Object.entries(rest)) {
       if (value !== undefined) updateRow[key] = value;
     }
+    if (barcode !== undefined) updateRow.barcode_id = barcode;
+    if (item_name !== undefined) updateRow.name = item_name;
+    if (category !== undefined) updateRow.type = category;
+    if (reorder_level !== undefined) updateRow.low_stock_threshold = reorder_level;
 
     if (Object.keys(updateRow).length === 0) {
       throw new RpcException({
@@ -683,13 +707,34 @@ export class InventoryServiceService {
     const newStock = item.stock_quantity - quantity_used;
 
     // 2. Deduct Main Inventory
-    const { error: updateError } = await client
+    // GAP FIX: silent-success-on-0-rows -- Front Desk (one of this cmd's own
+    // allowed callers, @Roles(1,2,3) on POST /pos/scan) has a SELECT policy
+    // on inventory.inventory but no UPDATE policy (confirmed via
+    // pg_policies), so this update matched 0 rows under RLS using the
+    // caller's own client and silently did nothing, no error thrown.
+    // Confirmed live: a real Front Desk POS scan returned success with
+    // remaining_stock: 99, but the real row stayed at 100. Same fix as
+    // checkout()'s and saveDeliverySlip's own stock deductions above --
+    // admin client (this is a backend-authorized side effect of an action
+    // the gateway's own @Roles() guard already allowed, not a capability
+    // every allowed role needs to separately hold via RLS) plus an
+    // explicit row-matched check so a future RLS gap surfaces as a real
+    // error instead of silent corruption.
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { data: updatedItem, error: updateError } = await adminClient
       .schema('inventory')
       .from('inventory')
       .update({ stock_quantity: newStock })
-      .eq('item_id', item.item_id);
+      .eq('item_id', item.item_id)
+      .select('item_id')
+      .maybeSingle();
 
     if (updateError) throw new RpcException(updateError.message);
+    if (!updatedItem)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Item not found — stock was not updated.',
+      });
 
     // GAP FIX: both deduction_report and low_stock_alerts are database VIEWS
     // (confirmed via pg_views) — deduction_report is computed live from
@@ -1700,16 +1745,26 @@ export class InventoryServiceService {
     return { success: true, message: 'Mapping updated.' };
   }
 
+  // GAP FIX: silent-success-on-0-rows -- missing the same
+  // .select().maybeSingle() + 404 check its sibling updateServiceSupply
+  // right above already has.
   async deleteServiceSupply(payload: { token: string; mapping_id: string }) {
     const client = SupabaseFactory.createUserClient(payload.token);
 
-    const { error } = await client
+    const { data, error } = await client
       .schema('inventory')
       .from('service_type_supplies')
       .delete()
-      .eq('mapping_id', payload.mapping_id);
+      .eq('mapping_id', payload.mapping_id)
+      .select('mapping_id')
+      .maybeSingle();
 
     if (error) throw new RpcException(error.message);
+    if (!data)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Mapping not found.',
+      });
 
     return { success: true, message: 'Mapping removed.' };
   }
