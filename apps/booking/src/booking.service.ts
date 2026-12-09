@@ -2128,6 +2128,19 @@ export class BookingService {
     html: string,
     logLabel: string,
   ): Promise<void> {
+    // GAP FIX: CI's integration-test job runs this suite's full
+    // booking/payment-proof flows against this same Resend account on
+    // every push, on top of whatever local runs also share it -- confirmed
+    // live (2026-12-09) this exhausts Resend's real daily sending quota.
+    // CI sets DISABLE_EMAIL_SENDING=true (see deploy.yml) to skip the real
+    // network call; local/dev .env never sets this, so manual/live testing
+    // keeps hitting the real Resend API exactly as before.
+    if (process.env.DISABLE_EMAIL_SENDING === 'true') {
+      console.log(
+        `📧 Email sending disabled (test environment) — skipped ${logLabel} email.`,
+      );
+      return;
+    }
     try {
       const { Resend } = require('resend');
       const apiKey = process.env.RESEND_API_KEY;
@@ -2243,84 +2256,93 @@ export class BookingService {
 
     // 3. Automated Email Dispatch via Resend
     try {
-      const { Resend } = require('resend');
-
-      // Pull key securely from your .env file
-      const apiKey = process.env.RESEND_API_KEY;
-
-      // GAP FIX: previously always sent to TEST_RECEIVER_EMAIL, regardless
-      // of whose booking this was — every real/test confirmation landed in
-      // one inbox. Resolve the real pet owner's email here instead; admin
-      // client because a Front Desk caller reading another user's
-      // core.users row is a cross-user read, which RLS silently filters to
-      // zero rows for a user-scoped client (same gap already fixed this
-      // session for staff/owner name resolution elsewhere). Falls back to
-      // TEST_RECEIVER_EMAIL only if that lookup genuinely finds nothing —
-      // never blocks the real confirm action over a missing email.
-      const adminClient = SupabaseFactory.createAdminClient();
-      const { data: owner } = await adminClient
-        .schema('core')
-        .from('users')
-        .select('email')
-        .eq('user_id', bookingUpdate.owner_id)
-        .maybeSingle();
-      const recipientEmail = owner?.email || process.env.TEST_RECEIVER_EMAIL;
-
-      if (!apiKey || apiKey.startsWith('re_your_actual')) {
-        console.warn(
-          '⚠️ Resend API Key is missing or unconfigured in .env file.',
+      // GAP FIX: same CI-quota-exhaustion reasoning as sendOwnerEmail above
+      // -- skips the real network call only when CI's own
+      // DISABLE_EMAIL_SENDING flag is set, never in local/dev.
+      if (process.env.DISABLE_EMAIL_SENDING === 'true') {
+        console.log(
+          '📧 Email sending disabled (test environment) — skipped booking confirmation email.',
         );
       } else {
-        const resend = new Resend(apiKey);
+        const { Resend } = require('resend');
 
-        const sendResult = await resend.emails.send({
-          from: 'Pawsitive Pet Hotel <noreply@mail.pawsitivemakaticity.com>',
-          to: recipientEmail || 'test-email@example.com',
-          subject: 'Your Booking is Confirmed! 🐾',
-          html: `
-            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; padding: 20px; border-radius: 10px;">
-              <h2 style="color: #2c3e50; border-bottom: 2px solid #f1c40f; padding-bottom: 10px;">Booking Confirmed! 🐾</h2>
-              <p>Hi There,</p>
-              <p>Great news! Your booking request has been officially reviewed and <strong>confirmed</strong> by our front desk team.</p>
-              
-              <div style="background-color: #f8f9fa; padding: 15px; border-radius: 5px; margin: 20px 0;">
-                <p style="margin: 5px 0;"><strong>Booking Reference ID:</strong> ${bookingUpdate.booking_id}</p>
-                <p style="margin: 5px 0;"><strong>Appointment Date:</strong> ${bookingUpdate.booking_date}</p>
-                <p style="margin: 5px 0;"><strong>Status:</strong> <span style="color: #27ae60; font-weight: bold;">Confirmed</span></p>
-              </div>
+        // Pull key securely from your .env file
+        const apiKey = process.env.RESEND_API_KEY;
 
-              <p>An internal ITIL service ticket (ID: <code>${requestData.request_id}</code>) has been issued for your pet's stay. No telephone verification is required.</p>
-              ${
-                bookingUpdate.payment_status !== 'paid'
-                  ? `<div style="background-color: #fff3e0; border: 1px solid #ffcc80; padding: 12px; border-radius: 5px; margin: 15px 0;">
-                      <p style="margin: 0; color: #8a4a00;"><strong>One more step:</strong> we still haven't received your payment proof for this booking. Please log in to your account, go to your Booked Services, and upload it as soon as possible -- if it doesn't arrive in time, this reservation will be automatically released.</p>
-                    </div>`
-                  : ''
-              }
-              <br/>
-              <p>See you and your furry friend soon!</p>
-              <hr style="border: none; border-top: 1px solid #e0e0e0; margin-top: 20px;" />
-              <p style="font-size: 12px; color: #7f8c8d; text-align: center;">Pawsitive Pet Hotel, Inc. • Automated System Notification</p>
-            </div>
-          `,
-        });
-        // GAP FIX: this logged success unconditionally, regardless of what
-        // Resend's response actually said -- Resend returns a real
-        // rejection as DATA (e.g. its sandbox-domain restriction: "You can
-        // only send testing emails to your own email address"), it doesn't
-        // throw, so every failed send to a real customer still logged as a
-        // success. Confirmed live this was hiding a real, ongoing delivery
-        // failure for any recipient other than the Resend account's own
-        // verified address.
-        if (sendResult?.error) {
-          console.error(
-            `⚠️ Booking confirmation email to ${recipientEmail} was rejected by Resend:`,
-            sendResult.error.message,
+        // GAP FIX: previously always sent to TEST_RECEIVER_EMAIL, regardless
+        // of whose booking this was — every real/test confirmation landed in
+        // one inbox. Resolve the real pet owner's email here instead; admin
+        // client because a Front Desk caller reading another user's
+        // core.users row is a cross-user read, which RLS silently filters to
+        // zero rows for a user-scoped client (same gap already fixed this
+        // session for staff/owner name resolution elsewhere). Falls back to
+        // TEST_RECEIVER_EMAIL only if that lookup genuinely finds nothing —
+        // never blocks the real confirm action over a missing email.
+        const adminClient = SupabaseFactory.createAdminClient();
+        const { data: owner } = await adminClient
+          .schema('core')
+          .from('users')
+          .select('email')
+          .eq('user_id', bookingUpdate.owner_id)
+          .maybeSingle();
+        const recipientEmail = owner?.email || process.env.TEST_RECEIVER_EMAIL;
+
+        if (!apiKey || apiKey.startsWith('re_your_actual')) {
+          console.warn(
+            '⚠️ Resend API Key is missing or unconfigured in .env file.',
           );
         } else {
-          console.log(
-            `✅ Automated confirmation email successfully dispatched to ${recipientEmail} (id: ${sendResult?.data?.id})`,
-          );
+          const resend = new Resend(apiKey);
+
+          const sendResult = await resend.emails.send({
+            from: 'Pawsitive Pet Hotel <noreply@mail.pawsitivemakaticity.com>',
+            to: recipientEmail || 'test-email@example.com',
+            subject: 'Your Booking is Confirmed! 🐾',
+            html: `
+              <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; padding: 20px; border-radius: 10px;">
+                <h2 style="color: #2c3e50; border-bottom: 2px solid #f1c40f; padding-bottom: 10px;">Booking Confirmed! 🐾</h2>
+                <p>Hi There,</p>
+                <p>Great news! Your booking request has been officially reviewed and <strong>confirmed</strong> by our front desk team.</p>
+
+                <div style="background-color: #f8f9fa; padding: 15px; border-radius: 5px; margin: 20px 0;">
+                  <p style="margin: 5px 0;"><strong>Booking Reference ID:</strong> ${bookingUpdate.booking_id}</p>
+                  <p style="margin: 5px 0;"><strong>Appointment Date:</strong> ${bookingUpdate.booking_date}</p>
+                  <p style="margin: 5px 0;"><strong>Status:</strong> <span style="color: #27ae60; font-weight: bold;">Confirmed</span></p>
+                </div>
+
+                <p>An internal ITIL service ticket (ID: <code>${requestData.request_id}</code>) has been issued for your pet's stay. No telephone verification is required.</p>
+                ${
+                  bookingUpdate.payment_status !== 'paid'
+                    ? `<div style="background-color: #fff3e0; border: 1px solid #ffcc80; padding: 12px; border-radius: 5px; margin: 15px 0;">
+                        <p style="margin: 0; color: #8a4a00;"><strong>One more step:</strong> we still haven't received your payment proof for this booking. Please log in to your account, go to your Booked Services, and upload it as soon as possible -- if it doesn't arrive in time, this reservation will be automatically released.</p>
+                      </div>`
+                    : ''
+                }
+                <br/>
+                <p>See you and your furry friend soon!</p>
+                <hr style="border: none; border-top: 1px solid #e0e0e0; margin-top: 20px;" />
+                <p style="font-size: 12px; color: #7f8c8d; text-align: center;">Pawsitive Pet Hotel, Inc. • Automated System Notification</p>
+              </div>
+            `,
+          });
+          // GAP FIX: this logged success unconditionally, regardless of what
+          // Resend's response actually said -- Resend returns a real
+          // rejection as DATA (e.g. its sandbox-domain restriction: "You can
+          // only send testing emails to your own email address"), it doesn't
+          // throw, so every failed send to a real customer still logged as a
+          // success. Confirmed live this was hiding a real, ongoing delivery
+          // failure for any recipient other than the Resend account's own
+          // verified address.
+          if (sendResult?.error) {
+            console.error(
+              `⚠️ Booking confirmation email to ${recipientEmail} was rejected by Resend:`,
+              sendResult.error.message,
+            );
+          } else {
+            console.log(
+              `✅ Automated confirmation email successfully dispatched to ${recipientEmail} (id: ${sendResult?.data?.id})`,
+            );
+          }
         }
       }
     } catch (emailError) {

@@ -350,49 +350,58 @@ export class AuthService {
     // dispatch failure shouldn't turn into a 500 that also reveals whether
     // the account exists via a different error shape.
     try {
-      const { Resend } = require('resend');
-      const apiKey = process.env.RESEND_API_KEY;
-      if (!apiKey || apiKey.startsWith('re_your_actual')) {
-        console.warn(
-          '⚠️ Resend API Key is missing or unconfigured — password reset email not sent.',
+      // GAP FIX: same CI-quota-exhaustion reasoning as sendOneMarketingEmail
+      // below -- skips the real network call only when CI's own
+      // DISABLE_EMAIL_SENDING flag is set, never in local/dev.
+      if (process.env.DISABLE_EMAIL_SENDING === 'true') {
+        console.log(
+          `📧 Email sending disabled (test environment) — skipped password reset email to ${email}.`,
         );
       } else {
-        const resend = new Resend(apiKey);
-        const sendResult = await resend.emails.send({
-          from: 'Pawsitive Pet Hotel <noreply@mail.pawsitivemakaticity.com>',
-          to: email,
-          subject: 'Reset your Pawsitive password',
-          html: `
-            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; padding: 20px; border-radius: 10px;">
-              <h2 style="color: #2c3e50; border-bottom: 2px solid #f1c40f; padding-bottom: 10px;">Reset your password</h2>
-              <p>Hi ${userData.name || 'there'},</p>
-              <p>We received a request to reset your Pawsitive account password.</p>
-              <p style="margin: 20px 0;">
-                <a href="${resetLink}" style="background-color: #0b3c3f; color: #ffffff; padding: 12px 24px; border-radius: 6px; text-decoration: none; font-weight: bold;">Reset Password</a>
-              </p>
-              <p><strong>This link expires in 1 hour.</strong></p>
-              <p>If you didn't request this, you can safely ignore this email — your password will stay unchanged.</p>
-              <hr style="border: none; border-top: 1px solid #e0e0e0; margin-top: 20px;" />
-              <p style="font-size: 12px; color: #7f8c8d; text-align: center;">Pawsitive Pet Hotel, Inc. • Automated System Notification</p>
-            </div>
-          `,
-        });
-        // GAP FIX: this used to log "✅ dispatched" unconditionally,
-        // regardless of what Resend's response actually said -- Resend
-        // returns a real error as DATA (e.g. the sandbox-domain rejection:
-        // "You can only send testing emails to your own email address"),
-        // it doesn't throw, so that error was silently swallowed and every
-        // failed send still looked like a success in the logs. Confirmed
-        // live this was hiding a real, ongoing delivery failure.
-        if (sendResult?.error) {
-          console.error(
-            `⚠️ Password reset email to ${email} was rejected by Resend:`,
-            sendResult.error.message,
+        const { Resend } = require('resend');
+        const apiKey = process.env.RESEND_API_KEY;
+        if (!apiKey || apiKey.startsWith('re_your_actual')) {
+          console.warn(
+            '⚠️ Resend API Key is missing or unconfigured — password reset email not sent.',
           );
         } else {
-          console.log(
-            `✅ Password reset email dispatched to ${email} (id: ${sendResult?.data?.id})`,
-          );
+          const resend = new Resend(apiKey);
+          const sendResult = await resend.emails.send({
+            from: 'Pawsitive Pet Hotel <noreply@mail.pawsitivemakaticity.com>',
+            to: email,
+            subject: 'Reset your Pawsitive password',
+            html: `
+              <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; border: 1px solid #e0e0e0; padding: 20px; border-radius: 10px;">
+                <h2 style="color: #2c3e50; border-bottom: 2px solid #f1c40f; padding-bottom: 10px;">Reset your password</h2>
+                <p>Hi ${userData.name || 'there'},</p>
+                <p>We received a request to reset your Pawsitive account password.</p>
+                <p style="margin: 20px 0;">
+                  <a href="${resetLink}" style="background-color: #0b3c3f; color: #ffffff; padding: 12px 24px; border-radius: 6px; text-decoration: none; font-weight: bold;">Reset Password</a>
+                </p>
+                <p><strong>This link expires in 1 hour.</strong></p>
+                <p>If you didn't request this, you can safely ignore this email — your password will stay unchanged.</p>
+                <hr style="border: none; border-top: 1px solid #e0e0e0; margin-top: 20px;" />
+                <p style="font-size: 12px; color: #7f8c8d; text-align: center;">Pawsitive Pet Hotel, Inc. • Automated System Notification</p>
+              </div>
+            `,
+          });
+          // GAP FIX: this used to log "✅ dispatched" unconditionally,
+          // regardless of what Resend's response actually said -- Resend
+          // returns a real error as DATA (e.g. the sandbox-domain rejection:
+          // "You can only send testing emails to your own email address"),
+          // it doesn't throw, so that error was silently swallowed and every
+          // failed send still looked like a success in the logs. Confirmed
+          // live this was hiding a real, ongoing delivery failure.
+          if (sendResult?.error) {
+            console.error(
+              `⚠️ Password reset email to ${email} was rejected by Resend:`,
+              sendResult.error.message,
+            );
+          } else {
+            console.log(
+              `✅ Password reset email dispatched to ${email} (id: ${sendResult?.data?.id})`,
+            );
+          }
         }
       }
     } catch (emailError) {
@@ -733,6 +742,21 @@ export class AuthService {
     subject: string,
     html: string,
   ): Promise<{ ok: boolean; errorMessage?: string }> {
+    // GAP FIX: CI's integration-test job runs the full booking/payment-proof
+    // suite against this same Resend account on every push, on top of
+    // whatever local runs also share it -- confirmed live (2026-12-09) this
+    // exhausts Resend's real daily sending quota, failing this test with no
+    // code defect involved. CI sets DISABLE_EMAIL_SENDING=true (see
+    // deploy.yml) to skip the real network call and report success, same as
+    // production would once Resend actually accepts the send -- local/dev
+    // .env never sets this, so manual/live testing keeps hitting the real
+    // Resend API exactly as before.
+    if (process.env.DISABLE_EMAIL_SENDING === 'true') {
+      console.log(
+        `📧 Email sending disabled (test environment) — skipped marketing email to ${toEmail}.`,
+      );
+      return { ok: true };
+    }
     const apiKey = process.env.RESEND_API_KEY;
     if (!apiKey || apiKey.startsWith('re_your_actual')) {
       console.warn(

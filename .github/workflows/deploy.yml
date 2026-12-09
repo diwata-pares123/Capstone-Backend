@@ -153,6 +153,18 @@ jobs:
       # straight off that mounted filesystem at container startup, same as
       # local dev. .env is gitignored, so a fresh CI checkout has none --
       # this step writes one from secrets, purely for this job's lifetime.
+      #
+      # GAP FIX: confirmed live (2026-12-09) -- the full suite's real
+      # bookings/payment-proofs each fire a real Resend email
+      # (booking.service.ts's sendOwnerEmail/confirmation-email, auth.
+      # service.ts's password-reset/marketing-email), and running this job
+      # repeatedly in one day exhausts the shared Resend account's real
+      # daily sending quota, failing auth-extras.spec.ts's marketing-email
+      # test with no application defect involved. DISABLE_EMAIL_SENDING
+      # makes every one of those call sites skip the real network call and
+      # report the same success shape production gets once Resend actually
+      # accepts the send -- CI-only: local/dev .env never sets this, so
+      # manual/live testing still exercises the real Resend API.
       - name: Write .env for the Docker stack
         run: |
           cat > .env <<EOF
@@ -162,6 +174,7 @@ jobs:
           SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
           AES_ENCRYPTION_KEY=${{ secrets.AES_ENCRYPTION_KEY }}
           RESEND_API_KEY=${{ secrets.RESEND_API_KEY }}
+          DISABLE_EMAIL_SENDING=true
           GITHUB_TOKEN=${{ secrets.NPM_GITHUB_TOKEN }}
           QR_SERVICE_HOST=service_qr_tracking
           BOOKING_SERVICE_HOST=service_booking
