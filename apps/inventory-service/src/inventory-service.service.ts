@@ -753,6 +753,55 @@ export class InventoryServiceService {
     };
   }
 
+  // GAP FIX: compensating action for pos.controller.ts's handleBarcodeScan --
+  // if billing's append_to_bill fails after deductInventory above already
+  // committed, the gateway calls this to undo the deduction so stock and the
+  // (nonexistent) charge stay consistent, instead of silently losing stock
+  // with nothing billed for it. System-internal only (no password gate,
+  // unlike restockItem) -- this never runs from a human-facing route, only
+  // as the gateway's own rollback of a write it just made.
+  async restoreInventoryStock(payload: { item_id: string; quantity: number }) {
+    const adminClient = SupabaseFactory.createAdminClient();
+    const { item_id, quantity } = payload;
+
+    const { data: item, error: fetchError } = await adminClient
+      .schema('inventory')
+      .from('inventory')
+      .select('stock_quantity')
+      .eq('item_id', item_id)
+      .maybeSingle();
+
+    if (fetchError) throw new RpcException(fetchError.message);
+    if (!item)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Item not found — stock was not restored.',
+      });
+
+    const restoredStock = item.stock_quantity + quantity;
+
+    const { data: updatedItem, error: updateError } = await adminClient
+      .schema('inventory')
+      .from('inventory')
+      .update({ stock_quantity: restoredStock })
+      .eq('item_id', item_id)
+      .select('item_id')
+      .maybeSingle();
+
+    if (updateError) throw new RpcException(updateError.message);
+    if (!updatedItem)
+      throw new RpcException({
+        statusCode: 404,
+        message: 'Item not found — stock was not restored.',
+      });
+
+    return {
+      success: true,
+      item_id,
+      restored_stock_quantity: restoredStock,
+    };
+  }
+
   // GAP FIX: same reasoning as checkServiceSupplyCapacity (booking.service.ts)
   // -- service_type_supplies' RLS restricts SELECT to Business Owners only,
   // so an Attendant/Groomer's own token (the real caller for a POS scan)

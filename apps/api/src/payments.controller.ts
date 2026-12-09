@@ -185,6 +185,8 @@ export class PaymentsGatewayController {
       ),
     );
     await this.flipReferencePaymentStatus(
+      proofId,
+      'approved',
       result.reference_type,
       result.reference_id,
       'paid',
@@ -218,6 +220,8 @@ export class PaymentsGatewayController {
       ),
     );
     await this.flipReferencePaymentStatus(
+      proofId,
+      'rejected',
       result.reference_type,
       result.reference_id,
       'rejected',
@@ -232,24 +236,41 @@ export class PaymentsGatewayController {
   // so the error surfaces as a real 500 rather than silently leaving
   // the booking/order's payment_status stale — same "don't swallow a
   // partial failure" principle as everywhere else sensitive in this app.
+  // GAP FIX: the bare rethrow used to surface whatever generic message the
+  // booking/inventory service happened to throw (e.g. "Booking not
+  // found.") with no mention that the proof itself had already flipped --
+  // a reviewer seeing that 500 had no way to know half the action already
+  // took effect. Wrapped so the message always states both facts plainly:
+  // the proof's own review already went through, this second write didn't,
+  // and the reference's payment_status needs manual reconciliation.
   private async flipReferencePaymentStatus(
+    proofId: string,
+    decision: 'approved' | 'rejected',
     referenceType: string,
     referenceId: string,
     paymentStatus: string,
   ) {
-    if (referenceType === 'booking') {
-      await firstValueFrom(
-        this.bookingClient.send(
-          { cmd: 'set_booking_payment_status' },
-          { bookingId: referenceId, paymentStatus },
-        ),
-      );
-    } else {
-      await firstValueFrom(
-        this.inventoryClient.send(
-          { cmd: 'set_order_payment_status' },
-          { orderId: referenceId, paymentStatus },
-        ),
+    try {
+      if (referenceType === 'booking') {
+        await firstValueFrom(
+          this.bookingClient.send(
+            { cmd: 'set_booking_payment_status' },
+            { bookingId: referenceId, paymentStatus },
+          ),
+        );
+      } else {
+        await firstValueFrom(
+          this.inventoryClient.send(
+            { cmd: 'set_order_payment_status' },
+            { orderId: referenceId, paymentStatus },
+          ),
+        );
+      }
+    } catch (err: any) {
+      throw new Error(
+        `Payment proof ${proofId} was already marked ${decision}, but updating ` +
+          `the ${referenceType} ${referenceId}'s payment_status to "${paymentStatus}" failed. ` +
+          `Manual reconciliation required. Underlying error: ${JSON.stringify(err?.message ?? err)}`,
       );
     }
   }

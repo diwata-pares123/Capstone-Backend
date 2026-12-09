@@ -144,6 +144,13 @@ export class InventoryServiceController {
     return this.inventoryService.deductInventory(data);
   }
 
+  @MessagePattern({ cmd: 'restore_inventory_stock' })
+  async restoreInventoryStock(
+    @Payload() data: { item_id: string; quantity: number },
+  ) {
+    return this.inventoryService.restoreInventoryStock(data);
+  }
+
   // GAP FIX: POS scan essential-vs-add-on check -- is this barcode's item
   // mapped as "essential" (already included in the price) for the
   // booking's service type, and if so, how many free uses does that allow

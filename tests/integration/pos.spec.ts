@@ -176,6 +176,52 @@ describe('POS — barcode scan deducts inventory and appends to the bill', () =>
     await deactivateTestItem(bo, itemId);
   }, 60000);
 
+  // GAP FIX: gateway orchestration audit, 2026-12-09 -- handleBarcodeScan
+  // chains two writes (inventory deduction, then billing append) with no
+  // saga/rollback machinery. A billing failure after the deduction already
+  // committed used to leave stock silently short with nothing charged for
+  // it. Forces a real billing-insert failure (service_request_id is a plain
+  // uuid column with no FK, confirmed via Supabase's schema -- a malformed,
+  // non-UUID value survives the DTO's @IsString() validation and the
+  // essential-check's own best-effort try/catch, then fails for real at
+  // append_to_bill's insert) and asserts the deduction was undone, not just
+  // that the request failed.
+  it('a billing failure after the inventory deduction restores the deducted stock instead of leaving it silently short', async () => {
+    const barcode = `it-pos-rollback-${Date.now()}`;
+    const register = await api.post(
+      '/inventory',
+      {
+        barcode,
+        item_name: 'POS Rollback Test Item',
+        category: 'consumables',
+        stock_quantity: 10,
+        unit_price: 20,
+        confirm_password: bo.password,
+      },
+      { headers: authHeader(bo.accessToken) },
+    );
+    expect(register.status).toBe(201);
+    const itemId = register.data.item_id;
+
+    const scan = await api.post(
+      '/pos/scan',
+      { barcode, service_request_id: 'not-a-real-uuid', quantity_used: 2 },
+      { headers: authHeader(bo.accessToken) },
+    );
+    expect(scan.status).toBe(500);
+
+    const { data: row, error } = await admin
+      .schema('inventory')
+      .from('inventory')
+      .select('stock_quantity')
+      .eq('item_id', itemId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    expect(row?.stock_quantity).toBe(10);
+
+    await deactivateTestItem(bo, itemId);
+  }, 60000);
+
   it('rejects a Pet Owner from using the POS (staff/attendant only)', async () => {
     const res = await api.post(
       '/pos/scan',

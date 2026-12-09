@@ -108,19 +108,46 @@ export class PosGatewayController {
     }
     if (isEssential && freeUse) finalUnitPrice = 0;
 
-    const billingResult = await firstValueFrom(
-      this.billingClient.send(
-        { cmd: 'append_to_bill' },
-        {
-          token,
-          service_request_id,
-          item_id: inventoryResult.item_id,
-          quantity: quantity_used,
-          unit_price: finalUnitPrice,
-          scanned_by: workerUserId,
-        },
-      ),
-    );
+    // GAP FIX: gateway orchestration has no saga/rollback machinery (see
+    // CLAUDE.md) -- without this, a billing failure here would leave stock
+    // already deducted above with nothing charged for it, a silent
+    // inventory/revenue inconsistency with no automated way back. On
+    // failure, undo the deduction before rethrowing, so the caller still
+    // sees the real billing error but the two services' data stays
+    // consistent instead of drifting.
+    let billingResult: any;
+    try {
+      billingResult = await firstValueFrom(
+        this.billingClient.send(
+          { cmd: 'append_to_bill' },
+          {
+            token,
+            service_request_id,
+            item_id: inventoryResult.item_id,
+            quantity: quantity_used,
+            unit_price: finalUnitPrice,
+            scanned_by: workerUserId,
+          },
+        ),
+      );
+    } catch (billingError) {
+      try {
+        await firstValueFrom(
+          this.inventoryClient.send(
+            { cmd: 'restore_inventory_stock' },
+            { item_id: inventoryResult.item_id, quantity: quantity_used },
+          ),
+        );
+      } catch (restoreError: any) {
+        throw new Error(
+          `Billing failed AND the compensating stock restore also failed for item ${inventoryResult.item_id} ` +
+            `(quantity ${quantity_used}) -- stock is now short by that amount with no bill added. ` +
+            `Manual reconciliation required. Billing error: ${JSON.stringify(billingError)}. ` +
+            `Restore error: ${JSON.stringify(restoreError?.message ?? restoreError)}`,
+        );
+      }
+      throw billingError;
+    }
 
     return {
       success: true,
