@@ -6033,29 +6033,24 @@ export class QrTrackingService {
       ...new Set(rows.map((b: any) => b.owner_id).filter(Boolean)),
     ];
 
-    const [
-      { data: pets, error: petsError },
-      { data: owners, error: ownersError },
-    ] = await Promise.all([
-      client
-        .schema('core')
-        .from('pets')
-        .select('pet_id, name')
-        .in(
-          'pet_id',
-          petIds.length ? petIds : ['00000000-0000-0000-0000-000000000000'],
-        ),
-      client
-        .schema('core')
-        .from('users')
-        .select('user_id, name, contact_number')
-        .in(
-          'user_id',
-          ownerIds.length ? ownerIds : ['00000000-0000-0000-0000-000000000000'],
-        ),
+    // GAP FIX: a staff member's real assigned pending/confirmed bookings
+    // can exceed the ~150-id ceiling a plain .in() URL can carry (confirmed
+    // live: one real seeded fixture account had accumulated 414 of them) --
+    // same failure mode fetchInChunks already exists to solve elsewhere in
+    // this file, just never applied here. Without it, a plain .in() call
+    // on the full id list fails as a raw/unclassified error, which the
+    // global exception filter can only mask as a generic 500.
+    const [pets, owners] = await Promise.all([
+      this.fetchInChunks(client, 'core', 'pets', 'pet_id, name', 'pet_id', petIds),
+      this.fetchInChunks(
+        client,
+        'core',
+        'users',
+        'user_id, name, contact_number',
+        'user_id',
+        ownerIds,
+      ),
     ]);
-    if (petsError) throw new RpcException(petsError.message);
-    if (ownersError) throw new RpcException(ownersError.message);
 
     const petMap = new Map((pets || []).map((p: any) => [p.pet_id, p.name]));
     const ownerMap = new Map(
